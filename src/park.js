@@ -27,6 +27,7 @@ const ENERGY_RATE = 0.35; // cash per kWh
 const BASE_MAINTENANCE = 25;
 const WEAR_MAINTENANCE = 2.2;
 const MAX_MESSAGE = 160;
+const MAX_COHORT_VISITS = 1000;
 
 const GUEST_COHORTS = [
   { name: 'families', weight: 0.35, thrill: 0.45, comfort: 0.8, value: 0.85, scenery: 0.6 },
@@ -103,6 +104,19 @@ function cloneLedger(ledger) {
   };
 }
 
+function normalizeCohortMemory(src) {
+  const memory = {};
+  for (const cohort of GUEST_COHORTS) {
+    const source = src?.[cohort.name];
+    memory[cohort.name] = {
+      visits: clamp(toInt(source?.visits, 0), 0, MAX_COHORT_VISITS),
+      nausea: clamp(toFinite(source?.nausea, 0), 0, 10),
+      comfort: clamp(toFinite(source?.comfort, 0), 0, 10),
+    };
+  }
+  return memory;
+}
+
 function defaultScenarioState() {
   return {
     id: SCENARIOS[0].id,
@@ -147,6 +161,7 @@ export function normalizePark(park) {
     open: Boolean(src.open),
     message: cleanMessage(src.message, ''),
     scenario: cloneScenario(src.scenario),
+    cohortMemory: normalizeCohortMemory(src.cohortMemory),
   };
 }
 
@@ -369,13 +384,16 @@ export function guestReaction(summary, guest = {}) {
 
 function expectedDemand(park, summary, amenities) {
   const quality = rideQuality(summary);
-  if (!quality.valid) return { demand: 0, satisfaction: 0, quality };
+  if (!quality.valid) return { demand: 0, satisfaction: 0, quality, cohortWeights: [] };
 
   let weighted = 0;
   let satisfaction = 0;
+  const cohortWeights = [];
   for (const cohort of GUEST_COHORTS) {
     const appeal = cohortAppeal(quality, park, cohort, amenities);
-    weighted += appeal * cohort.weight;
+    const contribution = appeal * cohort.weight * cohortReturnFactor(park.cohortMemory[cohort.name]);
+    cohortWeights.push(contribution);
+    weighted += contribution;
     const threshold = 0.42 + cohort.comfort * 0.08;
     satisfaction += (appeal >= threshold ? 1 : appeal / threshold) * cohort.weight;
   }
@@ -389,7 +407,47 @@ function expectedDemand(park, summary, amenities) {
     demand: clamp(demand, 0, 400),
     satisfaction: clamp(satisfaction, 0, 1),
     quality,
+    cohortWeights,
   };
+}
+
+function cohortReturnFactor(memoryEntry) {
+  if (!memoryEntry || !(memoryEntry.visits > 0)) return 1;
+  const nausea = clamp(toFinite(memoryEntry.nausea, 0), 0, 10);
+  const comfort = clamp(toFinite(memoryEntry.comfort, 0), 0, 10);
+  // Cohorts with comfortable prior visits lean toward returning; rough
+  // prior visits lean away from returning again.
+  const factor = 1 + (comfort - 5) * 0.1 - (nausea - 4) * 0.12;
+  return clamp(factor, 0.2, 1.8);
+}
+
+function allocateGuestCounts(total, weights) {
+  const counts = new Array(weights.length).fill(0);
+  if (total <= 0 || weights.length === 0) return counts;
+  const sum = weights.reduce((acc, weight) => acc + weight, 0);
+  const exact = weights.map((weight) => sum > 0 ? total * weight / sum : total / weights.length);
+  for (let i = 0; i < counts.length; i += 1) counts[i] = Math.floor(exact[i]);
+  const remaining = total - counts.reduce((acc, count) => acc + count, 0);
+  const order = weights.map((_, i) => i).sort((a, b) => (exact[b] - counts[b]) - (exact[a] - counts[a]));
+  for (let i = 0; i < remaining; i += 1) counts[order[i]] += 1;
+  return counts;
+}
+
+function updateCohortMemory(memory, counts, quality) {
+  const next = {};
+  for (let i = 0; i < GUEST_COHORTS.length; i += 1) {
+    const cohort = GUEST_COHORTS[i];
+    const prior = memory[cohort.name];
+    const count = counts[i];
+    const retained = Math.min(prior.visits, MAX_COHORT_VISITS - count);
+    const visits = retained + count;
+    next[cohort.name] = count === 0 ? prior : {
+      visits,
+      nausea: (prior.nausea * retained + quality.nausea * count) / visits,
+      comfort: (prior.comfort * retained + quality.comfort * count) / visits,
+    };
+  }
+  return next;
 }
 
 function applyLedger(park, delta) {
@@ -608,6 +666,7 @@ function simulateDay(park, summary) {
   let energyKWh = 0;
   let satisfaction = 0;
   let incidents = 0;
+  let cohortCounts = null;
 
   if (!blockedReason) {
     const wearFactor = clamp(1 - park.wear / 140, 0.2, 1);
@@ -636,6 +695,8 @@ function simulateDay(park, summary) {
     satisfaction = demandInfo.satisfaction;
     const incidentRisk = clamp((quality.nausea - 6.5) * 0.04 + (park.wear - 75) * 0.003, 0, 0.35);
     incidents = incidentRisk > 0.18 ? 1 : 0;
+
+    cohortCounts = allocateGuestCounts(guests, demandInfo.cohortWeights);
   }
 
   const maintenance = roundMoney(
@@ -653,6 +714,7 @@ function simulateDay(park, summary) {
     incidents,
     quality,
     amenities,
+    cohortCounts,
   };
 }
 
@@ -708,6 +770,9 @@ export function advanceDay(parkInput, summary) {
       maintenance: dayResult.maintenance,
     }),
   };
+  if (dayResult.cohortCounts) {
+    next.cohortMemory = updateCohortMemory(park.cohortMemory, dayResult.cohortCounts, dayResult.quality);
+  }
 
   const statusParts = [
     `Day ${park.day}: ${dayResult.guests} guests`,
