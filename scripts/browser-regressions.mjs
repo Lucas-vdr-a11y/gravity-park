@@ -651,16 +651,12 @@ async function main() {
         const fileBase = name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
         const shotRes = await shot(fileBase, outDir);
         if (!shotRes || !shotRes.file) fail(`${name}: screenshot capture returned no data`);
-        if (CANDIDATE_OUT) {
-          fs.mkdirSync(CANDIDATE_OUT, { recursive: true });
-          fs.copyFileSync(shotRes.file, path.join(CANDIDATE_OUT, `${fileBase}.png`));
-        }
         const consoleErrors = pageErrors.slice();
         if (consoleErrors.length) caseErrors.push({ name, errors: consoleErrors.slice(0, 5) });
         await pushCase({
           name,
           file: shotRes.file,
-          candidateFile: CANDIDATE_OUT ? path.join(CANDIDATE_OUT, `${fileBase}.png`) : null,
+          candidateFile: null,
           bytes: shotRes.bytes,
           sha256: shotRes.sha256,
           viewport: opts.viewport,
@@ -878,19 +874,41 @@ async function main() {
       manifest.cases = manifest.cases.map((c) => ({ ...c, file: path.relative(ROOT, c.file), candidateFile: c.candidateFile ? path.relative(ROOT, c.candidateFile) : null }));
       manifest.finishedAt = new Date().toISOString();
 
-      // Verify outputs
+      // Verify the captured files and the served runtime again before exporting.
       const missingFiles = [];
       for (const c of manifest.cases) {
         const abs = path.join(ROOT, c.file);
         if (!fs.existsSync(abs)) missingFiles.push(c.file);
         else {
-          const st = fs.statSync(abs);
-          if (st.size < 1000) missingFiles.push(`${c.file} (too small: ${st.size}b)`);
+          const png = fs.readFileSync(abs);
+          if (png.length < 1000 || png.length !== c.bytes || sha256(png) !== c.sha256) {
+            missingFiles.push(`${c.file} (file differs from capture)`);
+          }
         }
       }
       manifest.missingFiles = missingFiles;
 
-      const ok = !fatalError && missingFiles.length === 0 && manifest.consoleErrorsTotal === 0 && manifest.distMatchesSource && manifest.cases.length === 10;
+      manifest.runtimeUnchanged = hashRuntimeTree(STATIC_DIR).treeSha256 === manifest.servedDist.treeSha256
+        && hashRuntimeTree(ROOT).treeSha256 === manifest.sourceRuntime.treeSha256;
+      if (!manifest.runtimeUnchanged && !fatalError) {
+        fatalError = new Error('source or served runtime changed during reference capture');
+        manifest.errors.push({ message: fatalError.message });
+      }
+      let ok = !fatalError && missingFiles.length === 0 && manifest.consoleErrorsTotal === 0 && manifest.distMatchesSource && manifest.cases.length === 10;
+      if (ok && CANDIDATE_OUT && CANDIDATE_OUT !== outDir) {
+        try {
+          fs.mkdirSync(CANDIDATE_OUT, { recursive: true });
+          for (const c of manifest.cases) {
+            const destination = path.join(CANDIDATE_OUT, path.basename(c.file));
+            fs.copyFileSync(path.join(ROOT, c.file), destination);
+            c.candidateFile = path.relative(ROOT, destination);
+          }
+        } catch (error) {
+          fatalError = error;
+          manifest.errors.push({ message: error.message });
+          ok = false;
+        }
+      }
       manifest.ok = ok;
       manifest.status = ok ? 'ok' : 'failed';
       writeManifestAtomic(manifestPath, manifest);
