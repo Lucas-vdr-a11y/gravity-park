@@ -100,13 +100,44 @@ function cohortVisitsTotal(memory) {
   return Object.values(memory).reduce((sum, entry) => sum + entry.visits, 0);
 }
 
-test('day one stays on the pre-feature baseline while cohort counts sum to the day total', () => {
+function round2(value) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function ancillarySpend(day, price = 12) {
+  return round2(day.ledger.revenue - day.guests * price);
+}
+
+function perGuestAncillary(day, price = 12) {
+  return day.guests > 0 ? ancillarySpend(day, price) / day.guests : 0;
+}
+
+function withFacilities(park, facilities) {
+  return { ...park, facilities: facilities.map((f) => ({ ...f })) };
+}
+
+function fanMemory(name, comfort = 9) {
+  const memory = Object.fromEntries(
+    ['families', 'thrillSeekers', 'relaxed', 'students'].map((cohort) => [
+      cohort,
+      { visits: 0, nausea: 0, comfort: 0 },
+    ]),
+  );
+  memory[name] = { visits: 1000, nausea: 1, comfort };
+  return memory;
+}
+
+test('day one keeps the same crowd on the cohort-weighted revenue baseline', () => {
   const moderate = realRide(MODERATE_IDS);
   const day = advanceDay(openPark(moderate), moderate);
-  // Baseline values from the pre-feature model for the same inputs.
+  // Deliberate recomputation: the crowd is unchanged (73 guests, 26/21/15/11),
+  // but ancillary is now cohort-weighted: 1.15 * (26*1.0975 + 21*0.7575 +
+  // 15*1.2375 + 11*0.9) = 83.84075 instead of 73 * 1.15 = 83.95, rounded once
+  // with the tickets: revenue 876 + 83.84075 = 959.84. Energy (0.19) and
+  // maintenance (32.15) are untouched, so profit is 927.50, not 927.61.
   assert.equal(day.guests, 73);
-  assert.equal(day.ledger.revenue, 959.95);
-  assert.equal(day.ledger.profit, 927.61);
+  assert.equal(day.ledger.revenue, 959.84);
+  assert.equal(day.ledger.profit, 927.50);
 
   assert.equal(cohortVisitsTotal(day.cohortMemory), day.guests, 'per-cohort visit counts must sum to the day total');
   for (const entry of Object.values(day.cohortMemory)) {
@@ -115,6 +146,93 @@ test('day one stays on the pre-feature baseline while cohort counts sum to the d
     assert.ok(entry.nausea >= 0 && entry.nausea <= 10, 'nausea must be bounded');
     assert.ok(entry.comfort >= 0 && entry.comfort <= 10, 'comfort must be bounded');
   }
+});
+
+test('contrasting real cohort mixes at the same crowd size do not share one per-guest amenity rate', () => {
+  const moderate = realRide(MODERATE_IDS);
+  const base = openPark(moderate);
+  // These two histories both draw 91 guests from the same ride and park; only
+  // the returning-cohort mix differs (families-heavy vs thrill-heavy).
+  const familiesDay = advanceDay({ ...base, cohortMemory: fanMemory('families', 8) }, moderate);
+  const thrillDay = advanceDay({ ...base, cohortMemory: fanMemory('thrillSeekers', 10) }, moderate);
+
+  assert.equal(familiesDay.guests, thrillDay.guests, 'the two histories draw the same crowd');
+  assert.notDeepEqual(familiesDay.cohortMemory, thrillDay.cohortMemory, 'the two histories really do visit as different mixes');
+  assert.notEqual(
+    perGuestAncillary(familiesDay),
+    perGuestAncillary(thrillDay),
+    `a families-heavy mix (${perGuestAncillary(familiesDay)}) and a thrill-heavy mix (${perGuestAncillary(thrillDay)}) cannot share one flat rate`,
+  );
+  assert.ok(
+    perGuestAncillary(familiesDay) > perGuestAncillary(thrillDay),
+    'at a snack stand the families mix spends more per guest than the thrill mix',
+  );
+});
+
+test('connected snack and thrill spend stops when the route is cut and returns when restored', () => {
+  const moderate = realRide(MODERATE_IDS);
+  const base = { ...openPark(moderate), cash: 5000 };
+  const route = [
+    { type: 'path', x: 0, z: 0 },
+    { type: 'path', x: 1, z: 0 },
+    { type: 'path', x: 2, z: 0 },
+    { type: 'snack', x: 2, z: 1 },
+    { type: 'thrill', x: 1, z: 1 },
+  ];
+  const cutRoute = route.filter((f) => !(f.type === 'path' && f.x === 1 && f.z === 0));
+  const snackOnly = route.filter((f) => f.type !== 'thrill');
+
+  const connectedDay = advanceDay(withFacilities(base, route), moderate);
+  const cutDay = advanceDay(withFacilities(base, cutRoute), moderate);
+  const restoredDay = advanceDay(withFacilities(base, route), moderate);
+  const snackOnlyDay = advanceDay(withFacilities(base, snackOnly), moderate);
+
+  assert.ok(connectedDay.guests > 0, 'connected route carries guests');
+  assert.ok(cutDay.guests > 0, 'the entrance path still carries guests after the cut');
+  assert.ok(ancillarySpend(connectedDay) > 0, 'connected snack and thrill earn ancillary spend');
+  assert.equal(ancillarySpend(cutDay), 0, 'no ancillary spend without a connected route');
+  assert.equal(cutDay.ledger.revenue, round2(cutDay.guests * base.price), 'a cut route leaves tickets as the whole revenue');
+  assert.ok(ancillarySpend(connectedDay) > ancillarySpend(snackOnlyDay), 'the connected thrill adds spend on top of the snack');
+  assert.equal(restoredDay.guests, connectedDay.guests);
+  assert.equal(restoredDay.ledger.revenue, connectedDay.ledger.revenue);
+
+  const parkedThrill = advanceDay(withFacilities(base, [...snackOnly, { type: 'thrill', x: 5, z: 5 }]), moderate);
+  assert.equal(parkedThrill.guests, snackOnlyDay.guests);
+  assert.equal(parkedThrill.ledger.revenue, snackOnlyDay.ledger.revenue, 'an unconnected thrill cannot earn');
+  assert.equal(parkedThrill.ledger.energy, snackOnlyDay.ledger.energy, 'an unconnected thrill costs no upkeep');
+});
+
+test('connected amenity spend keeps the existing per-guest caps', () => {
+  const moderate = realRide(MODERATE_IDS);
+  const base = { ...openPark(moderate), cash: 9000 };
+  const paths = Array.from({ length: 21 }, (_, i) => ({ type: 'path', x: i, z: 0 }));
+  const row = (type, n) => Array.from({ length: n }, (_, i) => ({ type, x: i, z: 1 }));
+
+  const snack10 = advanceDay(withFacilities(base, [...paths, ...row('snack', 10)]), moderate);
+  const snack12 = advanceDay(withFacilities(base, [...paths, ...row('snack', 12)]), moderate);
+  assert.equal(snack10.guests, snack12.guests);
+  assert.equal(snack10.ledger.revenue, snack12.ledger.revenue, 'more than six snacks cannot raise the snack rate cap');
+
+  const thrill10 = advanceDay(withFacilities(base, [...paths, ...row('thrill', 10)]), moderate);
+  const thrill12 = advanceDay(withFacilities(base, [...paths, ...row('thrill', 12)]), moderate);
+  assert.equal(thrill10.guests, thrill12.guests);
+  assert.equal(thrill10.ledger.revenue, thrill12.ledger.revenue, 'more than seven thrills cannot raise the thrill rate cap');
+  assert.ok(thrill12.ledger.energy > thrill10.ledger.energy, 'thrill upkeep overhead is preserved');
+});
+
+test('cash and revenue identities survive cohort amenity spend', () => {
+  const moderate = realRide(MODERATE_IDS);
+  const opened = openPark(moderate);
+  const day = advanceDay(opened, moderate);
+
+  const ledgerProfit = round2(day.ledger.revenue - day.ledger.energy - day.ledger.maintenance - day.ledger.other);
+  assert.equal(day.ledger.profit, ledgerProfit);
+  assert.equal(round2(day.cash - opened.cash), ledgerProfit, 'cash moves by exactly the day profit');
+  assert.ok(ancillarySpend(day, opened.price) > 0);
+  assert.ok(
+    ancillarySpend(day, opened.price) <= round2(day.guests * 2.2),
+    'snack-only ancillary stays within the capped per-guest rate',
+  );
 });
 
 test('cohort split is deterministic', () => {
