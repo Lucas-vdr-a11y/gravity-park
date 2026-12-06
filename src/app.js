@@ -1,6 +1,6 @@
-import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack } from './track.js';
+import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { ride } from './physics.js';
-import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet } from './park.js';
+import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -38,6 +38,7 @@ const state = {
   testedTrackKey: null,
   rideVersion: 0,
   sharedImport: false,
+  paidTrack: [...STARTER_TRACK],
   lastShareLink: null,
 };
 
@@ -243,11 +244,14 @@ function commitTrackEdit(nextTrack, options = {}) {
     return false;
   }
 
-  const delta = trackCost(next) - trackCost(state.track);
+  const baselineTrack = state.sharedImport ? (state.paidTrack || state.track) : state.track;
+  const delta = trackCost(next) - trackCost(baselineTrack);
   if (!canCoverDelta(delta)) {
     status(`Not enough cash for this change. Need ${formatMoney(delta)}.`);
     return false;
   }
+
+  if (state.sharedImport) resetHistory(state.paidTrack || state.track);
 
   closeParkForEdit();
   invalidateRide();
@@ -259,6 +263,7 @@ function commitTrackEdit(nextTrack, options = {}) {
   state.history.push({ track: cloneTrack(state.track), delta });
   state.historyIndex = state.history.length - 1;
   state.selectedPartIndex = Number.isInteger(options.selection) ? options.selection : null;
+  state.paidTrack = cloneTrack(state.track);
   state.sharedImport = false;
 
   renderAll();
@@ -275,7 +280,7 @@ function appendPart(partId) {
     return;
   }
   if (isRouteClosed()) {
-    status('The route is closed at the final station. Remove or replace that station before adding pieces.');
+    status('The route already ends at a station. Remove or replace that station before adding pieces.');
     return;
   }
   const next = state.track.concat(partId);
@@ -363,7 +368,11 @@ function moveHistory(direction) {
   state.track = cloneTrack(target);
   state.selectedPartIndex = null;
   ui.geometryKey = null;
-  state.sharedImport = false;
+  if (state.sharedImport && Array.isArray(state.paidTrack) && target && target.join('|') === state.paidTrack.join('|')) {
+    state.sharedImport = false;
+    state.paidTrack = cloneTrack(target);
+  }
+  if (!state.sharedImport) state.paidTrack = cloneTrack(state.track);
   renderAll();
   autosave();
   status(direction < 0 ? 'Undo applied.' : 'Redo applied.');
@@ -408,7 +417,7 @@ function runTest() {
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  if (result.status !== 'complete' && state.park.open) {
+  if (result.status !== 'complete' && state.park.open && !state.sharedImport) {
     state.park = {
       ...state.park,
       open: false,
@@ -417,11 +426,10 @@ function runTest() {
     state.crowd = null;
     stopCrowdRaf();
   }
-  state.sharedImport = false;
   setWorkspaceMode('test', { render: false });
   renderAll();
   status(`Test ride: ${result.status}.`);
-  autosave();
+  if (!state.sharedImport) autosave();
 }
 
 function recoverTestedRide() {
@@ -546,6 +554,34 @@ function operateRide() {
     status('Operate requires a valid tested design that completes its course.');
     return;
   }
+
+  if (state.sharedImport) {
+    const delta = trackCost(state.track) - trackCost(state.paidTrack || state.track);
+    if (!canCoverDelta(delta)) {
+      status(`Not enough cash to keep this shared design. Need ${formatMoney(delta)}.`);
+      return;
+    }
+    const candidatePark = { ...state.park, cash: roundMoney(state.park.cash - delta) };
+    const result = operate(candidatePark, summary);
+    if (!result || !result.open) {
+      if (result?.message) status(result.message);
+      return;
+    }
+    resetHistory(state.paidTrack || state.track);
+    state.history = state.history.slice(0, state.historyIndex + 1);
+    state.history.push({ track: cloneTrack(state.track), delta });
+    state.historyIndex = state.history.length - 1;
+    state.paidTrack = cloneTrack(state.track);
+    state.sharedImport = false;
+    state.park = result;
+    rebuildCrowd();
+    syncCrowdRaf();
+    renderAll();
+    autosave();
+    if (result.message) status(result.message);
+    return;
+  }
+
   const res = operate(state.park, summary);
   if (res) state.park = res;
   if (res?.message) status(res.message);
@@ -678,6 +714,45 @@ function renderBudget() {
   }
   setText($('track-cost'), formatMoney(trackCost(state.track)));
   document.querySelectorAll('[data-track-count]').forEach((el) => setText(el, String(used)));
+  renderRouteReadout();
+}
+
+function terminalStationSpan(samples, ids) {
+  if (!Array.isArray(samples) || samples.length < 2 || !Array.isArray(ids) || ids.length < 2) return null;
+  if (ids[ids.length - 1] !== 'station') return null;
+  const lastPartIndex = ids.length - 1;
+  let first = -1;
+  for (let i = 0; i < samples.length; i += 1) {
+    if (samples[i]?.partIndex === lastPartIndex) { first = i; break; }
+  }
+  if (first <= 0) return null;
+  const end = samples[samples.length - 1];
+  if (end?.partIndex !== lastPartIndex) return null;
+  const span = end.s - samples[first - 1].s;
+  return Number.isFinite(span) ? span : null;
+}
+
+function renderRouteReadout() {
+  const el = $('route-readout');
+  if (!el) return;
+  const samples = getGeometrySamples();
+  if (!Array.isArray(samples) || samples.length < 2) {
+    setText(el, 'Route unavailable.');
+    return;
+  }
+  const total = samples[samples.length - 1].s;
+  const span = terminalStationSpan(samples, state.track);
+  const closed = getCircuitStatus(samples).closed;
+  let text;
+  if (closed) {
+    const station = span == null ? '' : ` · ${span.toFixed(0)} m return station`;
+    text = `Joined circuit · ${total.toFixed(0)} m${station}`;
+  } else if (span != null) {
+    text = `One-way route · ${total.toFixed(0)} m · ${span.toFixed(0)} m terminal station`;
+  } else {
+    text = `Open route · ${total.toFixed(0)} m · terminal station missing`;
+  }
+  setText(el, text);
 }
 
 function ensurePiecePalette() {
@@ -1054,6 +1129,7 @@ function applyUrlImport() {
     status('The shared track link is invalid or unsupported.');
     return;
   }
+  if (!state.sharedImport) state.paidTrack = cloneTrack(state.track);
   state.track = cloneTrack(shared.ids);
   state.selectedPartIndex = null;
   state.sharedImport = true;
@@ -1065,7 +1141,7 @@ function applyUrlImport() {
     cleanUrl.searchParams.delete('track');
     window.history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
   } catch {}
-  status('Shared track imported. Your saved park is preserved; run a test or edit the track to keep this design locally.');
+  status('Shared track preview. Run a free test. Edit the track or open the park to apply its construction cost.');
 }
 
 async function copyText(text) {
@@ -1316,9 +1392,10 @@ function wireControls() {
 function loadSavedState() {
   const saved = loadPark();
   if (!saved) return false;
-  if (saved.park && typeof saved.park === 'object') state.park = saved.park;
+  if (saved.park && typeof saved.park === 'object') state.park = normalizePark(saved.park);
   if (Array.isArray(saved.track) && saved.track.length) state.track = cloneTrack(saved.track);
   if (typeof saved.name === 'string' && saved.name) state.name = saved.name;
+  state.paidTrack = cloneTrack(state.track);
   return true;
 }
 
@@ -1332,9 +1409,10 @@ function init() {
 
   loadSavedState();
   applyUrlImport();
-  resetHistory();
+  if (state.sharedImport) resetHistory(state.paidTrack || state.track);
+  else resetHistory();
   wireControls();
-  recoverTestedRide();
+  if (!state.sharedImport) recoverTestedRide();
   rebuildCrowd();
   setWorkspaceMode(state.mode, { render: false });
   renderAll();

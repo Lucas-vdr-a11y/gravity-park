@@ -1250,8 +1250,10 @@ async function main() {
     await sleep(300);
     const sApplied = await snap();
     const saveApplied = await savedState();
+    const costOf = (ids) => ids.reduce((sum, id) => sum + (PART_COST[id] || 0), 0);
+    const netAdoptDelta = costOf([...sharedIds, 'straight']) - costOf(beforeShare.track);
     const applyOk = sApplied.track.join() === [...sharedIds, 'straight'].join() &&
-      sApplied.cash === round2(cashPreApply - 250) &&
+      sApplied.cash === round2(cashPreApply - netAdoptDelta) &&
       saveApplied && saveApplied.track.join() === sApplied.track.join();
     record(
       'explicit edit applies shared track and autosaves',
@@ -1259,6 +1261,78 @@ async function main() {
       `track=${JSON.stringify(sApplied.track)} cash ${cashPreApply}->${sApplied.cash}; saved=${JSON.stringify(saveApplied?.track)}`,
       applyOk,
       `status="${sApplied.statusText}"`
+    );
+
+    // undo restores the previously paid track and cash exactly
+    await clickSelector('[data-action="undo"]');
+    await sleep(300);
+    const sUndoAdopt = await snap();
+    const undoAdoptOk = sUndoAdopt.track.join() === beforeShare.track.join() &&
+      sUndoAdopt.cash === round2(cashPreApply);
+    record(
+      'shared adoption undo restores paid track and cash',
+      'undo after a charged shared adoption restores the previously paid track and refunds the exact net construction cost',
+      `track=${JSON.stringify(sUndoAdopt.track)} cash=${sUndoAdopt.cash} (want ${JSON.stringify(beforeShare.track)} / ${cashPreApply})`,
+      undoAdoptOk,
+      `status="${sUndoAdopt.statusText}"`
+    );
+
+    // --- overpriced shared track: preview/test allowed, adoption fails without mutation ---
+    const overpricedIds = ['station', 'lift', 'drop', 'drop', 'drop', 'loop', 'loop', 'loop', 'drop', 'curve', 'station'];
+    const overpricedEnc = encodeTrack(overpricedIds);
+    const overpricedUrl = new URL(urlArg);
+    overpricedUrl.searchParams.set('track', overpricedEnc);
+    const cashBeforeOver = (await snap()).cash;
+    const trackBeforeOver = (await snap()).track.join();
+    await navigate(overpricedUrl.toString());
+    await sleep(800);
+    const sOver = await snap();
+    const overPreviewOk = sOver.track.join() === overpricedIds.join() &&
+      sOver.sharedImport === true && sOver.cash === cashBeforeOver;
+    await clickSelector('[data-action="test"]');
+    await sleep(800);
+    const sOverTest = await snap();
+    const overTestOk = sOverTest.rideStatus != null && sOverTest.sharedImport === true &&
+      sOverTest.cash === cashBeforeOver;
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const sOverOpen = await snap();
+    const overAdoptBlockedOk = sOverOpen.sharedImport === true &&
+      sOverOpen.cash === cashBeforeOver && sOverOpen.track.join() === overpricedIds.join();
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const sOverReload = await snap();
+    const overReloadOk = sOverReload.track.join() === trackBeforeOver;
+    record(
+      'overpriced shared track stays preview-only',
+      'an overpriced shared track can be previewed and tested for free, but keeping/opening it is blocked without charging or mutating state, and reload restores the paid track',
+      `preview=${sOver.sharedImport} test=${sOverTest.rideStatus} openCash=${sOverOpen.cash} (before ${cashBeforeOver}) reloadTrack=${JSON.stringify(sOverReload.track)}`,
+      overPreviewOk && overTestOk && overAdoptBlockedOk && overReloadOk,
+      `status="${sOverOpen.statusText}"`
+    );
+
+    // Opening a safe shared design adopts it at the net construction cost.
+    await resetApp(urlArg);
+    const paidBeforeOpen = await snap();
+    const openSharedIds = ['station', 'lift', 'drop', 'hill', 'brake', 'station'];
+    const openSharedUrl = new URL(urlArg);
+    openSharedUrl.searchParams.set('track', encodeTrack(openSharedIds));
+    await navigate(openSharedUrl.toString());
+    await clickSelector('[data-action="test"]');
+    const testedPreview = await snap();
+    await clickSelector('[data-action="open"]');
+    const adoptedOpen = await snap();
+    const adoptedSave = await savedState();
+    const expectedOpenCash = round2(paidBeforeOpen.cash + costOf(paidBeforeOpen.track) - costOf(openSharedIds));
+    record(
+      'opening a safe preview applies the net construction balance',
+      'testing leaves cash untouched, then opening adopts the safe design at the exact net cost and saves that balance',
+      `test=${testedPreview.rideStatus} cash=${paidBeforeOpen.cash}->${testedPreview.cash}->${adoptedOpen.cash} want=${expectedOpenCash} opened=${adoptedOpen.open} saved=${adoptedSave?.cash}`,
+      testedPreview.sharedImport && testedPreview.cash === paidBeforeOpen.cash &&
+        testedPreview.rideStatus === 'complete' && adoptedOpen.open && !adoptedOpen.sharedImport &&
+        adoptedOpen.cash === expectedOpenCash && adoptedSave?.cash === expectedOpenCash &&
+        adoptedSave?.track.join() === openSharedIds.join(),
+      `status="${adoptedOpen.statusText}"`
     );
 
     // --- keyboard facility placement at a real coordinate ---
@@ -1779,6 +1853,177 @@ async function main() {
       'pressing End on the focused range sets the charged ticket price to 100 through the normal transition, updates the readout and persists via autosave',
       `model=${priceEnd.model} value=${priceEnd.value} output="${priceEnd.output}" saved=${priceEnd.saved}`,
       priceEnd.model === 100 && Number(priceEnd.value) === 100 && priceEnd.saved === 100
+    );
+
+    // --- malformed-but-structural v1 save: over-cap daily guests normalize on load ---
+    await resetApp(urlArg);
+    await evFn(() => {
+      const s = window.__gravityPark;
+      const park = JSON.parse(JSON.stringify(s.park));
+      park.guests = 5001;
+      park.open = true;
+      const payload = { version: 1, state: { park, track: s.track.slice(), name: s.name || 'Over-cap Fixture' } };
+      localStorage.setItem('gravity-park.save', JSON.stringify(payload));
+    });
+    await navigate(urlArg);
+    await sleep(1200);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    const overCapOpen = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s && s.crowd;
+      return {
+        open: !!(s && s.park && s.park.open),
+        guests: s && s.park ? s.park.guests : null,
+        hasCrowd: !!c,
+        crowdCount: c && typeof c.count === 'number' ? c.count : null,
+        savedGuests: (() => { try { return JSON.parse(localStorage.getItem('gravity-park.save'))?.state?.park?.guests ?? null; } catch { return null; } })(),
+      };
+    });
+    record(
+      'over-cap v1 open save normalizes attendance and crowd on reload',
+      'a trusted v1 save with 5001 daily guests reloads as an open park with attendance and visitor count capped at the real 450 model limit',
+      `open=${overCapOpen.open} guests=${overCapOpen.guests} crowd=${overCapOpen.crowdCount} saved=${overCapOpen.savedGuests}`,
+      overCapOpen.open === true && overCapOpen.guests <= 450 && overCapOpen.guests >= 0 &&
+        overCapOpen.hasCrowd && overCapOpen.crowdCount <= 450 && overCapOpen.crowdCount === overCapOpen.guests
+    );
+
+    // closed over-cap save preserves closed state and no crowd
+    await resetApp(urlArg);
+    await evFn(() => {
+      const s = window.__gravityPark;
+      const park = JSON.parse(JSON.stringify(s.park));
+      park.guests = 5001;
+      park.open = false;
+      const payload = { version: 1, state: { park, track: s.track.slice(), name: s.name || 'Closed Over-cap Fixture' } };
+      localStorage.setItem('gravity-park.save', JSON.stringify(payload));
+    });
+    await navigate(urlArg);
+    await sleep(1200);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    const overCapClosed = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s && s.crowd;
+      return {
+        open: !!(s && s.park && s.park.open),
+        guests: s && s.park ? s.park.guests : null,
+        hasCrowd: !!c,
+        crowdCount: c && typeof c.count === 'number' ? c.count : 0,
+      };
+    });
+    record(
+      'over-cap v1 closed save preserves closed state without crowd',
+      'a trusted v1 save with 5001 daily guests and closed park reloads closed, with normalized attendance and no crowd agents',
+      `open=${overCapClosed.open} guests=${overCapClosed.guests} crowd=${overCapClosed.crowdCount}`,
+      overCapClosed.open === false && overCapClosed.guests <= 450 && !overCapClosed.hasCrowd
+    );
+
+    // --- circuit readout: shared joined circuit ---
+    const baseUrl = urlArg.split('?')[0];
+    await navigate(`${baseUrl}?track=1snLLttttLLs`);
+    await sleep(900);
+    const circuitReadout = await evFn(() => (document.getElementById('route-readout')?.textContent || '').trim());
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const circuitTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const samples = Array.isArray(s.rideSamples) ? s.rideSamples : [];
+      const first = samples.length ? samples[0] : null;
+      const last = samples.length ? samples[samples.length - 1] : null;
+      const dist = (first && last) ? Math.hypot(last.x - first.x, last.y - first.y, last.z - first.z) : null;
+      return {
+        track: (s.track || []).slice(),
+        readout: (document.getElementById('route-readout')?.textContent || '').trim(),
+        rideStatus: s.rideStatus ?? null,
+        samples: samples.length,
+        lastSpeed: last ? last.speed : null,
+        seamDistance: dist,
+      };
+    });
+    record(
+      'shared joined circuit readout and 3 m/s return',
+      '?track=1snLLttttLLs imports the 460 m joined circuit, readout reports joined seam and 44 m return, and Test ride completes returning near 3 m/s at the seam',
+      `track=${JSON.stringify(circuitTest.track)} readout="${circuitTest.readout}" rideStatus=${circuitTest.rideStatus} samples=${circuitTest.samples} lastSpeed=${circuitTest.lastSpeed} seam=${circuitTest.seamDistance}`,
+      circuitTest.track.join() === 'station,launch,curve-left,curve-left,straight,straight,straight,straight,curve-left,curve-left,station'.split(',').join(',') &&
+        /joined/i.test(circuitReadout) && /460/.test(circuitReadout) && /44/.test(circuitReadout) &&
+        circuitTest.rideStatus === 'complete' && circuitTest.samples > 10 &&
+        circuitTest.lastSpeed != null && Math.abs(circuitTest.lastSpeed - 3) < 1e-4 &&
+        circuitTest.seamDistance != null && circuitTest.seamDistance < 1e-6
+    );
+
+    // mirrored joined circuit
+    await navigate(`${baseUrl}?track=1snRRttttRRs`);
+    await sleep(900);
+    const mirroredReadout = await evFn(() => (document.getElementById('route-readout')?.textContent || '').trim());
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const mirroredTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const samples = Array.isArray(s.rideSamples) ? s.rideSamples : [];
+      const last = samples.length ? samples[samples.length - 1] : null;
+      return { rideStatus: s.rideStatus ?? null, samples: samples.length, lastSpeed: last ? last.speed : null, readout: (document.getElementById('route-readout')?.textContent || '').trim() };
+    });
+    record(
+      'mirrored joined circuit readout and return',
+      '?track=1snRRttttRRs imports the mirrored joined circuit with joined readout and completes near 3 m/s',
+      `readout="${mirroredReadout}" rideStatus=${mirroredTest.rideStatus} samples=${mirroredTest.samples} lastSpeed=${mirroredTest.lastSpeed}`,
+      /joined/i.test(mirroredReadout) && /460/.test(mirroredReadout) && /44/.test(mirroredReadout) &&
+        mirroredTest.rideStatus === 'complete' && mirroredTest.samples > 10 &&
+        mirroredTest.lastSpeed != null && Math.abs(mirroredTest.lastSpeed - 3) < 1e-4
+    );
+
+    // geometrically open starter stays one-way and testable
+    await resetApp(urlArg);
+    await sleep(600);
+    const starterReadout = await evFn(() => (document.getElementById('route-readout')?.textContent || '').trim());
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const starterTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      return { rideStatus: s.rideStatus ?? null, samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0, readout: (document.getElementById('route-readout')?.textContent || '').trim() };
+    });
+    record(
+      'open starter route stays one-way and testable',
+      'starter track readout stays one-way (not joined) while Test ride still completes',
+      `readout="${starterReadout}" rideStatus=${starterTest.rideStatus} samples=${starterTest.samples}`,
+      /one-way/i.test(starterReadout) && !/joined/i.test(starterReadout) &&
+        starterTest.rideStatus != null && starterTest.samples > 10
+    );
+
+    await setViewport(1440, 900);
+    const paletteLayout = await evFn(() => {
+      const palette = document.getElementById('pieces');
+      const builder = palette?.closest('.panel__body');
+      if (!builder) return null;
+      const boundary = builder.getBoundingClientRect().bottom;
+      const bottom = Math.max(...Array.from(palette.querySelectorAll('[data-part]'), (piece) => piece.getBoundingClientRect().bottom));
+      return { bottom, boundary };
+    });
+    record(
+      'the measured route leaves the entire piece palette visible at 1440x900',
+      'the builder body fits all four piece rows above the separate timeline',
+      `paletteBottom=${paletteLayout?.bottom} builderBottom=${paletteLayout?.boundary}`,
+      !!paletteLayout && paletteLayout.bottom <= paletteLayout.boundary + 0.5
+    );
+
+    // desktop/mobile layout for circuit page
+    await setViewport(1366, 900);
+    const ovDeskC = await overflow();
+    await setViewport(390, 844);
+    const ovMobC = await overflow();
+    await setViewport(1366, 900);
+    record(
+      'circuit page has no horizontal overflow on desktop or mobile',
+      'document scrollWidth fits clientWidth at 1366px and 390px for the joined circuit',
+      `desktop ${ovDeskC.scrollWidth}>${ovDeskC.clientWidth} overflow=${ovDeskC.overflow}; mobile ${ovMobC.scrollWidth}>${ovMobC.clientWidth} overflow=${ovMobC.overflow}`,
+      !ovDeskC.overflow && !ovMobC.overflow
     );
 
     record(
