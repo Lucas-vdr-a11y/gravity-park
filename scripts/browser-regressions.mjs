@@ -2608,6 +2608,9 @@ async function main() {
     const saveModule = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
     const airEnc = saveModule.encodeTrack(['station', 'lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']);
     await resetApp(urlArg);
+    const paidSetupRemoved = await clickSelector('[data-action="remove"][data-index="8"]');
+    const paidSetupRestored = await clickSelector('[data-part="station"]');
+    const paidBeforeAirtimePreview = await savedState();
     const airShareUrl = new URL(urlArg);
     airShareUrl.searchParams.set('track', airEnc);
     await navigate(airShareUrl.toString());
@@ -2672,7 +2675,8 @@ async function main() {
       'advancing an unpaid preview preserves the paid park and airtime milestone',
       'Next day requests adoption and leaves day, cash, the milestone and the saved park alone',
       `day ${beforePreviewDay.day}→${afterPreviewDay.day} cash ${beforePreviewDay.cash}→${afterPreviewDay.cash} completed=${JSON.stringify(afterPreviewDay.completed)} sameSave=${beforePreviewDay.saved === afterPreviewDay.saved} status="${afterPreviewDay.status}"`,
-      clickedPreviewDay.ok && afterPreviewDay.sharedImport && beforePreviewDay.day === afterPreviewDay.day &&
+      paidSetupRemoved.ok && paidSetupRestored.ok && paidBeforeAirtimePreview?.track.length === 9 &&
+        beforePreviewDay.saved !== null && clickedPreviewDay.ok && afterPreviewDay.sharedImport && beforePreviewDay.day === afterPreviewDay.day &&
         beforePreviewDay.cash === afterPreviewDay.cash && beforePreviewDay.saved === afterPreviewDay.saved &&
         !afterPreviewDay.completed.includes('airtime-goal') && /Adopt the shared design/.test(afterPreviewDay.status)
     );
