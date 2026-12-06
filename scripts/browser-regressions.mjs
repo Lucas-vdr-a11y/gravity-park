@@ -1259,6 +1259,22 @@ async function main() {
         starterTest.rideStatus != null && starterTest.samples > 10
     );
 
+    await setViewport(1440, 900);
+    const paletteLayout = await evFn(() => {
+      const palette = document.getElementById('pieces');
+      const builder = palette?.closest('.panel__body');
+      if (!builder) return null;
+      const boundary = builder.getBoundingClientRect().bottom;
+      const bottom = Math.max(...Array.from(palette.querySelectorAll('[data-part]'), (piece) => piece.getBoundingClientRect().bottom));
+      return { bottom, boundary };
+    });
+    record(
+      'the measured route leaves the entire piece palette visible at 1440x900',
+      'the builder body fits all four piece rows above the separate timeline',
+      `paletteBottom=${paletteLayout?.bottom} builderBottom=${paletteLayout?.boundary}`,
+      !!paletteLayout && paletteLayout.bottom <= paletteLayout.boundary + 0.5
+    );
+
     // desktop/mobile layout for circuit page
     await setViewport(1366, 900);
     const ovDeskC = await overflow();
