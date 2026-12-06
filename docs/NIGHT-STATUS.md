@@ -1,21 +1,17 @@
 # Overnight handoff
 
-1. Integrate the pending foundation files and get all scoped tests/build green. Known issues at 21:05 CET: mechanical energy, UI layout selectors, editor accounting and parked/open ride state. Implementations and regression checks have separate workers.
-2. Run local browser E2E and T3 desktop/mobile inspection for Build, Test, Park, help, sharing and invalid run states. Get an independent vision review. Capture reference screenshots.
-3. Publish first integrated release on the existing GitHub public repo. Verify actual Pages asset loading and E2E in the published path. Report 4096+ actual track simulations, guest economics, load and build metrics.
-4. Keep independent improvements queued up to the 07:00 CET freeze. Prioritize a real closed route with geometry validation, expressive track editing, a measured three-airtime challenge, full guest/queue simulation, readable detail and performance profiling. Keep later ideas within the same world.
-5. Work on proven safe items from 07:00 until 08:00 CET, then finish the report. Count only actual merges that passed checks.
+1. Two gameplay merges are live on `main` (`10a426e`, 2/50) with green CI and deployment. Keep independent improvements queued up to 07:00 CET. Prioritize closure geometry, the three-airtime challenge, real guest throughput and load profiling.
+2. Work on proven safe items from 07:00 until 08:00 CET, then finish the report. Count only actual merges that passed checks.
+3. Next candidate is the left and right banked turns. Verify that the entire palette fits on desktop and remains reachable on mobile. Capture current images and obtain independent review.
 
-All runtime work stays within this directory. Existing provider accounts only. Probe current free catalogs: OpenCode, Command Code and standard Devin models. Use DeepSeek for no new jobs per user update. GitHub Pages workflow source is enabled on the existing remote.
+All runtime work stays within this directory. Existing provider accounts only. No signup, no paid tokens/credits. DeepSeek excluded from new jobs. GitHub Pages workflow source is enabled.
 
-## Live status · 21:40 CET
+## Live status · 21:55 CET
 
-- Branch `night/foundation`, basiscommit `59fbf6f`. Geen spelmerge naar `main`, geen Pages-deploy; publieke `main` bevat alleen de voorbereidende nulmeting.
-- Fysica groen lokaal: [`.night/foundation-physics-2134.tap`](../.night/foundation-physics-2134.tap) 68/68 na fail-first-reparatie (loop-eindpunt 6,0968G → 1,000G) plus gezonde analytische cirkelfixture. Track-fuzz genereerde duizenden banen; 4096+ gevalideerd en gesimuleerd met determinisme en zonder waargenomen invariantbreuken (geen exacte aantallen zonder rapport).
-- Browser-E2E 17/17 op `http://127.0.0.1:5174` (`node scripts/browser-regressions.mjs`). Laatste referenties gecontroleerd: [build](screenshots/build.png), [test](screenshots/test.png), [park](screenshots/park.png), [mobile-build](screenshots/mobile-build.png), [mobile-help](screenshots/mobile-help.png); breder leesbaar bebost terrein, grafiek leeg, play-icoon/cursor aanwezig.
-- Desktopwerkelijke testrit: 41,68 s, 20,7 m/s, -1,12/2,90G, 0,076 kWh. Dag 1: 71 gasten, 791,65 omzet, 0,17 energie, 30,63 onderhoud, 760,85 winst.
-- Onafhankelijke SWE-2.1-beeldreview (eerder): G-cursor en telefoonweergave oké; definitieve exacte referentiereview staat nog open.
-- Node-kwaliteitslus herstart met vaste schijfmeting, content-hashes en JSONL-code; gebruik actuele logs, oude JSONL gearchiveerd. `.night/state.json` bevat eerder groen buildbewijs (67/67 tests, build exit 0, 9 artifacts, 184571 bytes); dist-grootte alleen bestaand bewijs, laatste live build na screenshots wordt nog opgebouwd.
-- Geen echte 5000 gasten in Chrome bewezen. Benchmark configureert `park.guests = 5000`, maar renderer/park-API tonen geen per-guest-render; scratch Node typed-array: 5000/stap, p95 0,122 ms (geen renderclaim).
-- OpenCode-voortgang: exact 5 gerichte scriptopties gecontroleerd; gepland "alle route-opties", niet uitvoeren. Providers: `opencode models`/`auth list` werkten 21:23/21:27 CET (oude DB-foutnotitie achterhaald). Go-routes nul marginale tekstprijs per publiek endpoint; korte no-tool-probes 21:30 gaven `GRAVITY_OK`. DeepSeek uitgesloten; Muse Spark Contributor kost tokens.
-- Actieve gates vóór merge: finale exacte referentiereview, laatste live build na screenshots, daarna groene releasepoort/publicatie. Dev-server: `http://127.0.0.1:5174`.
+- `main` clean at ~21:48 CET (other worktree `.night/publish`). First verified gameplay merge `c99701d` already pushed. GitHub Actions CI+deploy succeeded: https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47699552047. Published site actually played via T3 browser: https://lucas-vdr-a11y.github.io/gravity-park/ — Run test complete 41.68 s; Park Open/Next day: 71 guests, EUR 791.65 rev, 0.17 energy, 30.63 maintenance, 760.85 profit; no console errors.
+- Initial observed Pages visit (one load): FCP 628 ms, DOMContentLoaded 776 ms, load 780 ms (playability timing still to benchmark).
+- Local verified evidence: 68 tests green (`node --test`), 17/17 browser regression checks on production dist (`localhost:5175`), 202023 uncompressed bytes, five exact reference PNGs reviewed by distinct vision-capable free model SWE-2.1.
+- Provider probe (local log `.night/probe-opencode-current.jsonl`, gitignored): complete sweep 44 routes from CLI/catalog, 13 zero-price eligible, 3 Go passed, 10 baseline quota, 31 rejected (includes DeepSeek and missing Tidepool); no retries.
+- Park balance deployed in `10a426e`. All 69 tests and 17 browser flows passed. The first operated day has 75 guests and €803.81 profit. The visual comparison passed on desktop and mobile.
+- Four Command Code routes and both Devin standard routes passed the free-model probe. The OpenCode list exits with an error when catalog discovery fails.
+- The quality loop runs until 08:00 CET. A permanent CLI test verifies the first changed path is logged intact. The in-game crowd prototype has passed at 71 moving guests. The 5,000-guest test needs a real-browser Park-mode measurement.

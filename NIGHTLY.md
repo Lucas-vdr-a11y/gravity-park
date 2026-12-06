@@ -71,7 +71,7 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 ## Geïntegreerde lokale kandidaat · 21:40 CET
 
 - Lokale kandidaat op branch `night/foundation`, basiscommit `59fbf6f` (`git log -1`). Geen spelmerge naar `main`, geen Pages-deploy.
-- Fysica: [`.night/foundation-physics-2134.tap`](.night/foundation-physics-2134.tap) 68/68 na fail-first-reparatie (loop-eindpunt 6,0968G → 1,000G) plus gezonde analytische cirkelfixture. Track-fuzz genereerde duizenden banen; 4096+ gevalideerd en gesimuleerd met determinisme en zonder waargenomen invariantbreuken (geen exacte aantallen zonder rapport).
+- Fysica: lokale TAP-log `.night/foundation-physics-2134.tap` (gitignored) 68/68 na fail-first-reparatie (loop-eindpunt 6,0968G → 1,000G) plus gezonde analytische cirkelfixture. Track-fuzz genereerde duizenden banen; 4096+ gevalideerd en gesimuleerd met determinisme en zonder waargenomen invariantbreuken (geen exacte aantallen zonder rapport).
 - Browser-E2E 17/17 op `http://127.0.0.1:5174` (`node scripts/browser-regressions.mjs`). Laatste referenties gecontroleerd: [build](docs/screenshots/build.png), [test](docs/screenshots/test.png), [park](docs/screenshots/park.png), [mobile-build](docs/screenshots/mobile-build.png), [mobile-help](docs/screenshots/mobile-help.png); breder leesbaar bebost terrein, grafiek leeg, play-icoon/cursor aanwezig.
 - Desktopwerkelijke testrit: 41,68 s, 20,7 m/s, -1,12/2,90G, 0,076 kWh. Dag 1: 71 gasten, 791,65 omzet, 0,17 energie, 30,63 onderhoud, 760,85 winst.
 - Onafhankelijke SWE-2.1-beeldreview (eerder) zag G-cursor en telefoonweergave oké; definitieve exacte referentiereview staat nog open.
@@ -79,3 +79,18 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Geen echte 5000 gasten in Chrome bewezen. Alleen scratch Node typed-array: 5000/stap, p95 0,122 ms (geen renderclaim).
 - OpenCode-voortgang: exact 5 gerichte scriptopties gecontroleerd; gepland "alle route-opties", niet uitvoeren.
 - Dist-grootte: alleen bestaand bewijs; laatste live build na screenshots wordt nog opgebouwd.
+
+## Eerste publieke gameplay-release · 21:48 CET
+
+- `main` is schoon om ~21:48 CET (andere worktree `.night/publish`). Eerste geverifieerde gameplay-merge `c99701d` (1/50) is al gepusht. GitHub Actions CI+deploy geslaagd: https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47699552047.
+- Gepubliceerde site daadwerkelijk gespeeld via T3-browser: https://lucas-vdr-a11y.github.io/gravity-park/ — Run test complete 41,68 s; Park Open/Next day: 71 gasten, EUR 791,65 omzet, 0,17 energie, 30,63 onderhoud, 760,85 winst; geen consolefouten.
+- Eerste geobserveerde Pages-bezoek (één load): FCP 628 ms, DOMContentLoaded 776 ms, load 780 ms (playability-timing nog te benchmarken).
+- Lokaal geverifieerd: 68 tests groen (`node --test`), 17/17 browserregressies op productie-dist (`localhost:5175`), 202023 ongecomprimeerde bytes, vijf exacte referentie-PNG's beoordeeld door een afzonderlijk vision-capabel gratis model (SWE-2.1).
+- Providerprobe (lokaal logbestand `.night/probe-opencode-current.jsonl`, gitignored): volledige sweep 44 routes uit CLI/catalogus, 13 zero-price eligible, 3 Go geslaagd, 10 baseline-quota, 31 afgewezen (inclusief DeepSeek en ontbrekende Tidepool); geen retries.
+
+## Parkbalans en gratis modellen · 21:55 CET
+
+- Tweede spelmerge `10a426e` staat op `main`. Alle 69 tests en 17 browserchecks slaagden. De onafhankelijke beeldreview controleerde de [desktopweergave](docs/screenshots/park.png) en mobiele parkbediening. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47700017850).
+- Bij de startprijs kwamen op dag 1 75 gasten. De meter registreerde €836,25 omzet, €0,19 energie, €32,25 onderhoud en €803,81 winst. Over 14 dagen verdiende een gematigde baan met onderhoud €19.051,03 bij €12 entree. Zonder onderhoud was dit €11.858,10. Een toegelaten baan met zware G-krachten verdiende €15.504,62.
+- De vier gratis Command Code-routes Glyph Cluster, Flint 1.1, Beam Contributor en Tinsel Alpha antwoordden op de korte proef. Beide standaardmodellen van Devin antwoordden ook. De uitvoer vermeldde exact `swe-2-1-medium` en `swe-2-flash-medium`.
+- De kwaliteitslus draait tot 08:00 CET. De padnaam van de eerste gewijzigde Git-file verloor een teken. De nieuwe CLI-regressietest toonde `lpha.txt` waar `alpha.txt` verwacht werd en slaagt na de correctie.
