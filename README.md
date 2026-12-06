@@ -51,6 +51,12 @@ npm run build  # copies the runtime to dist/ and enforces the 1 MB budget
 
 There are no runtime dependencies. Useful references: [technical contracts](docs/CONTRACT.md), [nightly log](NIGHTLY.md), [status](docs/NIGHT-STATUS.md).
 
+### Visitor stress test
+
+Run `npm run build`, then run `node scripts/guest-benchmark.mjs --build dist --fixture wide --duration 12000 --out .night/guest-benchmark/wide.json` with Chrome installed. The benchmark loads the built game and measures its normal Park animation loop with 5,000 synthetic visitors on a connected 158-tile path network. The report records movement, render counts, frame timings, and hashes of the served files.
+
+On an Apple M3 Pro with headless Chrome 158, the 12-second run advanced all 5,000 visitors per frame at about 60 fps. They contributed to 44–45 on-screen density cells, with a 0.50 ms p95 draw time and zero dropped frames or long tasks during the measured interval. Normal park days simulate up to 450 visitors.
+
 ## Overnight AI build
 
 This repository is being built in an overnight, free-model AI workflow (main agent orchestrates small verified tasks; no paid model use). Progress, evidence, and model notes are recorded in [NIGHTLY.md](NIGHTLY.md).
