@@ -1403,7 +1403,9 @@ function onCanvasPointerMove(event) {
     if (distance < CAMERA_DRAG_THRESHOLD) return;
     drag.dragging = true;
     state.canvas.classList.add('is-panning');
-    state.canvas.setPointerCapture?.(event.pointerId);
+    try {
+      state.canvas.setPointerCapture(event.pointerId);
+    } catch {}
   }
   const dpr = window.devicePixelRatio || 1;
   state.renderer.panBy((event.clientX - drag.lastClientX) * dpr, (event.clientY - drag.lastClientY) * dpr);
@@ -1418,9 +1420,11 @@ function endCanvasPointer(event) {
   if (!drag || event.pointerId !== drag.pointerId) return;
   state.cameraDrag = null;
   state.canvas.classList.remove('is-panning');
-  state.suppressCanvasClick = drag.dragging && event.type === 'pointerup';
-  if (state.suppressCanvasClick) updateHoverFromEvent(event);
-  if (state.canvas.hasPointerCapture?.(event.pointerId)) state.canvas.releasePointerCapture(event.pointerId);
+  state.suppressCanvasClick = drag.dragging;
+  if (drag.dragging && event.type === 'pointerup') updateHoverFromEvent(event);
+  try {
+    if (state.canvas.hasPointerCapture(event.pointerId)) state.canvas.releasePointerCapture(event.pointerId);
+  } catch {}
 }
 
 function zoomToFocus(delta) {

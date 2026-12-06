@@ -905,7 +905,7 @@ export function createRenderer(canvas) {
     const width = canvas.width || 1;
     const height = canvas.height || 1;
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    const margin = Math.min(120 * dpr, width * 0.2, height * 0.2);
+    const margin = Math.min(32 * dpr, width * 0.1, height * 0.1);
     const { minX, maxX, minZ, maxZ, cx, cy } = base;
     const scale = transform.scale;
     const minScreenX = cx + (minX - maxZ) * ISO_X * scale;

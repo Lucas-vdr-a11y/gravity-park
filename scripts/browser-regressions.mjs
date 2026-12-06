@@ -2859,185 +2859,69 @@ async function main() {
     await sleep(150);
     await clickSelector('[data-action="zoom-reset"]');
 
-    // --- cancelled drag must not suppress the next genuine click placement ---
+    // Cancel an active real drag, then place one path with a new pointer gesture.
     await resetApp(urlArg);
-    for (let i = 0; i < 50; i += 1) {
-      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
-      if (ready) break;
-      await sleep(200);
+    const cancelPathSelected = await clickSelector('[data-facility="path"]');
+    const cancelCanvas = await rectOf('#park-canvas', 'center');
+    const cancelBefore = await snap();
+    await mouseDownAt(cancelCanvas.x, cancelCanvas.y);
+    const cancelEnd = { x: cancelCanvas.x + 52, y: cancelCanvas.y + 32 };
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...cancelEnd, buttons: 1 }, sessionId);
+    const dragId = await evFn(() => {
+      const drag = window.__gravityPark.cameraDrag;
+      return drag?.dragging ? drag.pointerId : null;
+    });
+    if (dragId !== null) {
+      await evFn((pointerId) => {
+        document.getElementById('park-canvas').dispatchEvent(new PointerEvent('pointercancel', {
+          pointerId, bubbles: true, pointerType: 'mouse', isPrimary: true,
+        }));
+      }, dragId);
     }
-    await setViewport(1366, 900, 1);
-    await sleep(200);
-    const canvasBox = await rectOf('#park-canvas', 'center');
-    // Select Path facility by trusted keyboard.
-    await evFn(() => document.querySelector('[data-facility="path"]').focus());
-    await pressEnter();
-    await sleep(200);
-
-    // Find a free tile.
-    let freeTile = null;
-    for (const fx of [0.35, 0.6, 0.25, 0.7, 0.45]) {
-      for (const fy of [0.35, 0.6, 0.25, 0.7, 0.5]) {
-        const px = canvasBox.x - canvasBox.w / 2 + canvasBox.w * fx;
-        const py = canvasBox.y - canvasBox.h / 2 + canvasBox.h * fy;
-        await mouseMove(px, py);
-        await sleep(80);
-        const g = await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
-        const occupied = await evFn((gg) => window.__gravityPark.park.facilities.some((f) => f.x === Math.round(gg.x) && f.z === Math.round(gg.z)), g);
-        if (Math.abs(g.x) <= 40 && Math.abs(g.z) <= 40 && !occupied) { freeTile = { px, py, gx: g.x, gz: g.z }; break; }
+    await mouseUpAt(cancelEnd.x, cancelEnd.y);
+    const cancelAfter = await snap();
+    const cancelTarget = await evFn(() => {
+      const state = window.__gravityPark;
+      for (const [x, z] of [[3, 0], [4, 0], [0, -1], [4, 4]]) {
+        if (state.park.facilities.some((f) => f.x === x && f.z === z)) continue;
+        const projected = state.renderer.projectWorld(x, z);
+        const client = { x: Math.round(projected.x), y: Math.round(projected.y) };
+        const picked = state.renderer.pick(client.x, client.y);
+        if (document.elementFromPoint(client.x, client.y) === state.canvas &&
+            Math.round(picked.x) === x && Math.round(picked.z) === z) return { x, z, client };
       }
-      if (freeTile) break;
-    }
-
-    // Genuine cancelled drag: trusted pointer drag, then browser-level pointercancel.
-    let cancelResult = null;
-    if (freeTile) {
-      const dragStartX = freeTile.px;
-      const dragStartY = freeTile.py;
-      await mouseDownAt(dragStartX, dragStartY);
-      await sleep(30);
-      for (let i = 1; i <= 10; i++) {
-        await mouseMove(dragStartX + i * 12, dragStartY + i * 6);
-        await sleep(20);
-      }
-      await sleep(60);
-      const duringDrag = await evFn(() => ({
-        dragging: !!window.__gravityPark.cameraDrag?.dragging,
-        hasDrag: !!window.__gravityPark.cameraDrag,
-        suppress: !!window.__gravityPark.suppressCanvasClick,
-      }));
-      // Dispatch pointercancel (browser event) to simulate a real cancelled gesture.
-      await evFn(() => {
-        const canvas = document.getElementById('park-canvas');
-        const drag = window.__gravityPark.cameraDrag;
-        const id = drag ? drag.pointerId : 1;
-        canvas.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id, bubbles: true, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0 }));
-      });
-      await sleep(100);
-      // Release the mouse button (may be ignored after cancel; harmless).
-      await mouseUpAt(dragStartX + 120, dragStartY + 60);
-      await sleep(100);
-      const afterCancel = await evFn(() => ({
-        dragging: !!window.__gravityPark.cameraDrag?.dragging,
-        hasDrag: !!window.__gravityPark.cameraDrag,
-        suppress: !!window.__gravityPark.suppressCanvasClick,
-        facilities: window.__gravityPark.park.facilities.length,
-        cash: window.__gravityPark.park.cash,
-      }));
-
-      // Now a genuine click placement on a (possibly different) free tile.
-      let placeTile = null;
-      for (const fx of [0.62, 0.38, 0.72, 0.28, 0.5]) {
-        for (const fy of [0.38, 0.62, 0.28, 0.72, 0.5]) {
-          const px = canvasBox.x - canvasBox.w / 2 + canvasBox.w * fx;
-          const py = canvasBox.y - canvasBox.h / 2 + canvasBox.h * fy;
-          await mouseMove(px, py);
-          await sleep(80);
-          const g = await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
-          const occupied = await evFn((gg) => window.__gravityPark.park.facilities.some((f) => f.x === Math.round(gg.x) && f.z === Math.round(gg.z)), g);
-          if (Math.abs(g.x) <= 40 && Math.abs(g.z) <= 40 && !occupied) { placeTile = { px, py, gx: Math.round(g.x), gz: Math.round(g.z) }; break; }
-        }
-        if (placeTile) break;
-      }
-      if (placeTile) {
-        // Genuine click: move + press + release (trusted).
-        await mouseMove(placeTile.px, placeTile.py);
-        await sleep(80);
-        await mouseClickAt(placeTile.px, placeTile.py);
-        await sleep(250);
-      }
-      const afterClick = await evFn(() => ({
-        facilities: window.__gravityPark.park.facilities.length,
-        cash: window.__gravityPark.park.cash,
-        suppress: !!window.__gravityPark.suppressCanvasClick,
-        list: window.__gravityPark.park.facilities.slice(),
-      }));
-      const placed = placeTile ? afterClick.list.some((f) => f.x === placeTile.gx && f.z === placeTile.gz && f.type === 'path') : false;
-      cancelResult = { duringDrag, afterCancel, afterClick, placeTile, placed };
-    }
-
+      return null;
+    });
+    if (cancelTarget) await mouseClickAt(cancelTarget.client.x, cancelTarget.client.y);
+    const cancelPlaced = await snap();
+    const cancelPlacedTile = cancelTarget && cancelPlaced.facilityList.some((f) =>
+      f.type === 'path' && f.x === cancelTarget.x && f.z === cancelTarget.z);
     record(
-      'cancelled drag does not suppress the next genuine facility placement',
-      'after a pointercancel-cancelled drag, the next trusted click places a facility at the clicked tile',
-      cancelResult
-        ? `duringDrag=${JSON.stringify(cancelResult.duringDrag)} afterCancel=${JSON.stringify(cancelResult.afterCancel)} afterClick facilities=${cancelResult.afterClick.facilities} cash=${cancelResult.afterClick.cash} suppress=${cancelResult.afterClick.suppress} placed=${cancelResult.placed} target=${JSON.stringify(cancelResult.placeTile)}`
-        : 'no free tile found for cancelled-drag test',
-      !!cancelResult && cancelResult.duringDrag.dragging === true && cancelResult.afterCancel.hasDrag === false && cancelResult.afterCancel.suppress === false && cancelResult.placed === true && cancelResult.afterClick.facilities === cancelResult.afterCancel.facilities + 1
+      'cancelled drag does not place a facility or suppress the next genuine click',
+      'cancelling a captured drag leaves the balance and map intact, then a new trusted click places exactly one path on the intended tile',
+      `drag=${dragId} cash ${cancelBefore.cash}→${cancelAfter.cash}→${cancelPlaced.cash} facilities ${cancelBefore.facilities}→${cancelAfter.facilities}→${cancelPlaced.facilities} target=${JSON.stringify(cancelTarget)} placed=${cancelPlacedTile}`,
+      cancelPathSelected.ok && dragId !== null && cancelBefore.cash === cancelAfter.cash &&
+        cancelBefore.facilities === cancelAfter.facilities && cancelPlacedTile &&
+        cancelPlaced.facilities === cancelAfter.facilities + 1 && cancelPlaced.cash === cancelAfter.cash - 10
     );
 
-    // --- arrow keys must not be stolen during facility targeting ---
     await resetApp(urlArg);
-    for (let i = 0; i < 50; i += 1) {
-      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
-      if (ready) break;
-      await sleep(200);
-    }
-    await setViewport(1366, 900, 1);
-    await sleep(200);
-    // Select Path facility.
-    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    const arrowPathSelected = await clickSelector('[data-facility="path"]');
+    const cameraBeforeTileKeys = await evFn(() => window.__gravityPark.renderer.getCamera());
+    for (let i = 0; i < 3; i += 1) await pressKey('ArrowRight', 'ArrowRight', 39);
+    const cameraAfterTileKeys = await evFn(() => {
+      const state = window.__gravityPark;
+      return { camera: state.renderer.getCamera(), hover: state.hoverGrid };
+    });
     await pressEnter();
-    await sleep(200);
-    // Move hover to a known free tile.
-    const canvasBox2 = await rectOf('#park-canvas', 'center');
-    let targetTile = null;
-    for (const fx of [0.45, 0.55, 0.35, 0.65, 0.5]) {
-      for (const fy of [0.45, 0.55, 0.35, 0.65, 0.5]) {
-        const px = canvasBox2.x - canvasBox2.w / 2 + canvasBox2.w * fx;
-        const py = canvasBox2.y - canvasBox2.h / 2 + canvasBox2.h * fy;
-        await mouseMove(px, py);
-        await sleep(80);
-        const g = await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
-        const occupied = await evFn((gg) => window.__gravityPark.park.facilities.some((f) => f.x === Math.round(gg.x) && f.z === Math.round(gg.z)), g);
-        if (Math.abs(g.x) <= 35 && Math.abs(g.z) <= 35 && !occupied) { targetTile = { px, py, gx: Math.round(g.x), gz: Math.round(g.z) }; break; }
-      }
-      if (targetTile) break;
-    }
-    let arrowResult = null;
-    if (targetTile) {
-      await evFn(() => document.getElementById('park-canvas').focus());
-      await sleep(100);
-      const beforeArrows = await evFn(() => ({
-        cam: window.__gravityPark.renderer.getCamera(),
-        hover: { ...window.__gravityPark.hoverGrid },
-        facilityType: window.__gravityPark.facilityType,
-        facilities: window.__gravityPark.park.facilities.length,
-      }));
-      await pressKey('ArrowRight', 'ArrowRight', 39);
-      await pressKey('ArrowDown', 'ArrowDown', 40);
-      await sleep(150);
-      const afterArrows = await evFn(() => ({
-        cam: window.__gravityPark.renderer.getCamera(),
-        hover: { ...window.__gravityPark.hoverGrid },
-        facilityType: window.__gravityPark.facilityType,
-        facilities: window.__gravityPark.park.facilities.length,
-      }));
-      // Place at the nudged hover position.
-      await pressEnter();
-      await sleep(250);
-      const afterPlace = await evFn(() => ({
-        facilities: window.__gravityPark.park.facilities.length,
-        list: window.__gravityPark.park.facilities.slice(),
-        cash: window.__gravityPark.park.cash,
-      }));
-      const expected = { x: Math.round(beforeArrows.hover.x) + 1, z: Math.round(beforeArrows.hover.z) + 1 };
-      const placed = afterPlace.list.some((f) => f.x === expected.x && f.z === expected.z && f.type === 'path');
-      arrowResult = { beforeArrows, afterArrows, afterPlace, expected, placed };
-    }
-
+    const arrowPlaced = await snap();
     record(
       'arrow keys nudge facility target instead of panning camera during placement',
-      'with a facility selected, Arrow keys move hoverGrid and do not pan the camera; Enter places at the nudged tile',
-      arrowResult
-        ? `before hover=(${arrowResult.beforeArrows.hover.x.toFixed(2)},${arrowResult.beforeArrows.hover.z.toFixed(2)}) pan=(${arrowResult.beforeArrows.cam.panX.toFixed(1)},${arrowResult.beforeArrows.cam.panY.toFixed(1)}) after hover=(${arrowResult.afterArrows.hover.x.toFixed(2)},${arrowResult.afterArrows.hover.z.toFixed(2)}) pan=(${arrowResult.afterArrows.cam.panX.toFixed(1)},${arrowResult.afterArrows.cam.panY.toFixed(1)}) expected=(${arrowResult.expected.x},${arrowResult.expected.z}) placed=${arrowResult.placed} facilities ${arrowResult.beforeArrows.facilities}->${arrowResult.afterPlace.facilities}`
-        : 'no free tile found for arrow-targeting test',
-      !!arrowResult
-        && arrowResult.beforeArrows.facilityType === 'path'
-        && Math.abs(arrowResult.afterArrows.cam.panX - arrowResult.beforeArrows.cam.panX) < 0.01
-        && Math.abs(arrowResult.afterArrows.cam.panY - arrowResult.beforeArrows.cam.panY) < 0.01
-        && Math.round(arrowResult.afterArrows.hover.x) === arrowResult.expected.x
-        && Math.round(arrowResult.afterArrows.hover.z) === arrowResult.expected.z
-        && arrowResult.placed === true
+      'three ArrowRight presses on the selected facility tile move it to (3, 0) without moving the camera, then Enter builds it',
+      `target=${JSON.stringify(cameraAfterTileKeys.hover)} pan=${cameraAfterTileKeys.camera.panX},${cameraAfterTileKeys.camera.panY} cash=${arrowPlaced.cash}`,
+      arrowPathSelected.ok && cameraAfterTileKeys.hover.x === 3 && cameraAfterTileKeys.hover.z === 0 &&
+        cameraAfterTileKeys.camera.panX === cameraBeforeTileKeys.panX && cameraAfterTileKeys.camera.panY === cameraBeforeTileKeys.panY &&
+        arrowPlaced.facilityList.some((f) => f.type === 'path' && f.x === 3 && f.z === 0) && arrowPlaced.cash === 2490
     );
 
     record(
