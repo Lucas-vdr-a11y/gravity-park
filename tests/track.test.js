@@ -9,7 +9,7 @@ import {
   buildTrack,
 } from '../src/track.js';
 
-const PART_IDS = ['station', 'lift', 'drop', 'hill', 'curve', 'loop', 'launch', 'brake', 'straight'];
+const PART_IDS = ['station', 'lift', 'drop', 'hill', 'curve', 'loop', 'launch', 'brake', 'straight', 'curve-left', 'curve-right'];
 
 function mulberry32(seed) {
   let t = seed >>> 0;
@@ -77,7 +77,7 @@ function assertTrackSamples(samples, trackIds, context) {
 
 test('PARTS exposes the required part catalogue', () => {
   assert.ok(PARTS && typeof PARTS === 'object', 'PARTS should be an object');
-  assert.deepEqual(Object.keys(PARTS).sort(), [...PART_IDS].sort(), 'PARTS keys should match contract');
+  assert.deepEqual(Object.keys(PARTS).sort(), [...PART_IDS].sort());
 
   for (const id of PART_IDS) {
     const part = PARTS[id];

@@ -586,9 +586,23 @@ function ensurePiecePalette() {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.part = id;
-    button.textContent = `${part.label} · ${part.cost} €`;
     button.title = part.description;
     button.setAttribute('aria-label', `${part.label}, costs ${part.cost} euros. ${part.description}`);
+
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('class', 'icon part-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.setAttribute('focusable', 'false');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', `#icon-part-${id}`);
+    icon.appendChild(use);
+    button.appendChild(icon);
+
+    const label = document.createElement('span');
+    label.className = 'part-label';
+    label.textContent = `${part.label} · ${part.cost} €`;
+    button.appendChild(label);
+
     button.addEventListener('click', () => choosePart(id));
     ui.pieceButtons.set(id, button);
     el.appendChild(button);
@@ -700,7 +714,6 @@ function ensureRuntimeLayout() {
       background: rgb(var(--paper-rgb) / 0.72);
     }
     .panel--builder > .timeline .section-head { margin-bottom: 4px; }
-    .panel--builder > .timeline #timeline { max-height: 112px; }
     .panel--builder .panel__body { gap: 8px; padding: 8px 10px 10px; }
     .panel--builder .field { gap: 3px; }
     .panel--builder .field__input { min-height: 32px; font-size: 0.92rem; }
@@ -710,16 +723,26 @@ function ensureRuntimeLayout() {
     .panel--builder #pieces { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
     .panel--builder #pieces > button[data-part] {
       min-height: 34px;
-      padding: 5px 4px 5px 20px;
+      padding: 5px 4px;
+      gap: 4px;
       border-radius: 9px;
       font-size: 0.61rem;
       line-height: 1.12;
     }
-    .panel--builder #pieces > button[data-part]::before {
-      left: 6px;
-      width: 9px;
-      height: 9px;
-      border-width: 1.3px;
+    .panel--builder #pieces > button[data-part]::before { display: none; }
+    .panel--builder #pieces > button[data-part] .part-icon {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      color: var(--vermilion);
+    }
+    .panel--builder #pieces > button[data-part][aria-selected="true"] .part-icon,
+    .panel--builder #pieces > button[data-part].selected .part-icon {
+      color: var(--cream);
+    }
+    .panel--builder #pieces > button[data-part] .part-label {
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
   `;
   document.head.appendChild(style);

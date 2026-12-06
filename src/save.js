@@ -3,23 +3,14 @@
  * State shape: { park, track, name }
  */
 
+import { PARTS, MAX_PARTS, validateTrack } from './track.js';
+
 const SAVE_VERSION = 1;
 const STORAGE_KEY = 'gravity-park.save';
 const TRACK_ENCODING_VERSION = '1';
-const MAX_PARTS = 64;
 const MAX_NAME_LENGTH = 80;
 
-const PART_IDS = Object.freeze([
-  'station',
-  'lift',
-  'drop',
-  'hill',
-  'curve',
-  'loop',
-  'launch',
-  'brake',
-  'straight',
-]);
+const PART_IDS = Object.freeze(Object.keys(PARTS));
 
 const PART_TO_CODE = Object.freeze({
   station: 's',
@@ -31,6 +22,8 @@ const PART_TO_CODE = Object.freeze({
   launch: 'n',
   brake: 'b',
   straight: 't',
+  'curve-left': 'L',
+  'curve-right': 'R',
 });
 
 const CODE_TO_PART = Object.freeze(
@@ -38,6 +31,20 @@ const CODE_TO_PART = Object.freeze(
 );
 
 const KNOWN_PARTS = new Set(PART_IDS);
+
+for (const id of PART_IDS) {
+  if (!PART_TO_CODE[id]) {
+    throw new Error(`Missing compact track code for part "${id}"`);
+  }
+}
+for (const [id, code] of Object.entries(PART_TO_CODE)) {
+  if (!KNOWN_PARTS.has(id)) {
+    throw new Error(`Compact track code "${code}" names unknown part "${id}"`);
+  }
+}
+if (Object.keys(CODE_TO_PART).length !== Object.keys(PART_TO_CODE).length) {
+  throw new Error('Compact track codes must be unique');
+}
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -54,15 +61,7 @@ function sanitizeName(name) {
 }
 
 function isValidTrackIds(ids) {
-  if (!Array.isArray(ids)) return false;
-  if (ids.length < 1 || ids.length > MAX_PARTS) return false;
-  for (let i = 0; i < ids.length; i += 1) {
-    const id = ids[i];
-    if (typeof id !== 'string' || !KNOWN_PARTS.has(id)) return false;
-    if (id === 'station' && i !== 0 && i !== ids.length - 1) return false;
-  }
-  if (ids[0] !== 'station') return false;
-  return true;
+  return validateTrack(ids);
 }
 
 function normalizeTrack(ids) {

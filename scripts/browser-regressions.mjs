@@ -9,7 +9,8 @@
  * keys, or navigation. Screenshots land in ignored .night/.
  *
  * Checks:
- * - boot + desktop/mobile horizontal overflow
+ * - boot of the full 11-piece catalogue (9 core pieces + left/right turns) + desktop/mobile horizontal overflow
+ * - explicit left/right turns replace the starter curves at equal cost, still test-ride, and survive share/reload
  * - closed route rejects appends; timeline remove reopens it
  * - paid append -> undo -> redo cash accounting (nonzero deltas)
  * - test ride summary metrics; park open + next-day guests/revenue/wear/costs
@@ -229,18 +230,32 @@ async function main() {
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
   }
-  async function rectOf(sel) {
-    return evFn((s) => {
+  // Scrolls the control into view before measuring, then hit-tests the click
+  // point so a row clipped by overflow fails loudly instead of clicking blind.
+  async function rectOf(sel, block = 'nearest') {
+    return evFn((s, b) => {
       const el = document.querySelector(s);
       if (!el) return null;
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      el.scrollIntoView({ block: b, inline: 'nearest', behavior: 'instant' });
       const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
-    }, sel);
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      return {
+        x, y, w: r.width, h: r.height,
+        inViewport: r.top >= -0.5 && r.left >= -0.5 && r.bottom <= innerHeight + 0.5 && r.right <= innerWidth + 0.5,
+        hitTag: hit ? hit.tagName.toLowerCase() : null,
+        clickable: !!hit && (hit === el || el.contains(hit)),
+      };
+    }, sel, block);
   }
   async function clickSelector(sel) {
-    const r = await rectOf(sel);
+    let r = await rectOf(sel);
     if (!r) return { ok: false, reason: `missing ${sel}` };
+    if (!r.clickable || !r.inViewport) r = await rectOf(sel, 'center');
+    if (!r.clickable || !r.inViewport) {
+      return { ok: false, reason: `clipped ${sel} at ${Math.round(r.x)},${Math.round(r.y)} hit=${r.hitTag} inViewport=${r.inViewport}` };
+    }
     await mouseClickAt(r.x, r.y);
     await sleep(120);
     return { ok: true };
@@ -309,26 +324,43 @@ async function main() {
     await resetApp(urlArg);
 
     // --- boot ---
-    const boot = await evFn(() => ({
-      hasState: !!window.__gravityPark,
-      hasCanvas: !!document.getElementById('park-canvas'),
-      hasTelemetry: !!document.getElementById('telemetry-canvas'),
-      hasTest: !!document.querySelector('[data-action="test"]'),
-      hasUndo: !!document.querySelector('[data-action="undo"]'),
-      hasRedo: !!document.querySelector('[data-action="redo"]'),
-      hasShare: !!document.querySelector('[data-action="share"]'),
-      hasOpen: !!document.querySelector('[data-action="open"]'),
-      hasNextDay: !!document.querySelector('[data-action="next-day"]'),
-      parts: document.querySelectorAll('[data-part]').length,
-      facilities: document.querySelectorAll('[data-facility]').length,
-      timelineSteps: document.querySelectorAll('#timeline li').length,
-      status: (document.getElementById('status')?.textContent || '').trim(),
-    }));
+    const boot = await evFn(() => {
+      const partButtons = Array.from(document.querySelectorAll('[data-part]'));
+      const partIds = partButtons.map((b) => b.dataset.part);
+      const coreIds = ['station', 'lift', 'drop', 'hill', 'curve', 'loop', 'launch', 'brake', 'straight'];
+      const turnIds = ['curve-left', 'curve-right'];
+      const iconsOk = partButtons.every((b) => {
+        const use = b.querySelector('svg use');
+        const label = (b.querySelector('.part-label')?.textContent || '').trim();
+        const aria = (b.getAttribute('aria-label') || '').trim();
+        return use?.getAttribute('href') === `#icon-part-${b.dataset.part}` &&
+          !!document.querySelector(`#icon-part-${b.dataset.part}`) && !!label && !!aria;
+      });
+      return {
+        hasState: !!window.__gravityPark,
+        hasCanvas: !!document.getElementById('park-canvas'),
+        hasTelemetry: !!document.getElementById('telemetry-canvas'),
+        hasTest: !!document.querySelector('[data-action="test"]'),
+        hasUndo: !!document.querySelector('[data-action="undo"]'),
+        hasRedo: !!document.querySelector('[data-action="redo"]'),
+        hasShare: !!document.querySelector('[data-action="share"]'),
+        hasOpen: !!document.querySelector('[data-action="open"]'),
+        hasNextDay: !!document.querySelector('[data-action="next-day"]'),
+        parts: partButtons.length,
+        partIds,
+        coreCount: coreIds.filter((id) => partIds.includes(id)).length,
+        turnCount: turnIds.filter((id) => partIds.includes(id)).length,
+        iconsOk,
+        facilities: document.querySelectorAll('[data-facility]').length,
+        timelineSteps: document.querySelectorAll('#timeline li').length,
+        status: (document.getElementById('status')?.textContent || '').trim(),
+      };
+    });
     record(
       'app boots and exposes interactive controls',
-      'app loads, initializes window.__gravityPark, renders track palette, timeline, facility palette and action buttons',
-      `hasState=${boot.hasState} canvas=${boot.hasCanvas} telemetry=${boot.hasTelemetry} parts=${boot.parts} facilities=${boot.facilities} timeline=${boot.timelineSteps} status="${boot.status}"`,
-      boot.hasState && boot.hasCanvas && boot.hasTelemetry && boot.hasTest && boot.hasUndo && boot.hasRedo && boot.hasShare && boot.hasOpen && boot.hasNextDay && boot.parts === 9 && boot.facilities === 3,
+      'app loads, initializes window.__gravityPark, renders the complete 11-piece palette (9 core pieces plus left/right turns with icons), timeline, facility palette and action buttons',
+      `hasState=${boot.hasState} canvas=${boot.hasCanvas} telemetry=${boot.hasTelemetry} parts=${boot.parts} (core=${boot.coreCount}/9 turns=${boot.turnCount}/2 icons=${boot.iconsOk}) facilities=${boot.facilities} timeline=${boot.timelineSteps} ids=${boot.partIds.join(',')} status="${boot.status}"`,
+      boot.hasState && boot.hasCanvas && boot.hasTelemetry && boot.hasTest && boot.hasUndo && boot.hasRedo && boot.hasShare && boot.hasOpen && boot.hasNextDay && boot.parts === 11 && boot.coreCount === 9 && boot.turnCount === 2 && boot.iconsOk && boot.facilities === 3,
       `pageErrors=${JSON.stringify(pageErrors.slice(0, 5))}`
     );
     if (!boot.hasState) throw new Error('app did not boot; aborting dependent checks');
@@ -347,6 +379,108 @@ async function main() {
       `desktop ${ovDesk.scrollWidth}>${ovDesk.clientWidth} overflow=${ovDesk.overflow}; mobile ${ovMob.scrollWidth}>${ovMob.clientWidth} overflow=${ovMob.overflow}`,
       !ovDesk.overflow && !ovMob.overflow
     );
+
+    // --- explicit left/right turn variants in the builder ---
+    // Runs on a clean page and restores a clean page afterwards so the legacy
+    // starter-track checks below keep their original coverage.
+    await resetApp(urlArg);
+    const sTurnStart = await snap();
+    const leftIdx = sTurnStart.track.indexOf('curve');
+    const rightIdx = leftIdx >= 0 ? sTurnStart.track.indexOf('curve', leftIdx + 1) : -1;
+    const turnPalette = await evFn(() => {
+      const read = (id) => {
+        const b = document.querySelector(`[data-part="${id}"]`);
+        if (!b) return null;
+        return {
+          href: b.querySelector('svg use')?.getAttribute('href') || null,
+          label: (b.querySelector('.part-label')?.textContent || '').trim(),
+          aria: (b.getAttribute('aria-label') || '').trim(),
+        };
+      };
+      return { left: read('curve-left'), right: read('curve-right') };
+    });
+    const turnPaletteOk = !!turnPalette.left && turnPalette.left.href === '#icon-part-curve-left' &&
+      /left/i.test(turnPalette.left.aria) && !!turnPalette.right &&
+      turnPalette.right.href === '#icon-part-curve-right' && /right/i.test(turnPalette.right.aria);
+
+    const stepState = (idx) => evFn((i) => {
+      const li = document.querySelector(`#timeline li[data-index="${i}"]`);
+      const btn = li?.querySelector('button[data-select-index]');
+      return {
+        selected: !!li && (li.classList.contains('selected') || li.getAttribute('aria-selected') === 'true'),
+        pressed: btn?.getAttribute('aria-pressed') || null,
+        text: (btn?.textContent || '').trim(),
+      };
+    }, idx);
+
+    await clickSelector(`#timeline button[data-select-index="${leftIdx}"]`);
+    await sleep(200);
+    const selectedLeft = await stepState(leftIdx);
+    const cashBeforeLeft = (await snap()).cash;
+    const leftClick = await clickSelector('[data-part="curve-left"]');
+    await sleep(250);
+    const sTurnLeft = await snap();
+    const leftStep = await stepState(leftIdx);
+
+    await clickSelector(`#timeline button[data-select-index="${rightIdx}"]`);
+    await sleep(200);
+    const selectedRight = await stepState(rightIdx);
+    const cashBeforeRight = (await snap()).cash;
+    const rightClick = await clickSelector('[data-part="curve-right"]');
+    await sleep(250);
+    const sTurnRight = await snap();
+    const rightStep = await stepState(rightIdx);
+
+    record(
+      'left/right turn variants replace legacy curves at equal cost',
+      'selecting each starter Banked turn step and choosing Left/Right banked turn swaps curve→curve-left and curve→curve-right at 800 € each, so cash is unchanged and the timeline labels follow',
+      `palette=${JSON.stringify(turnPalette)} selectedLeft=${JSON.stringify(selectedLeft)} selectedRight=${JSON.stringify(selectedRight)} track[${leftIdx}]=${sTurnLeft.track[leftIdx]} track[${rightIdx}]=${sTurnRight.track[rightIdx]} cash ${sTurnStart.cash}->${cashBeforeLeft}->${sTurnLeft.cash}->${cashBeforeRight}->${sTurnRight.cash} labels="${leftStep.text}" / "${rightStep.text}" clicks=${JSON.stringify([leftClick, rightClick])}`,
+      leftIdx >= 0 && rightIdx > leftIdx && turnPaletteOk &&
+        selectedLeft.selected && selectedLeft.pressed === 'true' && selectedRight.selected && selectedRight.pressed === 'true' &&
+        leftClick.ok && rightClick.ok &&
+        sTurnLeft.track[leftIdx] === 'curve-left' && sTurnRight.track[rightIdx] === 'curve-right' &&
+        sTurnLeft.cash === cashBeforeLeft && sTurnRight.cash === cashBeforeRight &&
+        /left banked turn/i.test(leftStep.text) && /right banked turn/i.test(rightStep.text)
+    );
+
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const sTurnTest = await snap();
+    record(
+      'explicit left/right turn track completes a test ride',
+      'after replacing both starter curves, Test ride still finishes the circuit with samples and all summary metrics',
+      `track=${JSON.stringify(sTurnTest.track)} rideStatus=${sTurnTest.rideStatus} samples=${sTurnTest.rideSamples} metrics=${sTurnTest.metricsPopulated}/10 status="${sTurnTest.statusText}"`,
+      sTurnTest.track.includes('curve-left') && sTurnTest.track.includes('curve-right') &&
+        sTurnTest.rideStatus === 'complete' && sTurnTest.rideSamples > 10 && sTurnTest.metricsPopulated === 10
+    );
+
+    await clickSelector('[data-action="share"]');
+    await sleep(350);
+    const shareState = await evFn(() => ({
+      link: window.__gravityPark.lastShareLink || null,
+      status: (document.getElementById('status')?.textContent || '').trim(),
+    }));
+    const { decodeTrack: decodeTurnTrack } = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
+    const shareEnc = shareState.link ? new URL(shareState.link).searchParams.get('track') : null;
+    const sharedTurnIds = shareEnc ? decodeTurnTrack(shareEnc) : null;
+    await navigate(shareState.link || urlArg);
+    await sleep(800);
+    const sTurnShare = await snap();
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const sTurnReload = await snap();
+    const turnTrack = sTurnRight.track;
+    record(
+      'shared turn track keeps both explicit variants after reload',
+      'Share produces a compact ?track= link that decodes to the same left/right track; opening it previews both variants, and a reload restores the autosaved track with both variants intact',
+      `share=${shareEnc} decoded=${JSON.stringify(sharedTurnIds)} preview=${JSON.stringify(sTurnShare.track)} sharedImport=${sTurnShare.sharedImport} reload=${JSON.stringify(sTurnReload.track)} status="${shareState.status}"`,
+      !!sharedTurnIds && sharedTurnIds.join() === turnTrack.join() &&
+        sharedTurnIds.includes('curve-left') && sharedTurnIds.includes('curve-right') &&
+        sTurnShare.track.join() === turnTrack.join() && sTurnShare.sharedImport === true &&
+        sTurnReload.track.join() === turnTrack.join() &&
+        sTurnReload.track.includes('curve-left') && sTurnReload.track.includes('curve-right')
+    );
+    await resetApp(urlArg);
 
     // --- closed route rejects appends (starter ends with station) ---
     await resetApp(urlArg);
@@ -453,7 +587,7 @@ async function main() {
     // replace last step (index len-1) with brake via timeline select + palette click
     const repIdx = sEdited.track.length - 1;
     const oldPart = sEdited.track[repIdx];
-    const PART_COST = { station: 1200, lift: 900, drop: 700, hill: 600, curve: 800, loop: 1500, launch: 1800, brake: 400, straight: 250 };
+    const PART_COST = { station: 1200, lift: 900, drop: 700, hill: 600, curve: 800, loop: 1500, launch: 1800, brake: 400, straight: 250, 'curve-left': 800, 'curve-right': 800 };
     await clickSelector(`#timeline button[data-select-index="${repIdx}"]`);
     await sleep(200);
     const cashPreReplace = (await snap()).cash;
