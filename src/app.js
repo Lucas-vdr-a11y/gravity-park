@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, SCENARIOS } from './park.js';
+import { FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, estimateGridFee, SCENARIOS } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -64,6 +64,7 @@ const ui = {
   chartCaption: null,
   parkDetailsKey: null,
   scenarioKey: null,
+  gridEstimateKey: null,
   controlsKey: null,
 };
 
@@ -770,6 +771,7 @@ function renderAll() {
   renderSummary();
   renderParkDetails();
   renderScenario();
+  renderGridEstimate();
   renderControls();
   renderScene(false);
   renderChart();
@@ -1102,6 +1104,31 @@ function renderScenario() {
     text = `Airtime goal · ${summary.airtimeCount}/${goal.airtimeCount} moments, ${formatNumber(summary.airtime, 2)}/${goal.airtime} s, ${formatNumber(summary.gridEnergyKWh, 3)}/${goal.gridEnergyKWh} kWh · ${forcesWithinLimits ? 'Within G limits' : 'Outside G limits'}.`;
   }
   setText(document.querySelector('[data-airtime-goal]'), text);
+}
+
+function renderGridEstimate() {
+  const el = document.querySelector('[data-grid-estimate]');
+  if (!el) return;
+  const summary = testedSummary();
+  const complete = summary && summary.status === 'complete';
+  const peak = complete ? Math.max(0, summary.peakGridKW || 0) : 0;
+  const key = complete ? `${peak}|${state.sharedImport ? 1 : 0}` : 'none';
+  if (ui.gridEstimateKey === key) return;
+  ui.gridEstimateKey = key;
+  if (!complete) {
+    el.hidden = true;
+    setText(el, '');
+    return;
+  }
+  // The capacity fee is charged once per operating day regardless of how many
+  // dispatches run, so one dispatch is enough to estimate a tested ride.
+  const fee = estimateGridFee(peak, 1);
+  const prefix = state.sharedImport ? 'Preview only · ' : '';
+  const text = fee > 0
+    ? `${prefix}Grid peak ${formatNumber(peak, 1)} kW · ${formatMoney(fee)} capacity per day with dispatches`
+    : `${prefix}Grid peak ${formatNumber(peak, 1)} kW · capacity included`;
+  el.hidden = false;
+  setText(el, text);
 }
 
 function renderControls() {
