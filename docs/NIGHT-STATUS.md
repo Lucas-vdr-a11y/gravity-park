@@ -1,9 +1,9 @@
 # Overnight handoff
 
-1. Public `main` has 25 verified first-parent merges through `8476b4b`. The build has 11 runtime files and 267,198 bytes. All 161 Node tests and 58 browser checks passed. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47715271233).
+1. Public `main` has 27 verified first-parent merges through `c2478d3`. The camera build has 276,991 bytes and passed 171 Node tests and 77 browser checks. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47716093424).
 2. Rail clearance is live. A completed draft with a 0.000 m crossing warns and refuses opening on Pages. On an approved launch, one dispatched day charges €14.04 capacity within €14.21 energy and earns €578.89 profit. [Crossing](screenshots/rail-clearance-test.png) · [Launch finances](screenshots/electric-capacity-park.png).
 3. The airtime candidate awards a player-built ride with four moments, 2.962 s airtime and 0.076 kWh. Paid progress survives reload. The same preview shows measurements and preserves day, cash, the milestone and the existing save on Next day. [Goal](screenshots/airtime-goal-guide.png) · [Mobile preview](screenshots/mobile-airtime-preview.png).
-4. The wide Chrome trial advanced and projected 5,000 synthetic visitors in each of 720 production frames at 60.01 fps, contributing to 44–45 density cells. P95 draw time was 0.80 ms with zero dropped frames or long tasks. Public trusted test clicks took a median of 423–434 ms in two seven-trial runs, with maxima of 964 and 1,109 ms.
+4. The visitor-presence candidate advanced, processed, and projected 5,000 synthetic visitors in each of 720 production frames at 60.00 fps. Their positions changed across 44–45 density cells. P95 draw time was 0.50 ms with zero dropped frames or long tasks. Public trusted test clicks took a median of 423–434 ms in two seven-trial runs, with maxima of 964 and 1,109 ms.
 5. The worktree-aware quality loop runs through 08:00 CET. Freeze large changes at 07:00 CET, verify public play and refresh the reference pack. At 00:16 CET the loop measured 5.03 GB including registered external worktrees, under the 50 GB limit.
 
 All runtime work stays within this directory. Existing provider accounts only. No signup, no paid tokens/credits. DeepSeek excluded from new jobs. GitHub Pages workflow source is enabled.
