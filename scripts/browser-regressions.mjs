@@ -1763,7 +1763,7 @@ async function main() {
       'Esc on the focused canvas clears the selected facility without charging; the next Enter on the canvas is a no-op (no tile, no cash change)',
       `afterEsc facilityType=${kbEsc.facilityType} facilities=${kbEsc.facilities} cash=${kbEsc.cash} status="${kbEsc.status.slice(0, 120)}"; afterEnter facilities=${kbAfterEscEnter.facilities} cash=${kbAfterEscEnter.cash} (baseline ${kbBaseline.facilities}/${kbBaseline.cash})`,
       kbEsc.facilityType === null && kbEsc.facilities === kbBaseline.facilities && kbEsc.cash === kbBaseline.cash &&
-        /cancel/i.test(kbEsc.status) && !/arrow keys/i.test(kbEsc.label) &&
+        /cancel/i.test(kbEsc.status) && /drag to pan/i.test(kbEsc.label) && !/enter or click/i.test(kbEsc.label) &&
         kbAfterEscEnter.facilities === kbBaseline.facilities && kbAfterEscEnter.cash === kbBaseline.cash
     );
 
