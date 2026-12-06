@@ -670,10 +670,13 @@ export function createRenderer(canvas) {
     renderCtx.lineWidth = Math.max(2, 2.4 * dpr);
     renderCtx.stroke();
     const c = project(x, z, 0.06);
-    renderCtx.fillStyle = p.occupied ? 'rgba(23,57,45,0.85)' : '#d95938';
+    renderCtx.fillStyle = p.occupied ? '#17392d' : '#a83a25';
     renderCtx.beginPath();
-    renderCtx.arc(c.x, c.y, Math.max(2, 2.2 * dpr), 0, Math.PI * 2);
+    renderCtx.arc(c.x, c.y, 3 * dpr, 0, Math.PI * 2);
     renderCtx.fill();
+    renderCtx.strokeStyle = '#f4f0e4';
+    renderCtx.lineWidth = 1.2 * dpr;
+    renderCtx.stroke();
   }
 
   const COHORT_COLORS = ['#17392d', '#d95938', '#2f7a6e', '#6f9452'];

@@ -1037,8 +1037,8 @@ async function main() {
       const fracs = [0.5, 0.38, 0.62, 0.3, 0.7, 0.44, 0.56, 0.34, 0.66, 0.5];
       const ffs = [0.5, 0.36, 0.64, 0.28, 0.72, 0.44, 0.56, 0.34, 0.66, 0.5];
       for (let i = 0; i < fracs.length && !mobTilePoint; i += 1) {
-        const px = mobRect.left + mobRect.width * fracs[i];
-        const py = mobRect.top + mobRect.height * ffs[i];
+        const px = Math.round(mobRect.left + mobRect.width * fracs[i]);
+        const py = Math.round(mobRect.top + mobRect.height * ffs[i]);
         await mouseMove(px, py);
         await sleep(40);
         const probe = await evFn((x, y) => {
@@ -1071,7 +1071,7 @@ async function main() {
     record(
       'mobile viewport tap still places a facility on the tapped tile',
       'at 390x844 a tap on the Path facility button selects it and a tap on the computed free tile places Path there for 10 €',
-      `point=${JSON.stringify(mobTilePoint)} facilityClick=${JSON.stringify(mobFacilityClick)} selected=${JSON.stringify(mobSelected)} facilities ${mobBefore?.facilities}->${mobPlaced?.facilities} cash ${mobBefore?.cash}->${mobPlaced?.cash} status="${mobPlaced?.statusText.slice(0, 120)}"`,
+      `point=${JSON.stringify(mobTilePoint)} facilityClick=${mobFacilityClick} selected=${JSON.stringify(mobSelected)} facilities ${mobBefore?.facilities}->${mobPlaced?.facilities} new=${JSON.stringify(mobPlaced?.facilityList.at(-1))} cash ${mobBefore?.cash}->${mobPlaced?.cash} status="${mobPlaced?.statusText.slice(0, 120)}"`,
       mobOk
     );
     await setViewport(1366, 900);
