@@ -2809,10 +2809,10 @@ async function main() {
     const poweredDay = await snap();
     record(
       'powered launch includes the measured capacity fee in the daily energy bill',
-      'an operated day bills 14.04 € of capacity in 14.21 € energy and balances the cash increase with 578.89 € profit',
+      'an operated day bills 14.04 € of capacity in 14.21 € energy and balances the cash increase with 579.42 € profit',
       `cash ${poweredPark.cash}→${poweredDay.cash} ledger=${JSON.stringify(poweredDay.ledger)} message="${poweredDay.parkMessage}"`,
       poweredDay.open && poweredDay.day === poweredPark.day + 1 && poweredDay.ledger.energy === '14.21 €' &&
-        poweredDay.ledger.profit === '578.89 €' && Math.abs(poweredDay.cash - poweredPark.cash - Number.parseFloat(poweredDay.ledger.profit)) < 0.005 &&
+        poweredDay.ledger.profit === '579.42 €' && Math.abs(poweredDay.cash - poweredPark.cash - Number.parseFloat(poweredDay.ledger.profit)) < 0.005 &&
         /energy 14\.21 € \(capacity 14\.04 €\)/.test(poweredDay.parkMessage)
     );
     await shot('capacity-day-one');

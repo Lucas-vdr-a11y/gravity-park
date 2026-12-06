@@ -160,3 +160,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - De kaartbediening van merge 27 `c2478d3` staat live. 171 Node-tests, 77 browsercontroles, 276.991 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47716093424).
 - De volgende kandidaat tekent een klein bezoekersmerkteken per bezette kaartcel. Een gewone parkdag met 75 gasten is vastgelegd op [desktop](docs/screenshots/park-visitor-presence.png) en [telefoon](docs/screenshots/mobile-park-visitor-presence.png). De kandidaat doorstond 172 Node-tests en 77 browsercontroles. Runtime 278.925 bytes.
 - Dezelfde kandidaat verwerkte 5.000 synthetische bezoekers per frame in de normale Park-animatielus. Alle 720 frames bevatten 44–45 bezette dichtheidscellen. 60,00 fps, 0,50 ms p95 tekentijd, nul gemiste frames en nul lange taken. De positiecontrolesom veranderde.
+
+## Bestedingen per bezoekersgroep · 7 december 2026, 00:35 CET
+
+- Merge 28 `1bfdf7a` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47716587362).
+- De nieuwe kandidaat berekent kraam- en attractiebestedingen uit de gemeten groepsverdeling en de aangesloten voorzieningen. De eerste parkdag bij €10 blijft op 75 gasten. Omzet €835,97, winst €803,53 en kas €3.303,53. Het verschil met het oude vaste bestedingsbedrag is €0,28. De lanceerproef houdt €14,04 capaciteitstoeslag en €14,21 totale stroomkosten.
+- 176 Node-tests, 77 browsercontroles, 279.898 bytes. Onafhankelijke code- en beeldreview akkoord. [Desktop](docs/screenshots/park.png) · [Telefoon](docs/screenshots/mobile-park-finances.png).
