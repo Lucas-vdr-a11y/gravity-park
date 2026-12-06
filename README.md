@@ -61,7 +61,7 @@ Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-
 
 ### Startup timing
 
-Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In the verified trial, the median click was 434 ms on Pages and 94 ms locally. The slowest Pages click was 1.11 seconds.
+Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. Across two seven-trial runs, the median click was 423–434 ms on Pages and 88–94 ms locally. The slowest Pages clicks were 964 ms and 1.11 seconds.
 
 ### Visitor stress test
 
