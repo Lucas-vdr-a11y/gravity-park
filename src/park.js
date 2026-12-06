@@ -727,6 +727,18 @@ export function operate(parkInput, summary) {
   return withMessage(next, 'Park opened. Guests can now visit when you advance the day.');
 }
 
+/**
+ * Capacity part of the daily energy bill: the peak above the included grid
+ * allowance is charged per kW, once per operating day with at least one
+ * dispatch. The fee does not scale with the number of dispatches, so a single
+ * dispatch is enough to know what a tested ride would add to a day.
+ */
+export function estimateGridFee(peakGridKW, dispatches) {
+  if (!(toFinite(dispatches, 0) > 0)) return 0;
+  const excessKW = Math.max(0, toFinite(peakGridKW, 0) - INCLUDED_PEAK_GRID_KW);
+  return roundMoney(excessKW * CAPACITY_FEE_PER_EXCESS_KW);
+}
+
 function simulateDay(park, summary) {
   const checked = validSummary(summary);
   const amenities = countConnectedFacilities(park.facilities);
@@ -767,8 +779,7 @@ function simulateDay(park, summary) {
     energyKWh = rideEnergyKWh * dispatches + 0.25;
     energy = roundMoney(energyKWh * ENERGY_RATE);
     if (dispatches > 0) {
-      const excessKW = Math.max(0, checked.peakGridKW - INCLUDED_PEAK_GRID_KW);
-      capacityFee = roundMoney(excessKW * CAPACITY_FEE_PER_EXCESS_KW);
+      capacityFee = estimateGridFee(checked.peakGridKW, dispatches);
       energy = roundMoney(energy + capacityFee);
     }
 

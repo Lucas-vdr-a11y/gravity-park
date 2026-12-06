@@ -588,6 +588,17 @@ async function main() {
     return { scrollWidth: de.scrollWidth, clientWidth: de.clientWidth, overflow: de.scrollWidth > de.clientWidth + 1 };
   });
 
+  const gridEstimate = () => evFn(() => {
+    const el = document.querySelector('[data-grid-estimate]');
+    if (!el) return { found: false, hidden: true, text: '' };
+    const style = getComputedStyle(el);
+    return {
+      found: true,
+      hidden: el.hidden || style.display === 'none' || style.visibility === 'hidden',
+      text: (el.textContent || '').trim(),
+    };
+  });
+
   async function runReferencePack() {
     const outDir = REFERENCE_OUT;
     fs.mkdirSync(outDir, { recursive: true });
@@ -1093,12 +1104,15 @@ async function main() {
     await setViewport(390, 844);
     const ovMob = await overflow();
     await shot('reg-mobile');
+    await setViewport(320, 844);
+    const ovNarrow = await overflow();
+    await shot('reg-mobile-320');
     await setViewport(1366, 900);
     record(
       'desktop and mobile layouts have no horizontal overflow',
-      'document scrollWidth fits clientWidth at 1366px and 390px viewports',
-      `desktop ${ovDesk.scrollWidth}>${ovDesk.clientWidth} overflow=${ovDesk.overflow}; mobile ${ovMob.scrollWidth}>${ovMob.clientWidth} overflow=${ovMob.overflow}`,
-      !ovDesk.overflow && !ovMob.overflow
+      'document scrollWidth fits clientWidth at 1366px, 390px and 320px viewports',
+      `desktop ${ovDesk.scrollWidth}>${ovDesk.clientWidth} overflow=${ovDesk.overflow}; 390 ${ovMob.scrollWidth}>${ovMob.clientWidth} overflow=${ovMob.overflow}; 320 ${ovNarrow.scrollWidth}>${ovNarrow.clientWidth} overflow=${ovNarrow.overflow}`,
+      !ovDesk.overflow && !ovMob.overflow && !ovNarrow.overflow
     );
 
     // --- contrast: Run test button + selected Test tab (normal + hover) ---
@@ -1487,6 +1501,13 @@ async function main() {
       'after Test ride, every [data-metric] shows a numeric value and ride status is recorded',
       `rideStatus=${sTest.rideStatus} samples=${sTest.rideSamples} metrics=${sTest.metricsPopulated}/10 status="${sTest.statusText}"`,
       sTest.rideStatus != null && sTest.rideSamples > 10 && sTest.metricsPopulated === 10
+    );
+    const starterEstimate = await gridEstimate();
+    record(
+      'starter ride estimate reports capacity included',
+      'a complete tested ride under the 60 kW peak allowance shows its 40.9 kW peak and that capacity is included',
+      `estimate="${starterEstimate.text}" hidden=${starterEstimate.hidden}`,
+      !starterEstimate.hidden && starterEstimate.text === 'Grid peak 40.9 kW · capacity included'
     );
     await clickSelector('[data-action="open"]');
     await sleep(300);
@@ -2839,6 +2860,17 @@ async function main() {
     );
     await shot('airtime-unpaid-preview');
 
+    const previewEstimate = await gridEstimate();
+    const pvPeak = Number(pvSummary.peakGridKW);
+    record(
+      'shared preview labels the grid estimate as preview only',
+      'an unpaid shared test shows the same peak-based estimate prefixed with Preview only',
+      `estimate="${previewEstimate.text}" hidden=${previewEstimate.hidden} peak=${Number.isFinite(pvPeak) ? pvPeak.toFixed(1) : null}`,
+      !previewEstimate.hidden && Number.isFinite(pvPeak) &&
+        previewEstimate.text.startsWith(`Preview only · Grid peak ${pvPeak.toFixed(1)} kW · `) &&
+        /(capacity included|[\d.]+ € capacity per day with dispatches)$/.test(previewEstimate.text)
+    );
+
     const previewDayState = () => evFn(() => {
       const { park, sharedImport } = window.__gravityPark;
       return {
@@ -2885,6 +2917,7 @@ async function main() {
         const rows = window.__gravityPark && window.__gravityPark.rideSamples;
         return Array.isArray(rows) && rows.length ? rows[rows.length - 1].speed : null;
       });
+      const estimateBeforeOpen = await gridEstimate();
       await clickSelector('[data-action="open"]');
       await sleep(300);
       s = await snap();
@@ -2899,26 +2932,73 @@ async function main() {
         tested && openOk && missing.length === 0,
         `missing=${JSON.stringify(missing)} parkMessage="${s.parkMessage}"`
       );
+      return { tested, finalSpeed, openOk, missing, estimateBeforeOpen };
     }
 
     await runTerminalAuditCase('station-only draft tests but open is refused', [], false, ['ride element']);
     await runTerminalAuditCase('launch draft without terminal station tests but open is refused', ['launch'], false, ['end at a station']);
     await runTerminalAuditCase('launch into station finishing above 3 m/s tests but open is refused', ['launch', 'station'], false, ['12.11 m/s']);
     await runTerminalAuditCase('launch + brake + station finishes at 3 m/s and opens', ['launch', 'brake', 'station'], true, []);
-    await runTerminalAuditCase('launch + hill + brake + station finishes at 3 m/s and opens', ['launch', 'hill', 'brake', 'station'], true, []);
+    const launchGate = await runTerminalAuditCase('launch + hill + brake + station finishes at 3 m/s and opens', ['launch', 'hill', 'brake', 'station'], true, []);
+    record(
+      'launch estimate before opening forecasts the capacity fee',
+      'a complete launch test shows its 200.4 kW grid peak and the 14.04 € per-day capacity fee before the park opens',
+      `estimate="${launchGate.estimateBeforeOpen.text}" hidden=${launchGate.estimateBeforeOpen.hidden}`,
+      !launchGate.estimateBeforeOpen.hidden &&
+        launchGate.estimateBeforeOpen.text === 'Grid peak 200.4 kW · 14.04 € capacity per day with dispatches'
+    );
 
     const poweredPark = await snap();
+    const poweredEstimate = await gridEstimate();
     await clickSelector('[data-action="next-day"]');
     const poweredDay = await snap();
+    const billedCapacity = (poweredDay.parkMessage || '').match(/capacity ([\d.]+) €/)?.[1] ?? null;
+    const estimatedCapacity = poweredEstimate.text.match(/([\d.]+) € capacity/)?.[1] ?? null;
     record(
       'powered launch includes the measured capacity fee in the daily energy bill',
-      'an operated day bills 14.04 € of capacity in 14.21 € energy and balances the cash increase with 579.42 € profit',
-      `cash ${poweredPark.cash}→${poweredDay.cash} ledger=${JSON.stringify(poweredDay.ledger)} message="${poweredDay.parkMessage}"`,
+      'an operated day bills 14.04 € of capacity in 14.21 € energy, matching the shown estimate exactly, and balances the cash increase with 579.42 € profit',
+      `cash ${poweredPark.cash}→${poweredDay.cash} ledger=${JSON.stringify(poweredDay.ledger)} message="${poweredDay.parkMessage}" estimate="${poweredEstimate.text}"`,
       poweredDay.open && poweredDay.day === poweredPark.day + 1 && poweredDay.ledger.energy === '14.21 €' &&
         poweredDay.ledger.profit === '579.42 €' && Math.abs(poweredDay.cash - poweredPark.cash - Number.parseFloat(poweredDay.ledger.profit)) < 0.005 &&
-        /energy 14\.21 € \(capacity 14\.04 €\)/.test(poweredDay.parkMessage)
+        /energy 14\.21 € \(capacity 14\.04 €\)/.test(poweredDay.parkMessage) &&
+        !poweredEstimate.hidden && estimatedCapacity !== null && estimatedCapacity === billedCapacity && billedCapacity === '14.04'
     );
     await shot('capacity-day-one');
+
+    const estimateFit = [];
+    for (const width of [390, 320]) {
+      await setViewport(width, 844);
+      estimateFit.push(await evFn(() => {
+        const el = document.querySelector('[data-grid-estimate]');
+        const de = document.documentElement;
+        const rect = el ? el.getBoundingClientRect() : null;
+        return {
+          width: innerWidth,
+          docOverflow: de.scrollWidth > de.clientWidth + 1,
+          estimateOverflow: el ? el.scrollWidth > el.clientWidth + 1 : null,
+          right: rect ? Math.round(rect.right) : null,
+          text: (el?.textContent || '').trim(),
+        };
+      }));
+    }
+    await setViewport(1366, 900);
+    record(
+      'grid estimate fits at 390 and 320 widths',
+      'the estimate line stays inside its box and the document at 390px and 320px without horizontal overflow',
+      estimateFit.map((f) => `${f.width}px docOverflow=${f.docOverflow} estimateOverflow=${f.estimateOverflow} right=${f.right}`).join('; '),
+      estimateFit.every((f) => !f.docOverflow && f.estimateOverflow === false && f.text.length > 0)
+    );
+
+    const launchLastIndex = (await snap()).track.length - 1;
+    await clickSelector(`#timeline button[data-action="remove"][data-index="${launchLastIndex}"]`);
+    await sleep(300);
+    const editedEstimate = await gridEstimate();
+    record(
+      'editing the track hides the stale grid estimate',
+      'after a track edit the previous estimate disappears together with the invalidated test summary',
+      `before="${poweredEstimate.text}" after="${editedEstimate.text}" hidden=${editedEstimate.hidden} rideStatus=${(await snap()).rideStatus}`,
+      !poweredEstimate.hidden && editedEstimate.hidden && editedEstimate.text === ''
+    );
 
 
     await resetApp(urlArg);

@@ -1379,14 +1379,20 @@ button[disabled] {
   font-size: 1.08rem;
 }
 
-.summary__goal {
+.summary__goal,
+.summary__estimate {
   flex: 0 0 100%;
-  order: 1;
   margin: 0;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
 }
+
+.summary__goal { order: 1; }
+
+.summary__estimate { order: 2; }
+
+.summary__estimate[hidden] { display: none; }
 
 .summary__grid {
   flex: 1 1 0;
@@ -1627,12 +1633,17 @@ button[disabled] {
 
   .summary > .section-head__title,
   .summary__goal,
+  .summary__estimate,
   .summary__grid {
     flex-basis: auto;
   }
 
   .summary__goal {
     order: 0;
+  }
+
+  .summary__estimate {
+    order: 1;
   }
 }
 
