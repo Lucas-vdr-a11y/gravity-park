@@ -1,0 +1,411 @@
+<!doctype html>
+<!--
+  Gravity Park · DOM contract for style.css and src/app.js
+
+  Class convention: block, block__element, block--modifier.
+  State hooks toggled by app.js: [aria-selected="true"] for #tab-bar tabs,
+  .selected for #timeline items, [hidden], [disabled], and #workspace[data-mode].
+  Optional state classes for future use: .is-active, .is-selected, .is-disabled.
+  Compat aliases also present for shared styling: .tab-bar, .park-view,
+  .pieces, .facility-palette, .scenario-details.
+  Dynamic mounts:
+    #pieces ............ buttons[data-part]              (track palette)
+    #timeline .......... li[data-index] buttons            (track steps)
+    #facility-palette .. buttons[data-facility]            (amenities)
+    #park-details ...... [data-ledger], [data-wear]        (finances)
+    #scenario-details .. [data-scenario]                   (goal progress)
+    #summary ........... [data-metric]                     (ride metrics)
+    #status ............ polite live region
+  Icons: <svg class="icon"><use href="#icon-*"></use></svg>, from the sprite below.
+  Type: display Iowan Old Style / Georgia; UI system humanist stack.
+  Palette: cream #f4f0e4, forest #17392d, moss #8a9e65, vermilion #d95938,
+           chart rust / teal with distinct labelled keys.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Gravity Park: design a roller coaster, measure its forces, and run a small theme park.">
+  <title>Gravity Park — design, test, operate</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2317392d'/%3E%3Cpath d='M4 24 10 10l6 12 6-12 6 14' fill='none' stroke='%23d95938' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to workspace</a>
+
+  <!-- Original inline icon set. Hidden, no remote assets. -->
+  <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="icon-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 20h18M4 19l4-11 5 9 4-7 4 9M8 19V8M17 19v-5"/>
+    </symbol>
+    <symbol id="icon-build" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 19h18M4 19V9l8 4 8-4v10M8 19v-4M16 19v-4"/>
+    </symbol>
+    <symbol id="icon-test" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="icon-park" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3 6 12h4l-3 4h10l-3-4h4zM12 16v5M5 21h14"/>
+    </symbol>
+    <symbol id="icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 8 5 12l4 4M5 12h9a4 4 0 1 1 0 8"/>
+    </symbol>
+    <symbol id="icon-redo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M15 8l4 4-4 4M19 12h-9a4 4 0 1 0 0 8"/>
+    </symbol>
+    <symbol id="icon-clear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>
+    </symbol>
+    <symbol id="icon-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/>
+      <path d="M8.3 10.8 15.7 6.3M8.3 13.2l7.4 4.5"/>
+    </symbol>
+    <symbol id="icon-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1.2-1.5 2.3"/>
+      <circle cx="12" cy="17" r="1" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 21V4M5 5h13l-2 4 2 4H5"/>
+    </symbol>
+    <symbol id="icon-next-day" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 18h18M6 18a6 6 0 0 1 12 0M12 4v3M4.5 7.5l2 2M19.5 7.5l-2 2"/>
+    </symbol>
+    <symbol id="icon-maintain" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M15.5 5.5a5 5 0 0 0-6.1 6.3L4 17.2 6.8 20l5.4-5.4a5 5 0 0 0 6.3-6.1l-3 3-3-3z"/>
+    </symbol>
+    <symbol id="icon-zoom-in" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6"/>
+    </symbol>
+    <symbol id="icon-zoom-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M7.5 10.5h6"/>
+    </symbol>
+    <symbol id="icon-zoom-reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>
+    </symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <path d="M9 5v14M15 5v14"/>
+    </symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+      <path d="M6 6l12 12M18 6 6 18"/>
+    </symbol>
+    <symbol id="icon-cash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 10c0-1.4 1-2.5 2.5-2.5s2.5 1.1 2.5 2.5-1 2-2.5 2.5-2.5 1.1-2.5 2.5 1 2.5 2.5 2.5 2.5-1.1 2.5-2.5"/>
+    </symbol>
+    <symbol id="icon-guests" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5.5a3 3 0 0 1 0 5.5M17 14c2.2.9 4 2.9 4 6"/>
+    </symbol>
+    <symbol id="icon-day" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>
+    </symbol>
+    <symbol id="icon-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 18h18M4 15l4-7 4 9 4-12 4 10"/>
+    </symbol>
+    <symbol id="icon-part-station" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19h16M6 19v-6h12v6M8 13V9h8v4M12 9V5"/>
+    </symbol>
+    <symbol id="icon-part-lift" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 19h18M5 19 19 7M5 19V9M19 7H9"/>
+    </symbol>
+    <symbol id="icon-part-drop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 19h18M5 6l5 13M10 6l9 13"/>
+    </symbol>
+    <symbol id="icon-part-hill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 19h18M4 19c4 0 5-11 9-11s5 11 7 11"/>
+    </symbol>
+    <symbol id="icon-part-curve" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19h8c5 0 8-3 8-8V6M4 19V9"/>
+    </symbol>
+    <symbol id="icon-part-loop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="7"/><path d="M12 19V5"/>
+    </symbol>
+    <symbol id="icon-part-launch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 19h18M5 19 12 8l7 11M12 8V4"/>
+    </symbol>
+    <symbol id="icon-part-brake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 19h18M5 19l6-9M15 10v9M12 6h6"/>
+    </symbol>
+    <symbol id="icon-part-straight" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 19h18M6 19V8M18 19V8M6 8h12"/>
+    </symbol>
+    <symbol id="icon-facility-path" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19c0-6 4-8 8-8s8 2 8 8M4 19h16M12 11V5"/>
+    </symbol>
+    <symbol id="icon-facility-snack" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 4v6a3 3 0 0 0 6 0V4M9 4v16M16 4c2 0 3 2 3 5s-1 5-3 5M16 14v6"/>
+    </symbol>
+    <symbol id="icon-facility-thrill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 20 9 9l4 7 3-5 4 9M8 20V9M16 20v-5"/>
+    </symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="icon brand__mark" aria-hidden="true"><use href="#icon-brand"></use></svg>
+      <div class="brand__text">
+        <h1 class="brand__name">Gravity Park</h1>
+        <p class="brand__tagline">Design · measure · operate</p>
+      </div>
+    </div>
+
+    <dl class="topbar__stats" aria-label="Park at a glance">
+      <div class="stat">
+        <dt class="stat__label"><svg class="icon stat__icon" aria-hidden="true"><use href="#icon-cash"></use></svg>Cash</dt>
+        <dd class="stat__value"><output id="cash" aria-label="Cash on hand">—</output></dd>
+      </div>
+      <div class="stat">
+        <dt class="stat__label"><svg class="icon stat__icon" aria-hidden="true"><use href="#icon-guests"></use></svg>Guests</dt>
+        <dd class="stat__value"><output id="guests" aria-label="Guest count">—</output></dd>
+      </div>
+      <div class="stat">
+        <dt class="stat__label"><svg class="icon stat__icon" aria-hidden="true"><use href="#icon-day"></use></svg>Day</dt>
+        <dd class="stat__value"><output id="day" aria-label="Current day">—</output></dd>
+      </div>
+    </dl>
+
+    <div class="topbar__actions" role="group" aria-label="Park actions">
+      <button class="btn btn--quiet" type="button" data-action="share">
+        <svg class="icon" aria-hidden="true"><use href="#icon-share"></use></svg>
+        <span>Share track</span>
+      </button>
+      <button class="btn btn--quiet" type="button" data-action="help" aria-haspopup="dialog" aria-controls="help-dialog">
+        <svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg>
+        <span>How to play</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main" class="app">
+    <div class="app__toolbar">
+      <nav id="tab-bar" class="tabbar tab-bar" role="tablist" aria-label="Workspace view">
+        <button class="tabbar__tab" type="button" role="tab" aria-controls="workspace" data-tab="build" aria-selected="true">
+          <svg class="icon" aria-hidden="true"><use href="#icon-build"></use></svg><span>Build</span>
+        </button>
+        <button class="tabbar__tab" type="button" role="tab" aria-controls="workspace" data-tab="test" aria-selected="false">
+          <svg class="icon" aria-hidden="true"><use href="#icon-test"></use></svg><span>Test</span>
+        </button>
+        <button class="tabbar__tab" type="button" role="tab" aria-controls="workspace" data-tab="park" aria-selected="false">
+          <svg class="icon" aria-hidden="true"><use href="#icon-park"></use></svg><span>Park</span>
+        </button>
+      </nav>
+      <div class="app__toolbar-actions" role="group" aria-label="Ride actions">
+        <button class="btn btn--primary" type="button" data-action="test">
+          <svg class="icon" aria-hidden="true"><use href="#icon-test"></use></svg><span>Run test</span>
+        </button>
+      </div>
+    </div>
+
+    <div id="workspace" class="workspace" role="tabpanel" aria-label="Workspace" data-mode="build">
+      <!-- Left: track builder -->
+      <aside class="panel panel--builder" aria-labelledby="builder-title">
+        <header class="panel__head">
+          <div>
+            <p class="eyebrow">Workspace</p>
+            <h2 class="panel__title" id="builder-title">Track builder</h2>
+          </div>
+          <span class="badge" data-track-count>0</span>
+        </header>
+
+        <div class="panel__body">
+          <div class="field">
+            <label class="field__label" for="ride-name">Ride name</label>
+            <input class="field__input" id="ride-name" name="ride-name" type="text" value="Gravity Park Coaster" maxlength="48" autocomplete="off" spellcheck="false">
+          </div>
+
+          <div class="budget" aria-label="Track budget">
+            <div class="budget__head">
+              <span class="budget__label">Track budget</span>
+              <output class="budget__count" id="track-budget" aria-label="Pieces used out of maximum">0 / 64 pieces</output>
+            </div>
+            <progress class="budget__meter" id="budget-meter" max="64" value="0">0 of 64 pieces</progress>
+            <p class="budget__note">Estimated build cost <span id="track-cost">—</span>. A station may only start or finish the line.</p>
+          </div>
+
+          <div class="btnrow" role="group" aria-label="Edit history">
+            <button class="btn btn--icon" type="button" data-action="undo" aria-label="Undo last piece" title="Undo">
+              <svg class="icon" aria-hidden="true"><use href="#icon-undo"></use></svg><span class="sr-only">Undo</span>
+            </button>
+            <button class="btn btn--icon" type="button" data-action="redo" aria-label="Redo last piece" title="Redo">
+              <svg class="icon" aria-hidden="true"><use href="#icon-redo"></use></svg><span class="sr-only">Redo</span>
+            </button>
+            <button class="btn btn--icon" type="button" data-action="clear" aria-label="Clear the track" title="Clear track">
+              <svg class="icon" aria-hidden="true"><use href="#icon-clear"></use></svg><span class="sr-only">Clear track</span>
+            </button>
+          </div>
+
+          <section class="palette" aria-labelledby="pieces-title">
+            <div class="section-head">
+              <h3 class="section-head__title" id="pieces-title">Pieces</h3>
+              <p class="section-head__hint">Add to the end of the line</p>
+            </div>
+            <div id="pieces" class="palette__grid pieces" role="group" aria-label="Track pieces">
+              <p class="empty">Loading track pieces…</p>
+            </div>
+          </section>
+
+          <section class="timeline" aria-labelledby="timeline-title">
+            <div class="section-head">
+              <h3 class="section-head__title" id="timeline-title">Timeline</h3>
+              <p class="section-head__hint">Select a step to edit</p>
+            </div>
+            <ol id="timeline" class="timeline__list" aria-label="Track steps">
+              <li class="timeline__empty">No pieces yet.</li>
+            </ol>
+          </section>
+        </div>
+      </aside>
+
+      <!-- Centre: hero park view -->
+      <section class="stage" aria-labelledby="viewport-title">
+        <div id="park-view" class="viewport park-view" data-view="park">
+          <canvas id="park-canvas" class="viewport__canvas" aria-label="Isometric park model. Click to place an amenity or select a track piece.">Your browser cannot draw the park model.</canvas>
+          <div class="viewport__overlay">
+            <div class="viewport__heading">
+              <p class="viewport__eyebrow">Isometric model</p>
+              <h2 class="viewport__title" id="viewport-title">Park overview</h2>
+            </div>
+            <div class="viewport__controls" role="group" aria-label="Camera controls">
+              <button class="btn btn--icon" type="button" data-action="zoom-in" aria-label="Zoom in" title="Zoom in">
+                <svg class="icon" aria-hidden="true"><use href="#icon-zoom-in"></use></svg><span class="sr-only">Zoom in</span>
+              </button>
+              <button class="btn btn--icon" type="button" data-action="zoom-out" aria-label="Zoom out" title="Zoom out">
+                <svg class="icon" aria-hidden="true"><use href="#icon-zoom-out"></use></svg><span class="sr-only">Zoom out</span>
+              </button>
+              <button class="btn btn--icon" type="button" data-action="zoom-reset" aria-label="Reset camera" title="Reset camera">
+                <svg class="icon" aria-hidden="true"><use href="#icon-zoom-reset"></use></svg><span class="sr-only">Reset camera</span>
+              </button>
+            </div>
+          </div>
+          <p class="viewport__hint" aria-hidden="true">Click the model to place an amenity or select a piece · SI units throughout</p>
+        </div>
+      </section>
+
+      <!-- Right: park management -->
+      <aside class="panel panel--park" aria-labelledby="park-title">
+        <header class="panel__head">
+          <div>
+            <p class="eyebrow">Operations</p>
+            <h2 class="panel__title" id="park-title">Park management</h2>
+          </div>
+        </header>
+
+        <div class="panel__body">
+          <section class="palette palette--facility" aria-labelledby="facility-title">
+            <div class="section-head">
+              <h3 class="section-head__title" id="facility-title">Facilities</h3>
+              <p class="section-head__hint">Place on the map</p>
+            </div>
+            <div id="facility-palette" class="palette__grid facility-palette" role="group" aria-label="Park facilities">
+              <p class="empty">Loading facilities…</p>
+            </div>
+          </section>
+
+          <div class="btnrow" role="group" aria-label="Park day controls">
+            <button class="btn btn--primary" type="button" data-action="open">
+              <svg class="icon" aria-hidden="true"><use href="#icon-open"></use></svg><span>Open park</span>
+            </button>
+            <button class="btn" type="button" data-action="next-day">
+              <svg class="icon" aria-hidden="true"><use href="#icon-next-day"></use></svg><span>Next day</span>
+            </button>
+            <button class="btn" type="button" data-action="maintain">
+              <svg class="icon" aria-hidden="true"><use href="#icon-maintain"></use></svg><span>Maintain</span>
+            </button>
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="price">Ticket price</label>
+            <div class="field__range">
+              <input id="price" name="price" type="range" min="0" max="50" step="1" value="10" data-price aria-label="Ticket price in currency units">
+              <output class="field__output" id="price-value" for="price" aria-label="Ticket price">10</output>
+            </div>
+          </div>
+
+          <section id="park-details" class="park-details" aria-labelledby="finances-title">
+            <h3 class="section-head__title" id="finances-title">Finances</h3>
+            <p class="empty">Open the park to see today's numbers.</p>
+            <dl class="ledger">
+              <div class="ledger__row"><dt>Revenue</dt><dd data-ledger="revenue">—</dd></div>
+              <div class="ledger__row"><dt>Energy</dt><dd data-ledger="energy">—</dd></div>
+              <div class="ledger__row"><dt>Maintenance</dt><dd data-ledger="maintenance">—</dd></div>
+              <div class="ledger__row"><dt>Other</dt><dd data-ledger="other">—</dd></div>
+              <div class="ledger__row ledger__row--total"><dt>Profit</dt><dd data-ledger="profit">—</dd></div>
+            </dl>
+            <p class="park-details__wear">Track wear <span data-wear>—</span></p>
+          </section>
+
+          <section id="scenario-details" class="scenario scenario-details" aria-labelledby="scenario-title">
+            <h3 class="section-head__title" id="scenario-title">Goal</h3>
+            <p class="empty" data-scenario>Complete a tested ride to open your park.</p>
+          </section>
+        </div>
+      </aside>
+
+      <!-- Bottom: telemetry across the workspace -->
+      <section class="telemetry" aria-labelledby="telemetry-title">
+        <header class="telemetry__head">
+          <div class="telemetry__intro">
+            <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#icon-chart"></use></svg>Live forces</p>
+            <h2 class="section-head__title" id="telemetry-title">Ride telemetry</h2>
+            <p class="telemetry__caption" id="chart-caption">Run a test to see vertical and lateral G along the track.</p>
+          </div>
+          <div class="telemetry__tools">
+            <ul class="legend" aria-label="Chart keys">
+              <li class="legend__key legend__key--vertical">Vertical G</li>
+              <li class="legend__key legend__key--lateral">Lateral G</li>
+              <li class="legend__key legend__key--baseline">1 G baseline</li>
+            </ul>
+            <button class="btn btn--icon" type="button" data-action="pause" aria-label="Play playback" title="Play playback" disabled>
+              <svg class="icon" aria-hidden="true"><use href="#icon-test"></use></svg><span class="sr-only">Play playback</span>
+            </button>
+          </div>
+        </header>
+        <div class="telemetry__plot">
+          <canvas id="telemetry-canvas" class="telemetry__canvas" aria-label="Vertical and lateral G force chart with a 1 G baseline">Your browser cannot draw the force chart.</canvas>
+        </div>
+      </section>
+
+      <!-- Bottom: ride summary -->
+      <section id="summary" class="summary" aria-labelledby="summary-title">
+        <h2 class="section-head__title" id="summary-title">Ride summary</h2>
+        <dl class="summary__grid">
+          <div class="metric"><dt>Duration (s)</dt><dd data-metric="duration">—</dd></div>
+          <div class="metric"><dt>Top speed (m/s)</dt><dd data-metric="maxSpeed">—</dd></div>
+          <div class="metric"><dt>Min G</dt><dd data-metric="minG">—</dd></div>
+          <div class="metric"><dt>Max G</dt><dd data-metric="maxG">—</dd></div>
+          <div class="metric"><dt>Max lateral G</dt><dd data-metric="maxLateralG">—</dd></div>
+          <div class="metric"><dt>Airtime (s)</dt><dd data-metric="airtime">—</dd></div>
+          <div class="metric"><dt>Energy (kWh)</dt><dd data-metric="energyKWh">—</dd></div>
+          <div class="metric"><dt>Excitement (/10)</dt><dd data-metric="excitement">—</dd></div>
+          <div class="metric"><dt>Intensity (/10)</dt><dd data-metric="intensity">—</dd></div>
+          <div class="metric"><dt>Nausea (/10)</dt><dd data-metric="nausea">—</dd></div>
+        </dl>
+      </section>
+    </div>
+
+    <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true">Ready. Build a track, then run a test.</p>
+  </main>
+
+  <dialog id="help-dialog" class="dialog" aria-labelledby="help-title" aria-describedby="help-intro">
+    <header class="dialog__head">
+      <div>
+        <p class="eyebrow">Quick start</p>
+        <h2 class="dialog__title" id="help-title">Welcome to Gravity Park</h2>
+      </div>
+      <button class="btn btn--icon" type="button" data-action="close-help" aria-label="Close help" title="Close" autofocus>
+        <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg><span class="sr-only">Close help</span>
+      </button>
+    </header>
+    <div class="dialog__body">
+      <p class="dialog__intro" id="help-intro">Three steps, one workspace. Everything saves locally and all measurements use SI units.</p>
+      <ol class="dialog__steps">
+        <li><strong>Build.</strong> Pick pieces to extend the line from the station. Watch the budget, undo freely, and name your ride.</li>
+        <li><strong>Test.</strong> Run the ride to read its speed and G forces. The chart and summary show where the ride is smooth or wild.</li>
+        <li><strong>Operate.</strong> Place paths and amenities, set a ticket price, open the park, then advance the day to earn revenue.</li>
+      </ol>
+      <p class="dialog__note">Keyboard: Tab moves between controls, Enter or Space activates them. Share sends the track only; park state stays on this device.</p>
+    </div>
+  </dialog>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

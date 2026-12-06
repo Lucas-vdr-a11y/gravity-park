@@ -1,0 +1,631 @@
+#!/usr/bin/env node
+/**
+ * Browser behavior regressions for Gravity Park.
+ *
+ * Owns: scripts/browser-regressions.mjs only.
+ * Drives the real UI through CDP Input events (trusted clicks/keys/mouse)
+ * against the local dev server. window.__gravityPark is read for assertions
+ * only; every state change goes through buttons, timeline controls, canvas
+ * keys, or navigation. Screenshots land in ignored .night/.
+ *
+ * Checks:
+ * - boot + desktop/mobile horizontal overflow
+ * - closed route rejects appends; timeline remove reopens it
+ * - paid append -> undo -> redo cash accounting (nonzero deltas)
+ * - test ride summary metrics; park open + next-day guests/revenue/wear/costs
+ * - reload preserves open park; edits invalidate stale test/open state
+ * - part replace via timeline selection; retest after edits
+ * - share link = preview only (no save overwrite); explicit edit applies
+ * - facility placement via real keyboard (focus + Enter) at a real coordinate
+ * - no page console/runtime errors
+ *
+ * Exit code is non-zero when any check fails.
+ */
+
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const ROOT = process.cwd();
+const PROFILE = path.join(ROOT, '.night', 'chrome-profile-regressions');
+const SHOTS = path.join(ROOT, '.night');
+const args = process.argv.slice(2);
+const urlArg = (() => {
+  const i = args.indexOf('--url');
+  if (i >= 0 && args[i + 1]) return args[i + 1];
+  const u = args.find((a) => a.startsWith('http'));
+  return u || process.env.BROWSER_CHECK_URL || process.env.URL || 'http://127.0.0.1:5174';
+})();
+
+function log(...m) { console.log('[browser-regressions]', ...m); }
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+function findChrome() {
+  const candidates = [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser',
+  ];
+  for (const c of candidates) {
+    if (c.includes('/')) { if (fs.existsSync(c)) return c; }
+    else {
+      const r = spawnSync('which', [c], { encoding: 'utf8' });
+      if (r.status === 0) return r.stdout.trim();
+    }
+  }
+  throw new Error('Chrome not found');
+}
+
+function httpGet(url) {
+  return new Promise((resolve, reject) => {
+    http.get(url, (res) => {
+      let d = '';
+      res.on('data', (c) => (d += c));
+      res.on('end', () => resolve({ status: res.statusCode, body: d }));
+    }).on('error', reject);
+  });
+}
+
+async function waitForServer(url, timeoutMs = 30000) {
+  const origin = new URL(url).origin;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const r = await httpGet(origin);
+      if (r.status < 500) return true;
+    } catch {}
+    await sleep(400);
+  }
+  return false;
+}
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+    s.on('error', reject);
+  });
+}
+
+const results = [];
+function record(name, expected, actual, ok, detail = '') {
+  results.push({ name, expected, actual, ok, detail });
+  console.log(`[${ok ? 'PASS' : 'FAIL'}] ${name}`);
+  console.log(`  expected: ${expected}`);
+  console.log(`  actual:   ${actual}`);
+  if (detail) console.log(`  detail:   ${detail}`);
+}
+
+async function main() {
+  fs.mkdirSync(PROFILE, { recursive: true });
+  fs.mkdirSync(SHOTS, { recursive: true });
+
+  const origin = new URL(urlArg).origin;
+  let devProc = null;
+  if (!(await waitForServer(urlArg, 2000))) {
+    log('starting dev server on', new URL(urlArg).port || '5173');
+    const port = new URL(urlArg).port || '5173';
+    devProc = spawn('npm', ['run', 'dev', '--', '--port', String(port)], { cwd: ROOT, stdio: 'ignore', detached: false });
+    if (!(await waitForServer(urlArg, 30000))) {
+      console.error('[browser-regressions] dev server not reachable at ' + urlArg);
+      if (devProc) devProc.kill();
+      process.exit(1);
+    }
+  }
+
+  const port = await getFreePort();
+  const chrome = findChrome();
+  log('chrome', chrome, 'debug port', port);
+  const chromeProc = spawn(chrome, [
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${PROFILE}`,
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+  ], { stdio: 'ignore' });
+
+  let wsUrl = null;
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline && !wsUrl) {
+    try {
+      const r = await httpGet(`http://127.0.0.1:${port}/json/version`);
+      wsUrl = JSON.parse(r.body).webSocketDebuggerUrl;
+    } catch {}
+    await sleep(300);
+  }
+  if (!wsUrl) {
+    console.error('[browser-regressions] chrome debug endpoint unavailable');
+    chromeProc.kill();
+    if (devProc) devProc.kill();
+    process.exit(1);
+  }
+
+  const ws = new WebSocket(wsUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+
+  let msgId = 1;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      pending.get(msg.id)(msg);
+      pending.delete(msg.id);
+    }
+  };
+  function send(method, params = {}, sessionId = null) {
+    return new Promise((resolve) => {
+      const id = msgId++;
+      const payload = { id, method, params };
+      if (sessionId) payload.sessionId = sessionId;
+      pending.set(id, resolve);
+      ws.send(JSON.stringify(payload));
+    });
+  }
+
+  const target = await send('Target.createTarget', { url: 'about:blank' });
+  const sessionId = (await send('Target.attachToTarget', { targetId: target.result.targetId, flatten: true })).result.sessionId;
+  await send('Page.enable', {}, sessionId);
+  await send('Runtime.enable', {}, sessionId);
+  await send('Log.enable', {}, sessionId);
+
+  const pageErrors = [];
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.sessionId !== sessionId) return;
+    if (msg.method === 'Runtime.exceptionThrown') {
+      const d = msg.params?.exceptionDetails;
+      pageErrors.push(d?.exception?.description || d?.text || 'exception');
+    } else if (msg.method === 'Log.entryAdded') {
+      const e = msg.params?.entry;
+      if (e && e.level === 'error') pageErrors.push(`[log] ${e.text}`);
+    } else if (msg.method === 'Runtime.consoleAPICalled') {
+      if (msg.params?.type === 'error') {
+        pageErrors.push(`[console.error] ${(msg.params.args || []).map((a) => a.value || a.description || '').join(' ')}`);
+      }
+    }
+  });
+
+  async function evaluate(expr) {
+    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId);
+    if (r.result?.exceptionDetails) {
+      throw new Error(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text || 'evaluation error');
+    }
+    return r.result?.result?.value;
+  }
+
+  // Page functions must be self-contained (no closure references); they are
+  // always invoked, so an expression can never silently return a function.
+  async function evFn(fn, ...args) {
+    const expr = `(${fn.toString()})(${args.map((a) => JSON.stringify(a)).join(',')})`;
+    return evaluate(expr);
+  }
+
+  async function navigate(url) {
+    await send('Page.navigate', { url }, sessionId);
+    await sleep(1600);
+  }
+
+  async function resetApp(url = urlArg) {
+    await navigate(url);
+    await evFn(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} });
+    await navigate(url);
+    await sleep(600);
+  }
+
+  // ---- real input helpers (trusted CDP events) ----
+  async function mouseMove(x, y) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, sessionId);
+  }
+  async function mouseClickAt(x, y) {
+    await mouseMove(x, y);
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
+  }
+  async function rectOf(sel) {
+    return evFn((s) => {
+      const el = document.querySelector(s);
+      if (!el) return null;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+    }, sel);
+  }
+  async function clickSelector(sel) {
+    const r = await rectOf(sel);
+    if (!r) return { ok: false, reason: `missing ${sel}` };
+    await mouseClickAt(r.x, r.y);
+    await sleep(120);
+    return { ok: true };
+  }
+  async function pressKey(key, code, vk, text) {
+    const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(text ? { text } : {}) }, sessionId);
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, sessionId);
+    await sleep(120);
+  }
+  const pressEnter = () => pressKey('Enter', 'Enter', 13, '\r');
+  async function setViewport(w, h) {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 }, sessionId);
+    await sleep(350);
+  }
+  async function shot(name) {
+    const r = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+    if (r.result?.data) fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
+  }
+
+  const snap = () => evFn(() => {
+    const s = window.__gravityPark || {};
+    const p = s.park || {};
+    const metrics = Array.from(document.querySelectorAll('[data-metric]'));
+    const populated = metrics.filter((el) => el.textContent.trim() && el.textContent.trim() !== '—').length;
+    const ledger = {};
+    document.querySelectorAll('[data-ledger]').forEach((el) => { ledger[el.dataset.ledger] = el.textContent.trim(); });
+    return {
+      track: (s.track || []).slice(),
+      cash: p.cash ?? null,
+      open: p.open ?? null,
+      day: p.day ?? null,
+      guests: p.guests ?? null,
+      price: p.price ?? null,
+      reputation: p.reputation ?? null,
+      wear: p.wear ?? null,
+      facilities: Array.isArray(p.facilities) ? p.facilities.length : null,
+      facilityList: Array.isArray(p.facilities) ? p.facilities.slice() : [],
+      rideStatus: s.rideStatus ?? null,
+      rideSamples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+      progress: s.progress ?? null,
+      sharedImport: !!s.sharedImport,
+      metricsPopulated: populated,
+      ledger,
+      wearText: (document.querySelector('[data-wear]')?.textContent || '').trim(),
+      scenarioText: (document.querySelector('[data-scenario]')?.textContent || '').trim(),
+      statusText: (document.getElementById('status')?.textContent || '').trim(),
+    };
+  });
+
+  const savedState = () => evFn(() => {
+    try {
+      const raw = localStorage.getItem('gravity-park.save');
+      if (!raw) return null;
+      const j = JSON.parse(raw);
+      return j && j.state ? { track: j.state.track, cash: j.state.park?.cash, day: j.state.park?.day, guests: j.state.park?.guests, name: j.state.name } : null;
+    } catch { return null; }
+  });
+
+  const overflow = () => evFn(() => {
+    const de = document.documentElement;
+    return { scrollWidth: de.scrollWidth, clientWidth: de.clientWidth, overflow: de.scrollWidth > de.clientWidth + 1 };
+  });
+
+  try {
+    await resetApp(urlArg);
+
+    // --- boot ---
+    const boot = await evFn(() => ({
+      hasState: !!window.__gravityPark,
+      hasCanvas: !!document.getElementById('park-canvas'),
+      hasTelemetry: !!document.getElementById('telemetry-canvas'),
+      hasTest: !!document.querySelector('[data-action="test"]'),
+      hasUndo: !!document.querySelector('[data-action="undo"]'),
+      hasRedo: !!document.querySelector('[data-action="redo"]'),
+      hasShare: !!document.querySelector('[data-action="share"]'),
+      hasOpen: !!document.querySelector('[data-action="open"]'),
+      hasNextDay: !!document.querySelector('[data-action="next-day"]'),
+      parts: document.querySelectorAll('[data-part]').length,
+      facilities: document.querySelectorAll('[data-facility]').length,
+      timelineSteps: document.querySelectorAll('#timeline li').length,
+      status: (document.getElementById('status')?.textContent || '').trim(),
+    }));
+    record(
+      'app boots and exposes interactive controls',
+      'app loads, initializes window.__gravityPark, renders track palette, timeline, facility palette and action buttons',
+      `hasState=${boot.hasState} canvas=${boot.hasCanvas} telemetry=${boot.hasTelemetry} parts=${boot.parts} facilities=${boot.facilities} timeline=${boot.timelineSteps} status="${boot.status}"`,
+      boot.hasState && boot.hasCanvas && boot.hasTelemetry && boot.hasTest && boot.hasUndo && boot.hasRedo && boot.hasShare && boot.hasOpen && boot.hasNextDay && boot.parts === 9 && boot.facilities === 3,
+      `pageErrors=${JSON.stringify(pageErrors.slice(0, 5))}`
+    );
+    if (!boot.hasState) throw new Error('app did not boot; aborting dependent checks');
+
+    // --- responsive overflow ---
+    await setViewport(1366, 900);
+    const ovDesk = await overflow();
+    await shot('reg-desktop');
+    await setViewport(390, 844);
+    const ovMob = await overflow();
+    await shot('reg-mobile');
+    await setViewport(1366, 900);
+    record(
+      'desktop and mobile layouts have no horizontal overflow',
+      'document scrollWidth fits clientWidth at 1366px and 390px viewports',
+      `desktop ${ovDesk.scrollWidth}>${ovDesk.clientWidth} overflow=${ovDesk.overflow}; mobile ${ovMob.scrollWidth}>${ovMob.clientWidth} overflow=${ovMob.overflow}`,
+      !ovDesk.overflow && !ovMob.overflow
+    );
+
+    // --- closed route rejects appends (starter ends with station) ---
+    await resetApp(urlArg);
+    const sStart = await snap();
+    await clickSelector('[data-part="hill"]');
+    await sleep(200);
+    const sClosed = await snap();
+    record(
+      'closed route rejects part append',
+      'clicking a paid part while the route ends at a station is rejected with guidance and changes nothing',
+      `track ${sStart.track.length}->${sClosed.track.length}, cash ${sStart.cash}->${sClosed.cash}, status="${sClosed.statusText}"`,
+      sClosed.track.length === sStart.track.length && sClosed.cash === sStart.cash && sClosed.statusText.length > 0
+    );
+
+    // --- remove final station via timeline UI, then paid append + undo/redo ---
+    const lastIdx = sStart.track.length - 1;
+    const rm = await clickSelector(`#timeline button[data-action="remove"][data-index="${lastIdx}"]`);
+    await sleep(250);
+    const sOpen = await snap();
+    const routeOpen = sOpen.track.length === sStart.track.length - 1 && sOpen.track[sOpen.track.length - 1] !== 'station';
+    // hill costs 600
+    const cashBeforeAdd = sOpen.cash;
+    await clickSelector('[data-part="hill"]');
+    await sleep(250);
+    const sAdd = await snap();
+    const addOk = sAdd.track.length === sOpen.track.length + 1 && sAdd.cash === round2(cashBeforeAdd - 600);
+    await clickSelector('[data-action="undo"]');
+    await sleep(250);
+    const sUndo = await snap();
+    const undoOk = sUndo.cash === sOpen.cash && sUndo.track.length === sOpen.track.length && sUndo.track.join() === sOpen.track.join();
+    await clickSelector('[data-action="redo"]');
+    await sleep(250);
+    const sRedo = await snap();
+    const redoOk = sRedo.cash === sAdd.cash && sRedo.track.join() === sAdd.track.join();
+    record(
+      'timeline remove reopens route and paid append spends cash',
+      `remove button on last step drops the closing station (refund), then clicking Air-time hill appends it for 600 €`,
+      `remove click=${JSON.stringify(rm)} track ${sStart.track.length}->${sOpen.track.length} cash ${sStart.cash}->${sOpen.cash}; append cash ${cashBeforeAdd}->${sAdd.cash} len ${sAdd.track.length}`,
+      rm.ok && routeOpen && addOk,
+      `status="${sAdd.statusText}"`
+    );
+    record(
+      'funding: undo restores cash, redo reapplies cost',
+      'undo after a paid append restores pre-add cash and track; redo reapplies part and cost exactly',
+      `undo cash=${sUndo.cash} len=${sUndo.track.length} (want ${sOpen.cash}/${sOpen.track.length}); redo cash=${sRedo.cash} len=${sRedo.track.length} trackTail=${sRedo.track.slice(-2).join(',')} (want ${sAdd.cash}/${sAdd.track.length})`,
+      undoOk && redoOk
+    );
+
+    // --- starter track: test, open, advance day ---
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    const sTest = await snap();
+    record(
+      'test ride populates all summary metrics',
+      'after Test ride, every [data-metric] shows a numeric value and ride status is recorded',
+      `rideStatus=${sTest.rideStatus} samples=${sTest.rideSamples} metrics=${sTest.metricsPopulated}/10 status="${sTest.statusText}"`,
+      sTest.rideStatus != null && sTest.rideSamples > 10 && sTest.metricsPopulated === 10
+    );
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const sOpened = await snap();
+    const wearBefore = sOpened.wear;
+    await clickSelector('[data-action="next-day"]');
+    await sleep(400);
+    const sDay = await snap();
+    const ledgerVals = Object.values(sDay.ledger).filter((v) => v && v !== '—' && !v.startsWith('0.00'));
+    record(
+      'park open + next day produces guests, revenue, wear and costs',
+      'opening the tested park and advancing a day yields guests>0, revenue>0 in the ledger, increased wear, and nonzero energy/maintenance costs',
+      `open=${sOpened.open} day ${sOpened.day}->${sDay.day} guests=${sDay.guests} cash ${sOpened.cash}->${sDay.cash} wear ${wearBefore}->${sDay.wear} ledger=${JSON.stringify(sDay.ledger)} scenario="${sDay.scenarioText.slice(0, 90)}"`,
+      sOpened.open === true && sDay.guests > 0 && sDay.day === sOpened.day + 1 &&
+        parseFloat(sDay.ledger.revenue) > 0 && sDay.wear > wearBefore &&
+        (parseFloat(sDay.ledger.energy) > 0 || parseFloat(sDay.ledger.maintenance) > 0),
+      `status="${sDay.statusText}"`
+    );
+    await shot('reg-park-day');
+
+    // --- reload preserves open park ---
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const sReload = await snap();
+    record(
+      'reload preserves open park state',
+      'after reload the park stays open with same day, guests, cash and track (local autosave)',
+      `day=${sReload.day} guests=${sReload.guests} cash=${sReload.cash} open=${sReload.open} trackLen=${sReload.track.length} (before day=${sDay.day} guests=${sDay.guests} cash=${sDay.cash} len=${sDay.track.length})`,
+      sReload.open === true && sReload.day === sDay.day && sReload.guests === sDay.guests && sReload.cash === sDay.cash && sReload.track.join() === sDay.track.join(),
+      `status="${sReload.statusText}"`
+    );
+
+    // --- edit invalidates stale open/test state; replace + retest ---
+    const lastIdx2 = sReload.track.length - 1;
+    await clickSelector(`#timeline button[data-action="remove"][data-index="${lastIdx2}"]`);
+    await sleep(300);
+    const sEdited = await snap();
+    const invalidated = sEdited.open === false && sEdited.rideStatus == null && sEdited.rideSamples === 0;
+    record(
+      'edit invalidates stale test/open state',
+      'removing the closing station via the timeline closes the park and clears ride test state',
+      `open ${sReload.open}->${sEdited.open} rideStatus ${sReload.rideStatus}->${sEdited.rideStatus} samples=${sEdited.rideSamples} trackLen=${sEdited.track.length} status="${sEdited.statusText}"`,
+      invalidated
+    );
+
+    // replace last step (index len-1) with brake via timeline select + palette click
+    const repIdx = sEdited.track.length - 1;
+    const oldPart = sEdited.track[repIdx];
+    const PART_COST = { station: 1200, lift: 900, drop: 700, hill: 600, curve: 800, loop: 1500, launch: 1800, brake: 400, straight: 250 };
+    await clickSelector(`#timeline button[data-select-index="${repIdx}"]`);
+    await sleep(200);
+    const cashPreReplace = (await snap()).cash;
+    await clickSelector('[data-part="brake"]');
+    await sleep(250);
+    const sReplace = await snap();
+    const expectedDelta = (PART_COST.brake || 0) - (PART_COST[oldPart] || 0);
+    const replaceOk = sReplace.track[repIdx] === 'brake' && sReplace.track.length === sEdited.track.length &&
+      sReplace.cash === round2(cashPreReplace - expectedDelta);
+    record(
+      'timeline select + palette click replaces a part with correct cost delta',
+      `selecting step ${repIdx + 1} then clicking Brake swaps ${oldPart} for brake and refunds the cost difference`,
+      `track[${repIdx}] ${oldPart}->${sReplace.track[repIdx]} cash ${cashPreReplace}->${sReplace.cash} (delta ${round2(sReplace.cash - cashPreReplace)})`,
+      replaceOk,
+      `expectedDelta=${expectedDelta} status="${sReplace.statusText}"`
+    );
+
+    // retest after edits
+    await clickSelector('[data-action="test"]');
+    await sleep(800);
+    const sRetest = await snap();
+    record(
+      'retest after edits runs the ride again',
+      'after track edits, Test ride produces fresh samples, a status and repopulated metrics',
+      `rideStatus=${sRetest.rideStatus} samples=${sRetest.rideSamples} metrics=${sRetest.metricsPopulated}/10 status="${sRetest.statusText}"`,
+      sRetest.rideStatus != null && sRetest.rideSamples > 10 && sRetest.metricsPopulated === 10
+    );
+
+    // --- share link: preview only until explicit edit ---
+    const { encodeTrack } = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
+    const sharedIds = ['station', 'lift', 'drop', 'hill', 'brake'];
+    const sharedEnc = encodeTrack(sharedIds);
+    const shareUrl = new URL(urlArg);
+    shareUrl.searchParams.set('track', sharedEnc);
+    const beforeShare = await snap();
+    const savedBeforeShare = await savedState();
+    await navigate(shareUrl.toString());
+    await sleep(800);
+    const sShare = await snap();
+    const saveAfterImport = await savedState();
+    const previewOk = sShare.track.join() === sharedIds.join() &&
+      sShare.cash === beforeShare.cash && sShare.day === beforeShare.day && sShare.guests === beforeShare.guests &&
+      saveAfterImport && saveAfterImport.track.join() === beforeShare.track.join();
+    record(
+      'share link previews track without overwriting saved park',
+      'opening a share URL shows the shared track while local park state and the autosave stay untouched until an edit',
+      `imported=${JSON.stringify(sShare.track)} sharedImport=${sShare.sharedImport} park cash=${sShare.cash} day=${sShare.day} guests=${sShare.guests}; saved track=${JSON.stringify(saveAfterImport?.track)} status="${sShare.statusText}"`,
+      previewOk
+    );
+    // reload without editing: preview must not persist
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const sAfterReload = await snap();
+    const previewNotSaved = sAfterReload.track.join() === beforeShare.track.join();
+    record(
+      'share preview is not persisted by reload alone',
+      'reloading after a share import without edits restores the previously saved track',
+      `track after reload=${JSON.stringify(sAfterReload.track)} (saved=${JSON.stringify(beforeShare.track)})`,
+      previewNotSaved
+    );
+    // explicit apply: re-import then append a piece through the UI
+    await navigate(shareUrl.toString());
+    await sleep(800);
+    const cashPreApply = (await snap()).cash;
+    await clickSelector('[data-part="straight"]');
+    await sleep(300);
+    const sApplied = await snap();
+    const saveApplied = await savedState();
+    const applyOk = sApplied.track.join() === [...sharedIds, 'straight'].join() &&
+      sApplied.cash === round2(cashPreApply - 250) &&
+      saveApplied && saveApplied.track.join() === sApplied.track.join();
+    record(
+      'explicit edit applies shared track and autosaves',
+      'after a share preview, clicking a part commits the shared design plus the new piece and persists it',
+      `track=${JSON.stringify(sApplied.track)} cash ${cashPreApply}->${sApplied.cash}; saved=${JSON.stringify(saveApplied?.track)}`,
+      applyOk,
+      `status="${sApplied.statusText}"`
+    );
+
+    // --- keyboard facility placement at a real coordinate ---
+    await resetApp(urlArg);
+    // renderer/chart load via dynamic import; wait until both exist
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    // focus the park canvas with a real click while no facility is selected
+    const canvasRect = await evFn(() => {
+      const r = document.getElementById('park-canvas').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+    });
+    await mouseClickAt(canvasRect.x, canvasRect.y);
+    await sleep(200);
+    // select Path facility via real keyboard: focus button, press Enter
+    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    await pressEnter();
+    await sleep(250);
+    const selState = await evFn(() => ({
+      facilityType: window.__gravityPark.facilityType,
+      mode: window.__gravityPark.mode,
+      focused: document.activeElement?.dataset?.facility || null,
+    }));
+    // move the real mouse over the canvas until hoverGrid lands on a free in-bounds tile
+    let placed = null;
+    let lastHover = null;
+    const candidates = [0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85, 0.05, 0.95];
+    for (const fx of candidates) {
+      for (const fy of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+        await mouseMove(canvasRect.x - canvasRect.w / 2 + canvasRect.w * fx, canvasRect.y - canvasRect.h / 2 + canvasRect.h * fy);
+        await sleep(80);
+        const g = await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
+        lastHover = g;
+        const occupied = await evFn((gg) => window.__gravityPark.park.facilities.some((f) => f.x === Math.round(gg.x) && f.z === Math.round(gg.z)), g);
+        if (Math.abs(g.x) <= 40 && Math.abs(g.z) <= 40 && !occupied) { placed = g; break; }
+      }
+      if (placed) break;
+    }
+    let kbResult = null;
+    if (placed) {
+      const beforeKb = await snap();
+      await evFn(() => document.getElementById('park-canvas').focus());
+      await pressEnter();
+      await sleep(300);
+      const afterKb = await snap();
+      const expected = { x: Math.round(placed.x), z: Math.round(placed.z) };
+      const found = afterKb.facilityList.find((f) => f.x === expected.x && f.z === expected.z && f.type === 'path');
+      kbResult = {
+        selected: selState.facilityType === 'path' && selState.mode === 'park',
+        hover: placed, expected,
+        before: beforeKb.facilities, after: afterKb.facilities,
+        cashBefore: beforeKb.cash, cashAfter: afterKb.cash,
+        placed: !!found, status: afterKb.statusText,
+      };
+    }
+    record(
+      'facility placement works via keyboard at the hovered coordinate',
+      'Enter on the facility button selects Path; Enter on the focused park canvas places it at the real hovered grid tile and charges 10 €',
+      kbResult ? `selected=${kbResult.selected} hover=(${kbResult.hover.x.toFixed(1)},${kbResult.hover.z.toFixed(1)})->(${kbResult.expected.x},${kbResult.expected.z}) facilities ${kbResult.before}->${kbResult.after} cash ${kbResult.cashBefore}->${kbResult.cashAfter} placed=${kbResult.placed} status="${kbResult.status}"` : `no free hover tile found; last hover=${JSON.stringify(lastHover)} canvas=${JSON.stringify(canvasRect)}`,
+      !!kbResult && kbResult.selected && kbResult.placed && kbResult.after === kbResult.before + 1 && kbResult.cashAfter === round2(kbResult.cashBefore - 10)
+    );
+
+    // facility buttons are native keyboard-reachable controls
+    const a11y = await evFn(() => Array.from(document.querySelectorAll('[data-facility]')).map((b) => ({
+      tag: b.tagName.toLowerCase(), tabIndex: b.tabIndex, disabled: b.disabled, label: !!(b.textContent || '').trim(),
+    })));
+    record(
+      'facility palette controls are keyboard-focusable buttons',
+      'every facility control is an enabled native button in the tab order with a label',
+      `facilities=${JSON.stringify(a11y)}`,
+      a11y.length === 3 && a11y.every((b) => b.tag === 'button' && b.tabIndex === 0 && !b.disabled && b.label)
+    );
+
+    record(
+      'page console/runtime errors',
+      'no exceptions or console errors during the regression run',
+      pageErrors.length ? pageErrors.slice(0, 6).join(' || ') : '(none)',
+      pageErrors.length === 0
+    );
+  } finally {
+    const pass = results.filter((r) => r.ok).length;
+    const failCount = results.length - pass;
+    console.log('\n=== BROWSER REGRESSION SUMMARY ===');
+    console.log(`total: ${results.length}  pass: ${pass}  fail: ${failCount}`);
+    console.log('RESULTS_JSON=' + JSON.stringify(results));
+    if (failCount > 0) process.exitCode = 1;
+    try { ws.close(); } catch {}
+    chromeProc.kill();
+    if (devProc) devProc.kill();
+  }
+}
+
+function round2(v) { return Math.round((v + Number.EPSILON) * 100) / 100; }
+
+main().catch((e) => { console.error(e); process.exit(1); });

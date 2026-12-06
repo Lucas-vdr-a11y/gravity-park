@@ -1,0 +1,60 @@
+# Gravity Park
+
+Gravity Park is a zero-dependency browser theme-park game: design a roller coaster, test its forces, then run a small park. It is plain HTML, CSS, and ES modules with Canvas 2D for the park view and telemetry. The interface is in English and uses SI units.
+
+**Play (GitHub Pages):** <https://lucas-vdr-a11y.github.io/gravity-park/>
+
+## Screenshots
+
+![Build view: track editor, piece palette, and timeline](docs/screenshots/build.png)
+![Test view: ride playback and G-force telemetry](docs/screenshots/test.png)
+![Park view: isometric park with amenities and operations](docs/screenshots/park.png)
+
+## How it plays
+
+- **Build.** Assemble a one-way route from track pieces (`station`, `lift`, `drop`, `hill`, `curve`, `loop`, `launch`, `brake`, `straight`). The route always starts at a station; stations are only valid as the first and/or final piece, so a closed route is served by terminal stations. The timeline supports selecting a step to replace it, removing steps, undo/redo, clear, and live construction cost/cash updates.
+- **Test.** Run the ride on the current design. The test records a full sample trace (speed, time, vertical/lateral/longitudinal G, energy, powered work, braking) and ends as `complete`, `rollback`, or `stalled`. A design must pass a completed test before the park can be opened.
+- **Park.** Place connected amenities (`Path`, `Snack Stand`, `Thrill Ride`) on the grid. Non-path facilities must connect to a path that reaches the entrance. Set ticket price, maintain wear, open/close the park, and advance the day. Open days simulate guests by preference cohort, revenue, real ride energy cost, maintenance, wear, reputation, and scenario progress.
+
+## Physics and energy model
+
+- Gravity budget: `g = 9.81 m/s²`. Speed comes from height, rolling resistance, drag, and powered segments; mechanical energy does not increase except through powered work.
+- Defaults: mass `1000 kg`, rolling resistance `0.005`, drag `0.0005`, starting speed `0 m/s`, with tuned station/lift/launch/brake targets and `85%` propulsion efficiency (`ride()` accepts option overrides).
+- Forces: `forces(sample, speed)` reports point-sample vertical/lateral G (`longitudinalG = 0` there); `ride()` computes longitudinal G from actual tangent acceleration. Track geometry is sampled in metres with cumulative pitch/heading/bank.
+- Powered/controlled segments: station and lift drive toward target speeds, launch accelerates at `3g`, and brake/run control decelerates toward a safe target (default brake deceleration `15 m/s²`).
+- Ratings and telemetry: duration, max speed, min/max vertical G, max lateral G, airtime, energy use (kWh), excitement, intensity, and nausea. The chart plots vertical/lateral G with a 1G baseline and supports scrubbing.
+
+The simulation is a deterministic 2D/track-sample model for gameplay, not a full engineering or safety certification tool.
+
+## Controls
+
+- **Tabs:** Build / Test / Park.
+- **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step.
+- **Test:** Run test, then scrub the telemetry chart by click/drag or with `Left/Right`, `PageUp/PageDown`, `Home/End`; `Space` toggles playback.
+- **Park:** choose a facility, click the park canvas to place it, or focus the canvas and press `Enter`/`Space` to place at the current grid hover. Camera buttons zoom in/out/reset.
+- **General:** all controls are keyboard reachable; the Help dialog explains the basics.
+
+## Save and share
+
+- Park state is autosaved locally in browser `localStorage` (versioned save). Corrupt or unsupported saves are ignored safely.
+- Share creates a URL with an encoded track only (`?track=...`). Opening a shared link imports the track but keeps your saved park state on this device until you edit/save locally; share links do not contain park money, guests, or day state.
+
+## Development
+
+Requires Node 22+ for the built-in test runner used by this project.
+
+```sh
+npm run dev    # local static dev server (default http://127.0.0.1:5173)
+npm test       # node --test
+npm run build  # copies the runtime to dist/ and enforces the 1 MB budget
+```
+
+There are no runtime dependencies. Useful references: [technical contracts](docs/CONTRACT.md), [nightly log](NIGHTLY.md), [status](docs/NIGHT-STATUS.md).
+
+## Overnight AI build
+
+This repository is being built in an overnight, free-model AI workflow (main agent orchestrates small verified tasks; no paid model use). Progress, evidence, and model notes are recorded in [NIGHTLY.md](NIGHTLY.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

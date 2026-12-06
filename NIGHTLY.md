@@ -11,3 +11,71 @@ OpenCode Console bevestigt nul kosten voor de expliciet geselecteerde Free-model
 - [OpenRouter-limieten](https://openrouter.ai/docs/api/reference/limits)
 
 De volgende mijlpaal is één speelbare verticale doorsnede van bouwen, meten en exploiteren. Zie [de technische contracten](docs/CONTRACT.md).
+
+## Eerste parallelle ronde · 21:03 CET
+
+- OpenCode en Command Code draaien onafhankelijk op afgesproken modules. De eerste twee OpenCode-quotaresultaten betreffen SubQ Savant 1.4 en Nemotron 3.5 Lightning. Hy4 Flash leverde het HTML-skelet. De uitslag zegt voorlopig alleen iets over de afzonderlijke routes op dat moment.
+- De lokale Devin-catalogus vermeldt SWE-2.1 en SWE-2 Flash als Free voor de standaardvarianten van het bestaande account. Beide worden lokaal ingezet. Ultrafast is geprijsd en uitgesloten.
+- Het vroegste voorbereidingscommit bevat de technische verantwoordelijkheden. Er zijn nog 0 gemergde spelverbeteringen en er zijn geen visuele referentiebeelden voor de lege beginsituatie.
+- De volgende integratiepoort is een complete runtime, gevolgde reviews, build en browsercontrole. Zie [BRIEF.md](BRIEF.md).
+
+## Integratiecontrole · 21:05 CET
+
+De [eerste HTML/CSS-combinatie](docs/screenshots/00-first-shell.png) is in T3 op 1280 × 800 vastgelegd. De kop nam 1007 px in doordat de los geschreven stylesheet de SVG- en lay-outklassen van het skelet miste. Dit is werkbewijs vóór de release. De eerste spelversie krijgt eigen referentiebeelden.
+
+De eerste doorrekening van de meegeleverde baan stopte in de remzone. Onafhankelijke SWE-2 Flash-review reproduceerde stijgende mechanische energie zonder aandrijving, verkeerde vastloopclassificatie en een onjuiste energiefactuur. De permanente gedragstests worden vóór de reparatie vastgelegd.
+
+De publieke GitHub-repo is aangemaakt. Publicatie volgt na de groene releasepoort.
+
+## Reproduceerbare fouten vóór reparatie · 21:09 CET
+
+- `node --test tests/ride-regressions.test.js` — 5 van 5 reproduceerbare fouten: starter stopt te vroeg, passieve energie stijgt, samples springen voorbij de stop, verbruik rekent met verkeerde energiegrootheid, en stilvallen op een helling krijgt verkeerde classificatie.
+- `node --test tests/track.test.js tests/physics.test.js` — 18 van 20 checks groen. De fysicafuzz rapporteerde energie-inbreuken bij vijf getoonde voorbeeldbanen. De loopingtest vergeleek het verkeerde punt in de geleidelijk opgebouwde kromming; de hercontrole krijgt een afzonderlijke analytische cirkelfixture.
+- De onafhankelijke Devin-economiereview reproduceerde onder meer een reset van slijtage naar 0 en exploitatie van een stilgevallen vervangende baan. De reparatieronde schrijft regressietests vóór het aanpassen van de bron.
+- OpenCode Nemotron 3.5 Super VL beoordeelde het eerste 1280 × 800-beeld. De huidige Quota-proefstatus is modelgebonden: Hy4 en Super VL hebben bruikbare uitvoer geleverd. Tinsel is niet geadverteerd via de Command Code-adapter van T3 en gaf bij OpenCode een quotumfout.
+
+## Providerproef · 21:13–21:14 CET
+
+Elke CLI kreeg per model één tekstprompt zonder tools. De kosteloze modellen zijn vooraf met de actuele catalogus en prijstabel gecontroleerd. DeepSeek deed niet mee aan deze proef. Het resultaat is een momentopname, geen inschatting van een dagquotum.
+
+| Provider | Antwoord | Limiet of fout |
+| --- | --- | --- |
+| OpenCode | Big Pickle, Hy4 Flash, MiMo V2.6 Flash, Nemotron 3.5 Super VL | Zes limietmeldingen: Flint 40B, Iceman, Nemotron 3.5 Lightning, Seaglass, SubQ Savant 1.4, Tinsel. Tidepool: model is niet beschikbaar. |
+| Command Code | Flint 1.1, Beam Contributor, Glyph Cluster, Tinsel | Alle vier CLI-proeven beantwoord. T3 kon Tinsel bij deze provider niet selecteren. |
+| Devin CLI | SWE-2.1, SWE-2 Flash | Beide standaardroutes geven Free in de accountcatalogus en hebben uitgevoerde reviews opgeleverd. |
+
+De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. De [compacte tweede desktopweergave](docs/screenshots/01-styled-shell.png) is ook op 390 px bekeken. Het parkbeeld en de volledige runtime zijn op dit meetpunt nog in integratie. De gerichte economie- en opslagronde gaf 36 geslaagde tests.
+
+## Eerste volledige lokale groen · 21:24 CET
+
+- `.night/quality-loop.log` toont de eerste volledig groene lokale poort: 21:21:25 en 21:22:52 CET `status=ok build=pass` (fingerprint-wissel), daarna hergebruiktgroen tot 21:25:07 CET. `.night/state.json` bevat `npm test` (`node --test`: 67 tests, 67 pass, 0 fail, exit 0; herhaald gemeten 21:27 CET) en `npm run build` (exit 0, 9 runtime-artifacts geverifieerd, 184571 bytes onder de 1,0 MB-cap) als geslaagde buildresultaten.
+- De browser is lokaal bevestigd werkend op `http://127.0.0.1:5174` (echte dev-server, `node scripts/dev.mjs --port 5174`; 5173 is een ongebruikelijke Python-listener). `.night/guest-benchmark/first-playable.json` (headless Chrome 158, Apple M3 Pro) rapporteert `ok=true`: app laadt, rail finishes complete test ride (41,16 s, 885 samples), park opent, renderer draw draait 600 frames op 59,89 fps met draw p50 0,2 ms.
+- Lokale metingen alleen: FCP 76 ms, first paint 76 ms, eerste renderer-draw 332,4 ms. Er is nog geen gepubliceerde Pages-meting.
+- Browserregressies staan nog actief: `.night/integration-browser.log` geeft 9/11 groen met 2 open bevindingen (edit invalideert stale test/open-state; share-import overschrijft bestaande parkstaat). Geen individuele review of visuele acceptatie is nog geclaimd.
+- Git: branch `night/foundation`, 0 gemergde spelverbeteringen. GitHub Pages is niet geshipped; E2E en definitieve beelden lopen door tot de 07:00 CET-freeze.
+
+### Gastwerklast en OpenCode-catalogus
+
+- De benchmark configureert `park.guests = 5000`, maar de park-API exposeert alleen een scalar; `advanceDay` beperkt daily guests ver onder de 5000 en de renderer exposeert geen per-guest telling (`renderedGuests: unexposed`, 1 SVG-sprite in DOM, 1665 canvas-ops/frame). Onderscheid: 5000 geconfigureerd versus wat de renderer daadwerkelijk per frame samplet.
+- Exacte OpenCode-model-ID's uit de models.dev-catalogus-cache (`opencode models` en `opencode auth list` werkten in main op 21:23/21:27 CET; oudere DB-foutnotitie is achterhaald): `iceman-free`, `subq-savant-1.4-free`, `tidepool-alpha-free`, `big-pickle`, `hy4-flash-free`, `mimo-v2.6-flash-free`, `nemotron-3.5-lightning-free`, `nemotron-3.5-super-vl-free`, `seaglass-alpha-free`, `tinsel-alpha-free`, `flint-40b-free`. De weergavenamen Iceman, SubQ en Tidepool komen overeen met deze ID's.
+- OpenCode Go is een aparte catalogus (`opencode-go`). Het publieke endpoint `https://opencode.ai/inference/go/v1/models` bevestigt nul prijs voor input/outputtekst (ook cache) voor `beam-contributor`, `iceman-contributor-free` en `subq-savant-1.4-free` ([Console-prijzen](https://opencode.ai/docs/console/models/#pricing), [Go](https://opencode.ai/docs/console/go/)). Eerdere notities over een CLI-DB-fout of ontbrekende/ongebruikte Go-auth zijn achterhaald: `opencode models` en `opencode auth list` slaagden in main op 21:23 en 21:27 CET. Er was geen apart Go-profiel nodig en er is geen accountwijziging of extra kostenpost. Muse Spark Contributor kost tokens en blijft buiten beschouwing. DeepSeek is door de gebruiker uitgesloten van nieuw werk. Er is geen aanname over gratis limieten.
+
+## Providerverificatie · 21:30 CET
+
+- OpenCode-CLI (`models`/`auth list`) werkte in main op 21:23 en 21:27 CET; eerdere regels over CLI-falen of ontbrekende Go-auth zijn hiermee achterhaald.
+- Twee exact geverifieerde OpenCode-routes: `opencode/subq-savant-1.4-free` bereikte eerder de quota-limiet in de baseline (21:13-proef, per route/tijdstip). `opencode-go`-routes zijn geverifieerd op nul marginale input-/outputtekstprijs (ook cache) via het publieke endpoint.
+- Korte no-tool-probes om 21:30 CET via bestaande OpenCode-verbinding, zonder signup: `opencode-go/subq-savant-1.4-free`, `opencode-go/iceman-contributor-free` en `opencode-go/beam-contributor` gaven exact `GRAVITY_OK`. Geen aparte Go-profielwijziging, geen extra kosten; nieuwe workers gebruiken deze geverifieerde routes.
+- MiMo V2.6 Flash bereikte in de laatste T3-review de gratis quota na de eerste succesvolle CLI-test (per route/tijdstip gemarkeerd). Muse Spark Contributor kost tokens; DeepSeek blijft uitgesloten.
+- Brede geaccepteerde fysicareview vond een echte defect: loop-uitgang met nul-kromming rond 6,10G. Reparatie loopt met fail-first-test; eerste publieke merge staat nog open. Geen claim over billing of throughput buiten deze probe.
+
+## Geïntegreerde lokale kandidaat · 21:40 CET
+
+- Lokale kandidaat op branch `night/foundation`, basiscommit `59fbf6f` (`git log -1`). Geen spelmerge naar `main`, geen Pages-deploy.
+- Fysica: [`.night/foundation-physics-2134.tap`](.night/foundation-physics-2134.tap) 68/68 na fail-first-reparatie (loop-eindpunt 6,0968G → 1,000G) plus gezonde analytische cirkelfixture. Track-fuzz genereerde duizenden banen; 4096+ gevalideerd en gesimuleerd met determinisme en zonder waargenomen invariantbreuken (geen exacte aantallen zonder rapport).
+- Browser-E2E 17/17 op `http://127.0.0.1:5174` (`node scripts/browser-regressions.mjs`). Laatste referenties gecontroleerd: [build](docs/screenshots/build.png), [test](docs/screenshots/test.png), [park](docs/screenshots/park.png), [mobile-build](docs/screenshots/mobile-build.png), [mobile-help](docs/screenshots/mobile-help.png); breder leesbaar bebost terrein, grafiek leeg, play-icoon/cursor aanwezig.
+- Desktopwerkelijke testrit: 41,68 s, 20,7 m/s, -1,12/2,90G, 0,076 kWh. Dag 1: 71 gasten, 791,65 omzet, 0,17 energie, 30,63 onderhoud, 760,85 winst.
+- Onafhankelijke SWE-2.1-beeldreview (eerder) zag G-cursor en telefoonweergave oké; definitieve exacte referentiereview staat nog open.
+- Node-kwaliteitslus herstart met vaste schijfmeting, content-hashes en JSONL-code; gebruik actuele logs, oude JSONL gearchiveerd.
+- Geen echte 5000 gasten in Chrome bewezen. Alleen scratch Node typed-array: 5000/stap, p95 0,122 ms (geen renderclaim).
+- OpenCode-voortgang: exact 5 gerichte scriptopties gecontroleerd; gepland "alle route-opties", niet uitvoeren.
+- Dist-grootte: alleen bestaand bewijs; laatste live build na screenshots wordt nog opgebouwd.
