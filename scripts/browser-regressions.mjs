@@ -535,7 +535,7 @@ async function main() {
 
     // --- keyboard facility placement at a real coordinate ---
     await resetApp(urlArg);
-    // renderer/chart load via dynamic import; wait until both exist
+    // Wait for the renderer and chart to initialize before moving the pointer.
     for (let i = 0; i < 50; i += 1) {
       const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
       if (ready) break;
