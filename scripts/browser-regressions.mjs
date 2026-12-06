@@ -3029,6 +3029,33 @@ async function main() {
         String(sExtreme.parkMessage || '').startsWith('Park closed')
     );
 
+    // A paid airtime milestone can complete during recovery of an unsafe station arrival.
+    await resetApp(urlArg);
+    await evFn(() => {
+      localStorage.setItem('gravity-park.save', JSON.stringify({
+        version: 1,
+        state: {
+          name: 'Gravity Park Coaster',
+          track: ['station', 'lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station'],
+          park: { open: true, cash: 2500, day: 1 },
+        },
+      }));
+    });
+    await navigate(urlArg);
+    const recoveredAirtime = await evFn(() => {
+      const s = window.__gravityPark;
+      const saved = JSON.parse(localStorage.getItem('gravity-park.save')).state.park;
+      return { open: s.park.open, savedOpen: saved.open, message: saved.message,
+        airtime: saved.scenario.completed.includes('airtime-goal'), finalSpeed: s.rideSamples.at(-1).speed };
+    });
+    record(
+      'recovery saves the closure reason when the same test completes the airtime goal',
+      'a paid test may earn the airtime goal while the parked save retains its terminal-speed closure reason',
+      JSON.stringify(recoveredAirtime),
+      recoveredAirtime.open === false && recoveredAirtime.savedOpen === false && recoveredAirtime.airtime &&
+        recoveredAirtime.finalSpeed > 3 && /Park closed.*3 m\/s/.test(recoveredAirtime.message)
+    );
+
     // safe open save stays open on reload
     await resetApp(urlArg);
     await clickSelector('[data-action="test"]');

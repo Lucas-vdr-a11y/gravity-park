@@ -472,6 +472,14 @@ function rejectOpenPark(issue) {
   return message;
 }
 
+function updateParkAfterTest(summary, issue) {
+  if (summary && !state.sharedImport) {
+    const park = issue ? { ...state.park, open: false } : state.park;
+    state.park = scenarioProgress(park, summary);
+  }
+  return issue ? rejectOpenPark(issue) : null;
+}
+
 function runTest() {
   const checked = validateCandidate(state.track);
   if (!checked.ok) {
@@ -491,10 +499,7 @@ function runTest() {
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
   const issue = state.park.open && !state.sharedImport ? testedOpeningIssue(result, clearance) : null;
-  const closure = issue ? rejectOpenPark(issue) : null;
-  if (result.summary && !state.sharedImport) {
-    state.park = scenarioProgress(state.park, result.summary);
-  }
+  const closure = updateParkAfterTest(result.summary, issue);
   setWorkspaceMode('test', { render: false });
   renderAll();
   const detail = closure || (!clearance.ok ? clearance.detail : '');
@@ -522,11 +527,11 @@ function recoverTestedRide() {
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
   const issue = testedOpeningIssue(result, clearance);
-  if (issue) status(rejectOpenPark(issue));
-  if (result.summary && !state.sharedImport) {
-    state.park = scenarioProgress(state.park, result.summary);
+  const closure = updateParkAfterTest(result.summary, issue);
+  if (closure) {
+    status(closure);
+    autosave();
   }
-  if (issue) autosave();
 }
 
 function stopAnim(render = false) {
