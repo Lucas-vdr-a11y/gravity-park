@@ -1,10 +1,10 @@
 # Overnight handoff
 
-1. Public `main` has 20 verified first-parent merges through `5b5b693`. The current runtime `b4832c4` is 245,903 bytes with 143 tests and 47 browser checks green. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47712490100).
-2. The ten reference cases have matching source/build hashes, verified PNG hashes and zero browser errors. Comfort history changes attendance and income. Identical target days produced 99 visitors and €1,268.18 with comfortable prior rides, versus 48 and €600.16 after nauseating rides. [Park evidence](screenshots/returning-visitors-park.png).
-3. The 460 m circuit is playable on Pages and returns at 3 m/s. The arrival check refuses a completed one-way launch draft ending at 12.11 m/s. Restored attendance is bounded to 450. Keyboard placement, intentional chart scrubbing, rail clearance and the airtime goal are in final integration. [Joined circuit](https://lucas-vdr-a11y.github.io/gravity-park/?track=1snLLttttLLs).
-4. The wide Chrome trial advanced and projected 5,000 synthetic visitors in each of 720 production frames at 60.01 fps, contributing to 44–45 density cells. P95 draw time was 0.80 ms with no dropped frames or long tasks. Two seven-trial startup runs measured a 423–434 ms median trusted test click on Pages, with maxima 964 and 1,109 ms.
-5. The worktree-aware quality loop runs through 08:00 CET. Freeze large changes at 07:00 CET, verify public play and refresh the reference pack. The first scan after restart measured 4.48 GB including registered external worktrees, within the 50 GB limit.
+1. Public `main` has 23 verified first-parent merges through `6c6b887`. Intentional chart scrubbing passed 143 Node tests and 55 browser checks at 250,487 bytes. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47714164745).
+2. The rail clearance candidate passed 157 tests and 57 browser checks at 266,664 bytes. Its crossing route can be tested and warns at zero clearance. Opening requires at least 2.5 m between nonlocal rail segments. [Measured crossing](screenshots/rail-clearance-test.png).
+3. The 460 m circuit is playable on Pages and returns at 3 m/s. Arrival checks refuse the launch draft at 12.11 m/s. Saved attendance is capped at 450. Keyboard and touch construction are live. [Joined circuit](https://lucas-vdr-a11y.github.io/gravity-park/?track=1snLLttttLLs).
+4. The wide Chrome trial advanced and projected 5,000 synthetic visitors in each of 720 production frames at 60.01 fps, contributing to 44–45 density cells. P95 draw time was 0.80 ms with zero dropped frames or long tasks. Public trusted test clicks took a median of 423–434 ms in two seven-trial runs, with maxima of 964 and 1,109 ms.
+5. The worktree-aware quality loop runs through 08:00 CET. Freeze large changes at 07:00 CET, verify public play and refresh the reference pack. Around 00:09 CET the loop included external worktrees and measured 4.96 GB under the 50 GB limit.
 
 All runtime work stays within this directory. Existing provider accounts only. No signup, no paid tokens/credits. DeepSeek excluded from new jobs. GitHub Pages workflow source is enabled.
 

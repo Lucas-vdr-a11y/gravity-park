@@ -27,3 +27,5 @@ src/render.js exports createRenderer(canvas), returning {draw(view), zoom(delta)
 ## Build and release
 
 npm run dev / npm test / npm run build. Dev default 5173. GitHub Pages free static deploy. One unified game, no unrelated material or dependencies. Each worker edits only assigned paths, does not commit, deploy, access credentials, modify outside this workspace, start subagents, or call other models. Orchestrator gates integrations and handles GitHub.
+
+The opening check measures 3D distance between sampled rail segments. Nonlocal segments must keep 2.5 m of centerline clearance. The audit ignores neighboring rail within 8 m along the track and wraps that distance only for a joined circuit. A conflicting draft still produces the test trace and reports the involved pieces.
