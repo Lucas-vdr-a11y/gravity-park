@@ -147,3 +147,16 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - De railafstandskandidaat meet in drie dimensies. De proefbaan haalde een volledige testrit en een afstand van 0,000 m tussen delen #3, #4, #9 en #10. Openen weigerde en liet de rekening en save intact. De veilige vergelijkingsbaan opent. 157 Node-tests en 57 browserchecks, 266.664 bytes. [Waarschuwing](docs/screenshots/rail-clearance-test.png).
 - De airtime- en capaciteitsproeven blijven afzonderlijk tot alle vrijgavecontroles slagen. De speler bouwde een baan met vier momenten, 2,962 s airtime en 0,076 kWh. Een gratis preview kon aanvankelijk via Next day een doel toekennen. De nieuwe browsertest reproduceerde dit en de fix staat klaar. De capaciteitsproef bevestigde bij lancering €14,04 toeslag, €14,21 totale energie en €578,89 winst.
 - De werkdagmeting blijft gebaseerd op echte acties en productieframes. Rond 00:09 CET telde de kwaliteitslus 4,96 GB aan project- en werktreebestanden.
+
+## Veilig openen en dagtoeslag · 7 december 2026, 00:19 CET
+
+- Merge `aee371e` (24) maakt railafstand meetbaar. De publieke kruisingsbaan haalde 925 samples en een volledige testrit. Openen weigerde met afstand 0,000 m en noemde onderdelen #3, #4, #9 en #10. De preview bleef actief. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47714727850).
+- Merge `8476b4b` (25) voegt een dagtoeslag toe vanaf 60 kW gemodelleerd piekvermogen. Bij de lanceerbaan bleef de ritenergie 0,075 kWh. De dag met 56 gasten betaalde €14,04 capaciteit binnen €14,21 energie en hield €578,89 winst over. 161 Node-tests, 58 browserchecks, 267.198 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47715271233) · [Financiën op telefoon](docs/screenshots/mobile-electric-capacity.png).
+- De airtime-kandidaat heeft na aparte code- en beeldreview 171 Node-tests groen op de combinatie. De rode browserproef gaf dag 1→2, €7,50 kosten en een ten onrechte verdiend doel. De groene proef behoudt dag 1, €2.500 en een lege mijlpalenlijst. [Eerlijke preview](docs/screenshots/mobile-airtime-preview.png).
+- De bouw met dagtoeslag leverde opnieuw tien referentiegevallen met gelijke bron- en buildhashes en nul browserfouten. De meetlus bewaakt dezelfde 50 GB-grens tot 08:00 CET.
+
+## Zichtbare bezoekers · 7 december 2026, 00:30 CET
+
+- De kaartbediening van merge 27 `c2478d3` staat live. 171 Node-tests, 77 browsercontroles, 276.991 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47716093424).
+- De volgende kandidaat tekent een klein bezoekersmerkteken per bezette kaartcel. Een gewone parkdag met 75 gasten is vastgelegd op [desktop](docs/screenshots/park-visitor-presence.png) en [telefoon](docs/screenshots/mobile-park-visitor-presence.png). De kandidaat doorstond 172 Node-tests en 77 browsercontroles. Runtime 278.925 bytes.
+- Dezelfde kandidaat verwerkte 5.000 synthetische bezoekers per frame in de normale Park-animatielus. Alle 720 frames bevatten 44–45 bezette dichtheidscellen. 60,00 fps, 0,50 ms p95 tekentijd, nul gemiste frames en nul lange taken. De positiecontrolesom veranderde.
