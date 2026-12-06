@@ -404,6 +404,24 @@ async function main() {
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
   }
+  async function mouseDownAt(x, y) {
+    await mouseMove(x, y);
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
+  }
+  async function mouseUpAt(x, y) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
+  }
+  async function dragPointer(x1, y1, x2, y2, steps = 10) {
+    await mouseDownAt(x1, y1);
+    await sleep(30);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      await mouseMove(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+      await sleep(20);
+    }
+    await mouseUpAt(x2, y2);
+    await sleep(150);
+  }
   async function mouseDrag(x1, y1, x2, y2) {
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x1, y: y1, button: 'left', clickCount: 1, buttons: 1 }, sessionId);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x2, y: y2, buttons: 1 }, sessionId);
@@ -1551,9 +1569,12 @@ async function main() {
     const openSharedUrl = new URL(urlArg);
     openSharedUrl.searchParams.set('track', encodeTrack(openSharedIds));
     await navigate(openSharedUrl.toString());
+    await sleep(800);
     await clickSelector('[data-action="test"]');
+    await sleep(900);
     const testedPreview = await snap();
     await clickSelector('[data-action="open"]');
+    await sleep(300);
     const adoptedOpen = await snap();
     const adoptedSave = await savedState();
     const expectedOpenCash = round2(paidBeforeOpen.cash + costOf(paidBeforeOpen.track) - costOf(openSharedIds));
@@ -1566,6 +1587,64 @@ async function main() {
         adoptedOpen.cash === expectedOpenCash && adoptedSave?.cash === expectedOpenCash &&
         adoptedSave?.track.join() === openSharedIds.join(),
       `status="${adoptedOpen.statusText}"`
+    );
+
+    // --- rail clearance: safe vs conflicting real catalog route ---
+    await resetApp(urlArg);
+    const safeRouteIds = ['station', 'lift', 'drop', 'curve-left', 'hill', 'curve-left', 'straight', 'straight', 'curve-left', 'hill', 'curve-left', 'station'];
+    const safeRouteUrl = new URL(urlArg);
+    safeRouteUrl.searchParams.set('track', encodeTrack(safeRouteIds));
+    await navigate(safeRouteUrl.toString());
+    await sleep(800);
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const safeClearance = await snap();
+    const safeReadout = await evFn(() => (document.getElementById('route-readout')?.textContent || '').trim());
+    const safeOpenCashBefore = safeClearance.cash;
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const safeOpened = await snap();
+    record(
+      'safe catalog route clears rail proximity and can open',
+      'a real catalog route with no rail-proximity conflict tests, keeps telemetry, and opens after the normal preview settlement',
+      `track=${JSON.stringify(safeClearance.track)} rideStatus=${safeClearance.rideStatus} samples=${safeClearance.rideSamples} metrics=${safeClearance.metricsPopulated}/10 open=${safeOpened.open} cash=${safeOpenCashBefore}->${safeOpened.cash} readout="${safeReadout}" status="${safeOpened.statusText}"`,
+      safeClearance.track.join() === safeRouteIds.join() &&
+        safeClearance.rideStatus === 'complete' && safeClearance.rideSamples > 10 && safeClearance.metricsPopulated === 10 &&
+        !/clearance conflict/i.test(safeClearance.statusText) && !/clearance conflict/i.test(safeReadout) &&
+        safeOpened.open === true && !safeOpened.sharedImport
+    );
+
+    await resetApp(urlArg);
+    const conflictRouteIds = ['station', 'lift', 'drop', 'curve-left', 'curve-left', 'straight', 'curve-left', 'curve-left', 'brake', 'station'];
+    const conflictRouteUrl = new URL(urlArg);
+    conflictRouteUrl.searchParams.set('track', encodeTrack(conflictRouteIds));
+    await navigate(conflictRouteUrl.toString());
+    await sleep(800);
+    const conflictPreview = await snap();
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const conflictTested = await snap();
+    const clearanceChart = await evFn(() => {
+      const caption = document.getElementById('chart-caption');
+      return { caption: caption?.textContent || '', detail: caption?.title || '' };
+    });
+    const conflictCashBeforeOpen = conflictTested.cash;
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const conflictOpen = await snap();
+    const conflictSave = await savedState();
+    record(
+      'conflicting catalog route shows actionable clearance feedback and refuses opening',
+      'a real catalog route with under-2.5 m nonlocal rail proximity still tests for telemetry but reports implicated piece numbers and blocks opening without charging cash',
+      `track=${JSON.stringify(conflictTested.track)} rideStatus=${conflictTested.rideStatus} samples=${conflictTested.rideSamples} metrics=${conflictTested.metricsPopulated}/10 chart=${JSON.stringify(clearanceChart)} status="${conflictTested.statusText}" open=${conflictOpen.open} cash=${conflictCashBeforeOpen}->${conflictOpen.cash} savedTrack=${JSON.stringify(conflictSave?.track || null)}`,
+      conflictPreview.sharedImport === true &&
+        conflictTested.track.join() === conflictRouteIds.join() &&
+        conflictTested.rideStatus === 'complete' && conflictTested.rideSamples > 10 && conflictTested.metricsPopulated === 10 &&
+        /clearance conflict/i.test(conflictTested.statusText) &&
+        /#3/.test(conflictTested.statusText) && /#4/.test(conflictTested.statusText) && /#9/.test(conflictTested.statusText) && /#10/.test(conflictTested.statusText) &&
+        /clearance warning/i.test(clearanceChart.caption) && /#3/.test(clearanceChart.detail) &&
+        conflictOpen.open === false && conflictOpen.cash === conflictCashBeforeOpen &&
+        conflictSave?.track?.join() !== conflictRouteIds.join()
     );
 
     // --- keyboard facility placement at a real coordinate ---
@@ -2518,6 +2597,169 @@ async function main() {
       !ovDeskC.overflow && !ovMobC.overflow
     );
 
+    // --- airtime challenge route: build, test, reload, and unpaid shared preview ---
+    await resetApp(urlArg);
+    await setViewport(1366, 900);
+    const airtimeGuide = await evFn(() => {
+      const guide = document.querySelector('[data-airtime-goal]') || document.querySelector('[data-scenario]');
+      const rect = guide.getBoundingClientRect();
+      const panel = guide.closest('.panel__body');
+      return {
+        text: guide.textContent,
+        visible: rect.top >= 0 && rect.bottom <= innerHeight &&
+          (!panel || rect.bottom <= panel.getBoundingClientRect().bottom),
+      };
+    });
+    record(
+      'the airtime requirements are visible before testing',
+      'the full airtime, energy, and force requirements are in view without scrolling the park panel',
+      `visible=${airtimeGuide.visible} text="${airtimeGuide.text}"`,
+      airtimeGuide.visible && /3 moments/.test(airtimeGuide.text) && /2\.5 s/.test(airtimeGuide.text) &&
+        /0\.08 kWh/.test(airtimeGuide.text) && /G limits/.test(airtimeGuide.text)
+    );
+    await clickSelector('[data-action="clear"]');
+    await sleep(400);
+    for (const part of ['lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']) {
+      await clickSelector(`[data-part="${part}"]`);
+      await sleep(250);
+    }
+    await sleep(800);
+    const airBuilt = await evFn(() => {
+      const s = window.__gravityPark || {};
+      return { track: (s.track || []).slice(), cash: s.park?.cash ?? null, open: s.park?.open ?? null };
+    });
+    await clickSelector('[data-action="test"]');
+    await sleep(1200);
+    const airTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        rideStatus: s.rideStatus ?? null,
+        samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+        summary: s.rideSummary || null,
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        open: p.open ?? null,
+        sharedImport: !!s.sharedImport,
+      };
+    });
+    const airSummary = airTest.summary || {};
+    const airGFinite = Number.isFinite(airSummary.minG) && Number.isFinite(airSummary.maxG) && Number.isFinite(airSummary.maxLateralG);
+    record(
+      'airtime route builds and tests complete',
+      'station/lift/drop/hill/hill/straight/hill/hill/station runs a complete test with >=3 moments, >=2.5 s, <=0.08 kWh and finite G',
+      `track=${JSON.stringify(airBuilt.track)} status=${airTest.rideStatus} samples=${airTest.samples} moments=${airSummary.airtimeCount} airtime=${Number(airSummary.airtime).toFixed(3)} gridKWh=${Number(airSummary.gridEnergyKWh).toFixed(4)} minG=${airSummary.minG} maxG=${airSummary.maxG} lateral=${airSummary.maxLateralG}`,
+      airTest.rideStatus === 'complete' && airTest.samples > 0 &&
+        Number(airSummary.airtimeCount) >= 3 && Number(airSummary.airtime) >= 2.5 &&
+        Number(airSummary.gridEnergyKWh) <= 0.08 && airGFinite
+    );
+    record(
+      'airtime goal is awarded for the paid test',
+      'the paid test awards and exposes the airtime milestone alongside the ride summary',
+      `completed=${JSON.stringify(airTest.completed)} scenario="${airTest.airtimeText.slice(0, 160)}"`,
+      Array.isArray(airTest.completed) && airTest.completed.includes('airtime-goal') &&
+        /Airtime Goal complete/i.test(airTest.airtimeText)
+    );
+    await shot('airtime-paid-test');
+
+    // reload: award persists (even with closed park)
+    await navigate(urlArg);
+    await sleep(1000);
+    const airReload = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        track: (s.track || []).slice(),
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        open: p.open ?? null,
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    record(
+      'airtime goal persists after reload',
+      'reloading keeps the awarded airtime milestone in the saved park',
+      `track=${JSON.stringify(airReload.track)} completed=${JSON.stringify(airReload.completed)} open=${airReload.open}`,
+      airReload.open === false && airReload.completed.includes('airtime-goal') && /Airtime Goal complete/i.test(airReload.airtimeText)
+    );
+    await shot('airtime-paid-reload');
+
+    // unpaid shared preview of the same route: measurements visible, no award
+    const saveModule = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
+    const airEnc = saveModule.encodeTrack(['station', 'lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']);
+    await resetApp(urlArg);
+    const paidSetupRemoved = await clickSelector('[data-action="remove"][data-index="8"]');
+    const paidSetupRestored = await clickSelector('[data-part="station"]');
+    const paidBeforeAirtimePreview = await savedState();
+    const airShareUrl = new URL(urlArg);
+    airShareUrl.searchParams.set('track', airEnc);
+    await navigate(airShareUrl.toString());
+    await sleep(1000);
+    const airPreview = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        track: (s.track || []).slice(),
+        sharedImport: !!s.sharedImport,
+        cash: p.cash ?? null,
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    await clickSelector('[data-action="test"]');
+    await sleep(1200);
+    const airPreviewTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        rideStatus: s.rideStatus ?? null,
+        samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+        summary: s.rideSummary || null,
+        sharedImport: !!s.sharedImport,
+        cash: p.cash ?? null,
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    const pvSummary = airPreviewTest.summary || {};
+    const pvGFinite = Number.isFinite(pvSummary.minG) && Number.isFinite(pvSummary.maxG) && Number.isFinite(pvSummary.maxLateralG);
+    record(
+      'unpaid shared preview shows measurements without award',
+      'the same route can be tested for free in preview mode, displaying finite G and measurements, but without awarding or showing the milestone completed',
+      `sharedImport=${airPreviewTest.sharedImport} status=${airPreviewTest.rideStatus} samples=${airPreviewTest.samples} moments=${pvSummary.airtimeCount} airtime=${Number(pvSummary.airtime).toFixed(3)} gridKWh=${Number(pvSummary.gridEnergyKWh).toFixed(4)} minG=${pvSummary.minG} maxG=${pvSummary.maxG} lateral=${pvSummary.maxLateralG} completed=${JSON.stringify(airPreviewTest.completed)} scenario="${airPreviewTest.airtimeText.slice(0, 180)}"`,
+      airPreviewTest.sharedImport === true && airPreviewTest.rideStatus === 'complete' &&
+        airPreviewTest.samples > 0 && Number(pvSummary.airtimeCount) >= 3 &&
+        Number(pvSummary.airtime) >= 2.5 && Number(pvSummary.gridEnergyKWh) <= 0.08 && pvGFinite &&
+        !airPreviewTest.completed.includes('airtime-goal') &&
+        airPreview.cash === airPreviewTest.cash && /Preview only/.test(airPreviewTest.airtimeText) &&
+        /4 moments, 2\.96 s, 0\.076 kWh/.test(airPreviewTest.airtimeText) &&
+        !/Airtime Goal complete/i.test(airPreviewTest.airtimeText)
+    );
+    await shot('airtime-unpaid-preview');
+
+    const previewDayState = () => evFn(() => {
+      const { park, sharedImport } = window.__gravityPark;
+      return {
+        day: park.day,
+        cash: park.cash,
+        sharedImport,
+        completed: park.scenario.completed,
+        saved: localStorage.getItem('gravity-park.save'),
+        status: document.getElementById('status').textContent,
+      };
+    });
+    const beforePreviewDay = await previewDayState();
+    const clickedPreviewDay = await clickSelector('[data-action="next-day"]');
+    const afterPreviewDay = await previewDayState();
+    record(
+      'advancing an unpaid preview preserves the paid park and airtime milestone',
+      'Next day requests adoption and leaves day, cash, the milestone and the saved park alone',
+      `day ${beforePreviewDay.day}→${afterPreviewDay.day} cash ${beforePreviewDay.cash}→${afterPreviewDay.cash} completed=${JSON.stringify(afterPreviewDay.completed)} sameSave=${beforePreviewDay.saved === afterPreviewDay.saved} status="${afterPreviewDay.status}"`,
+      paidSetupRemoved.ok && paidSetupRestored.ok && paidBeforeAirtimePreview?.track.length === 9 &&
+        beforePreviewDay.saved !== null && clickedPreviewDay.ok && afterPreviewDay.sharedImport && beforePreviewDay.day === afterPreviewDay.day &&
+        beforePreviewDay.cash === afterPreviewDay.cash && beforePreviewDay.saved === afterPreviewDay.saved &&
+        !afterPreviewDay.completed.includes('airtime-goal') && /Adopt the shared design/.test(afterPreviewDay.status)
+    );
+
     // --- terminal route gate: opening needs a safe arrival at a terminal station ---
     async function buildTrackFromParts(parts) {
       await resetApp(urlArg);
@@ -2561,6 +2803,20 @@ async function main() {
     await runTerminalAuditCase('launch into station finishing above 3 m/s tests but open is refused', ['launch', 'station'], false, ['12.11 m/s']);
     await runTerminalAuditCase('launch + brake + station finishes at 3 m/s and opens', ['launch', 'brake', 'station'], true, []);
     await runTerminalAuditCase('launch + hill + brake + station finishes at 3 m/s and opens', ['launch', 'hill', 'brake', 'station'], true, []);
+
+    const poweredPark = await snap();
+    await clickSelector('[data-action="next-day"]');
+    const poweredDay = await snap();
+    record(
+      'powered launch includes the measured capacity fee in the daily energy bill',
+      'an operated day bills 14.04 € of capacity in 14.21 € energy and balances the cash increase with 579.42 € profit',
+      `cash ${poweredPark.cash}→${poweredDay.cash} ledger=${JSON.stringify(poweredDay.ledger)} message="${poweredDay.parkMessage}"`,
+      poweredDay.open && poweredDay.day === poweredPark.day + 1 && poweredDay.ledger.energy === '14.21 €' &&
+        poweredDay.ledger.profit === '579.42 €' && Math.abs(poweredDay.cash - poweredPark.cash - Number.parseFloat(poweredDay.ledger.profit)) < 0.005 &&
+        /energy 14\.21 € \(capacity 14\.04 €\)/.test(poweredDay.parkMessage)
+    );
+    await shot('capacity-day-one');
+
 
     await resetApp(urlArg);
     await clickSelector('[data-action="test"]');
@@ -2632,6 +2888,278 @@ async function main() {
         sUnsafe.track.join() === 'station,launch,station' &&
         sUnsafe.cash === beforeUnsafe.cash && sUnsafe.day === beforeUnsafe.day && sUnsafe.guests === beforeUnsafe.guests &&
         String(sUnsafe.parkMessage || '').startsWith('Park closed')
+    );
+
+    // --- camera pan / anchored zoom inspection (trusted pointer + keyboard) ---
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    await setViewport(1366, 900);
+    const camCanvas = await evFn(() => {
+      const r = document.getElementById('park-canvas').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, left: r.left, top: r.top };
+    });
+    const camStart = await evFn(() => {
+      const s = window.__gravityPark;
+      const cam = s.renderer.getCamera();
+      const t = s.renderer.getTransform();
+      const station = s.renderer.projectWorld(0, 0, 0);
+      return { cam, t, station, trackLen: s.track.length, facilities: s.park.facilities.length, cash: s.park.cash };
+    });
+
+    // Hover the station/start area so anchored zoom has a meaningful target.
+    await mouseMove(camStart.station.x, camStart.station.y);
+    await sleep(120);
+
+    // Keyboard zoom-in anchored to hovered station. Station should remain near the cursor.
+    await evFn(() => document.getElementById('park-canvas').focus());
+    for (let i = 0; i < 4; i++) {
+      await pressKey('+', 'Equal', 187, '+');
+      await sleep(60);
+    }
+    await sleep(200);
+    const camZoomed = await evFn(() => {
+      const s = window.__gravityPark;
+      const cam = s.renderer.getCamera();
+      const station = s.renderer.projectWorld(0, 0, 0);
+      return { cam, station };
+    });
+    const stationDelta = Math.hypot(camZoomed.station.x - camStart.station.x, camZoomed.station.y - camStart.station.y);
+
+    // Trusted pointer drag pans the map.
+    const dragFromX = camCanvas.x;
+    const dragFromY = camCanvas.y;
+    const dragToX = camCanvas.x + 180;
+    const dragToY = camCanvas.y + 90;
+    await dragPointer(dragFromX, dragFromY, dragToX, dragToY, 12);
+    const camPanned = await evFn(() => {
+      const s = window.__gravityPark;
+      const cam = s.renderer.getCamera();
+      const t = s.renderer.getTransform();
+      return { cam, t, trackLen: s.track.length, facilities: s.park.facilities.length, cash: s.park.cash };
+    });
+
+    // pick() must agree with the camera after pan/zoom (same world point projects back).
+    const pickRoundTrip = await evFn(() => {
+      const s = window.__gravityPark;
+      const rect = document.getElementById('park-canvas').getBoundingClientRect();
+      const world = { x: 0, z: 0 };
+      const projected = s.renderer.projectWorld(world.x, world.z, 0);
+      const picked = s.renderer.pick(projected.x, projected.y);
+      // Also verify a second point away from origin.
+      const world2 = { x: 18, z: 10 };
+      const projected2 = s.renderer.projectWorld(world2.x, world2.z, 0);
+      const picked2 = s.renderer.pick(projected2.x, projected2.y);
+      return {
+        projected, picked, projected2, picked2,
+        inBounds: projected.x >= rect.left - 2 && projected.x <= rect.right + 2 && projected.y >= rect.top - 2 && projected.y <= rect.bottom + 2,
+      };
+    });
+    const pickOk = pickRoundTrip.picked && pickRoundTrip.picked2 &&
+      Math.abs(pickRoundTrip.picked.x - 0) < 0.05 && Math.abs(pickRoundTrip.picked.z - 0) < 0.05 &&
+      Math.abs(pickRoundTrip.picked2.x - 18) < 0.05 && Math.abs(pickRoundTrip.picked2.z - 10) < 0.05;
+
+    // Keyboard pan also moves the view (Arrow keys).
+    await evFn(() => document.getElementById('park-canvas').focus());
+    await pressKey('ArrowLeft', 'ArrowLeft', 37);
+    await pressKey('ArrowUp', 'ArrowUp', 38);
+    await sleep(150);
+    const camArrow = await evFn(() => {
+      const s = window.__gravityPark;
+      return { cam: s.renderer.getCamera(), t: s.renderer.getTransform() };
+    });
+
+    // Reset returns to fit.
+    await clickSelector('[data-action="zoom-reset"]');
+    await sleep(200);
+    const camReset = await evFn(() => {
+      const s = window.__gravityPark;
+      return { cam: s.renderer.getCamera(), t: s.renderer.getTransform() };
+    });
+    const resetOk = Math.abs(camReset.cam.zoom - 1) < 0.001 &&
+      Math.abs(camReset.cam.panX) < 0.001 && Math.abs(camReset.cam.panY) < 0.001 &&
+      Math.abs(camReset.t.cx - camStart.t.cx) < 1 && Math.abs(camReset.t.cy - camStart.t.cy) < 1 &&
+      Math.abs(camReset.t.scale - camStart.t.scale) < 0.01;
+
+    record(
+      'camera drag pans the isometric park without mutating the design',
+      'trusted pointer drag moves the rendered view and does not place facilities or change the track/cash',
+      `zoomed zoom=${camZoomed.cam.zoom.toFixed(3)} pan=(${camZoomed.cam.panX.toFixed(1)},${camZoomed.cam.panY.toFixed(1)}) station screen delta=${stationDelta.toFixed(2)}px; after drag pan=(${camPanned.cam.panX.toFixed(1)},${camPanned.cam.panY.toFixed(1)}) track ${camStart.trackLen}->${camPanned.trackLen} facilities ${camStart.facilities}->${camPanned.facilities} cash ${camStart.cash}->${camPanned.cash}`,
+      camZoomed.cam.zoom > 1.6 &&
+        stationDelta < 40 &&
+        (Math.abs(camPanned.cam.panX - camZoomed.cam.panX) > 40 || Math.abs(camPanned.cam.panY - camZoomed.cam.panY) > 20) &&
+        camPanned.trackLen === camStart.trackLen && camPanned.facilities === camStart.facilities && camPanned.cash === camStart.cash
+    );
+
+    record(
+      'pick maps screen to world consistently after pan/zoom',
+      'after panning/zooming, projectWorld/pick round-trip stays accurate at DPR-adjusted coordinates',
+      `origin projected=(${pickRoundTrip.projected?.x?.toFixed(1)},${pickRoundTrip.projected?.y?.toFixed(1)}) picked=(${pickRoundTrip.picked?.x?.toFixed(3)},${pickRoundTrip.picked?.z?.toFixed(3)}) second=(${pickRoundTrip.picked2?.x?.toFixed(3)},${pickRoundTrip.picked2?.z?.toFixed(3)})`,
+      pickOk
+    );
+
+    record(
+      'keyboard pan and Reset view restore fit',
+      'arrow keys pan the camera; Reset view returns to the default fit transform',
+      `after arrows pan=(${camArrow.cam.panX.toFixed(1)},${camArrow.cam.panY.toFixed(1)}) zoom=${camArrow.cam.zoom.toFixed(3)}; reset zoom=${camReset.cam.zoom.toFixed(3)} pan=(${camReset.cam.panX.toFixed(1)},${camReset.cam.panY.toFixed(1)}) scale ${camStart.t.scale.toFixed(3)}->${camReset.t.scale.toFixed(3)}`,
+      (Math.abs(camArrow.cam.panX - camPanned.cam.panX) > 10 || Math.abs(camArrow.cam.panY - camPanned.cam.panY) > 10) && resetOk
+    );
+
+    // --- exact center/edge pointer anchors across zooms (incl. DPR 2) ---
+    // Trusted input: real mouse move sets hover, real '+' key zoom uses the hovered focus point.
+    // Assertions read renderer state only.
+    const anchorMeasurements = [];
+    for (const dpr of [1, 2]) {
+      await setViewport(1000, 600, { dpr });
+      await sleep(250);
+      const anchors = await evFn(() => {
+        const rect = document.getElementById('park-canvas').getBoundingClientRect();
+        return [
+          { name: 'center', x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 },
+          { name: 'edge-left', x: rect.left + rect.width * 0.12, y: rect.top + rect.height * 0.5 },
+          { name: 'edge-right', x: rect.left + rect.width * 0.88, y: rect.top + rect.height * 0.5 },
+          { name: 'top-edge', x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.18 },
+        ];
+      });
+      for (const anchor of anchors) {
+        await clickSelector('[data-action="zoom-reset"]');
+        await sleep(120);
+        // Hover the anchor so keyboard zoom anchors to this world point.
+        await mouseMove(anchor.x, anchor.y);
+        await sleep(120);
+        const before = await evFn((ax, ay) => {
+          const st = window.__gravityPark;
+          const world = st.renderer.pick(ax, ay);
+          const screen = st.renderer.projectWorld(world.x, world.z, 0);
+          return { world, screen, cam: st.renderer.getCamera() };
+        }, anchor.x, anchor.y);
+
+        let maxDrift = 0;
+        let lastScreen = null;
+        let lastCam = null;
+        let stayedOnScreen = true;
+        for (let i = 0; i < 12; i++) {
+          await evFn(() => document.getElementById('park-canvas').focus());
+          await pressKey('+', 'Equal', 187, '+');
+          await sleep(40);
+          const step = await evFn((ax, ay, wx, wz) => {
+            const st = window.__gravityPark;
+            const after = st.renderer.projectWorld(wx, wz, 0);
+            const cam = st.renderer.getCamera();
+            const rect = document.getElementById('park-canvas').getBoundingClientRect();
+            const onScreen = after.x >= rect.left - 1 && after.x <= rect.right + 1 && after.y >= rect.top - 1 && after.y <= rect.bottom + 1;
+            return { after, cam, drift: Math.hypot(after.x - ax, after.y - ay), onScreen };
+          }, anchor.x, anchor.y, before.world.x, before.world.z);
+          if (step.drift > maxDrift) maxDrift = step.drift;
+          lastScreen = step.after;
+          lastCam = step.cam;
+          stayedOnScreen &&= step.onScreen;
+        }
+
+        // Also pan a bit with trusted drag, then verify the same anchor world point still projects consistently.
+        await dragPointer(anchor.x, anchor.y, anchor.x + 60, anchor.y + 30, 8);
+        const afterDrag = await evFn((wx, wz) => {
+          const st = window.__gravityPark;
+          const after = st.renderer.projectWorld(wx, wz, 0);
+          const pickedBack = st.renderer.pick(after.x, after.y);
+          return { after, pickedBack, cam: st.renderer.getCamera() };
+        }, before.world.x, before.world.z);
+        const roundTrip = Math.hypot(afterDrag.pickedBack.x - before.world.x, afterDrag.pickedBack.z - before.world.z);
+
+        anchorMeasurements.push({
+          dpr,
+          name: anchor.name,
+          maxDrift,
+          zoom: lastCam?.zoom ?? 0,
+          panX: lastCam?.panX ?? 0,
+          panY: lastCam?.panY ?? 0,
+          onScreen: stayedOnScreen,
+          lastScreen,
+          beforeWorld: before.world,
+          beforeScreen: before.screen,
+          roundTripAfterDrag: roundTrip,
+        });
+      }
+    }
+
+    for (const m of anchorMeasurements) {
+      record(
+        `zoom anchor stays fixed (${m.name}, DPR ${m.dpr}, 1000x600)`,
+        'zooming repeatedly at the anchor keeps the same world point under the cursor (drift < 1 CSS px) and the anchor remains on screen',
+        `drift=${m.maxDrift.toFixed(3)}px zoom=${m.zoom.toFixed(2)} pan=(${m.panX.toFixed(1)},${m.panY.toFixed(1)}) onScreen=${m.onScreen} beforeWorld=(${m.beforeWorld.x.toFixed(2)},${m.beforeWorld.z.toFixed(2)}) afterScreen=(${m.lastScreen.x.toFixed(2)},${m.lastScreen.y.toFixed(2)}) roundTrip=${m.roundTripAfterDrag.toExponential(2)}`,
+        m.maxDrift < 1 && m.onScreen && m.zoom > 5.9 && m.roundTripAfterDrag < 1e-6
+      );
+    }
+    await setViewport(1366, 900, 1);
+    await sleep(150);
+    await clickSelector('[data-action="zoom-reset"]');
+
+    // Cancel an active real drag, then place one path with a new pointer gesture.
+    await resetApp(urlArg);
+    const cancelPathSelected = await clickSelector('[data-facility="path"]');
+    const cancelCanvas = await rectOf('#park-canvas', 'center');
+    const cancelBefore = await snap();
+    await mouseDownAt(cancelCanvas.x, cancelCanvas.y);
+    const cancelEnd = { x: cancelCanvas.x + 52, y: cancelCanvas.y + 32 };
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...cancelEnd, buttons: 1 }, sessionId);
+    const dragId = await evFn(() => {
+      const drag = window.__gravityPark.cameraDrag;
+      return drag?.dragging ? drag.pointerId : null;
+    });
+    if (dragId !== null) {
+      await evFn((pointerId) => {
+        document.getElementById('park-canvas').dispatchEvent(new PointerEvent('pointercancel', {
+          pointerId, bubbles: true, pointerType: 'mouse', isPrimary: true,
+        }));
+      }, dragId);
+    }
+    await mouseUpAt(cancelEnd.x, cancelEnd.y);
+    const cancelAfter = await snap();
+    const cancelTarget = await evFn(() => {
+      const state = window.__gravityPark;
+      for (const [x, z] of [[3, 0], [4, 0], [0, -1], [4, 4]]) {
+        if (state.park.facilities.some((f) => f.x === x && f.z === z)) continue;
+        const projected = state.renderer.projectWorld(x, z);
+        const client = { x: Math.round(projected.x), y: Math.round(projected.y) };
+        const picked = state.renderer.pick(client.x, client.y);
+        if (document.elementFromPoint(client.x, client.y) === state.canvas &&
+            Math.round(picked.x) === x && Math.round(picked.z) === z) return { x, z, client };
+      }
+      return null;
+    });
+    if (cancelTarget) await mouseClickAt(cancelTarget.client.x, cancelTarget.client.y);
+    const cancelPlaced = await snap();
+    const cancelPlacedTile = cancelTarget && cancelPlaced.facilityList.some((f) =>
+      f.type === 'path' && f.x === cancelTarget.x && f.z === cancelTarget.z);
+    record(
+      'cancelled drag does not place a facility or suppress the next genuine click',
+      'cancelling a captured drag leaves the balance and map intact, then a new trusted click places exactly one path on the intended tile',
+      `drag=${dragId} cash ${cancelBefore.cash}→${cancelAfter.cash}→${cancelPlaced.cash} facilities ${cancelBefore.facilities}→${cancelAfter.facilities}→${cancelPlaced.facilities} target=${JSON.stringify(cancelTarget)} placed=${cancelPlacedTile}`,
+      cancelPathSelected.ok && dragId !== null && cancelBefore.cash === cancelAfter.cash &&
+        cancelBefore.facilities === cancelAfter.facilities && cancelPlacedTile &&
+        cancelPlaced.facilities === cancelAfter.facilities + 1 && cancelPlaced.cash === cancelAfter.cash - 10
+    );
+
+    await resetApp(urlArg);
+    const arrowPathSelected = await clickSelector('[data-facility="path"]');
+    const cameraBeforeTileKeys = await evFn(() => window.__gravityPark.renderer.getCamera());
+    for (let i = 0; i < 3; i += 1) await pressKey('ArrowRight', 'ArrowRight', 39);
+    const cameraAfterTileKeys = await evFn(() => {
+      const state = window.__gravityPark;
+      return { camera: state.renderer.getCamera(), hover: state.hoverGrid };
+    });
+    await pressEnter();
+    const arrowPlaced = await snap();
+    record(
+      'arrow keys nudge facility target instead of panning camera during placement',
+      'three ArrowRight presses on the selected facility tile move it to (3, 0) without moving the camera, then Enter builds it',
+      `target=${JSON.stringify(cameraAfterTileKeys.hover)} pan=${cameraAfterTileKeys.camera.panX},${cameraAfterTileKeys.camera.panY} cash=${arrowPlaced.cash}`,
+      arrowPathSelected.ok && cameraAfterTileKeys.hover.x === 3 && cameraAfterTileKeys.hover.z === 0 &&
+        cameraAfterTileKeys.camera.panX === cameraBeforeTileKeys.panX && cameraAfterTileKeys.camera.panY === cameraBeforeTileKeys.panY &&
+        arrowPlaced.facilityList.some((f) => f.type === 'path' && f.x === 3 && f.z === 0) && arrowPlaced.cash === 2490
     );
 
     record(
