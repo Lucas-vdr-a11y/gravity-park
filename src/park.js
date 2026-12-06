@@ -27,6 +27,8 @@ const MAX_FACILITIES = 200;
 const MAX_DAILY_GUESTS = 450;
 export const PARK_GRID_LIMIT = 40;
 const ENERGY_RATE = 0.35; // cash per kWh
+const INCLUDED_PEAK_GRID_KW = 60;
+const CAPACITY_FEE_PER_EXCESS_KW = 0.1;
 const BASE_MAINTENANCE = 25;
 const WEAR_MAINTENANCE = 2.2;
 const MAX_MESSAGE = 160;
@@ -39,7 +41,7 @@ const GUEST_COHORTS = [
   { name: 'students', weight: 0.15, thrill: 0.7, comfort: 0.5, value: 1.0, scenery: 0.4 },
 ];
 
-const SCENARIOS = [
+export const SCENARIOS = [
   {
     id: 'opening-day',
     name: 'Opening Day',
@@ -57,6 +59,21 @@ const SCENARIOS = [
     name: 'Park Tycoon',
     description: 'Hold 200 guests with 1500 cash in the bank.',
     goal: { guests: 200, cash: 1500 },
+  },
+  {
+    id: 'airtime-goal',
+    name: 'Airtime Goal',
+    description:
+      'A complete ride with at least 3 airtime moments, at least 2.5 s airtime and at most 0.08 kWh grid energy within the safe G limits.',
+    goal: {
+      status: 'complete',
+      airtimeCount: 3,
+      airtime: 2.5,
+      gridEnergyKWh: 0.08,
+      minG: -2,
+      maxG: 6,
+      maxLateralG: 4,
+    },
   },
 ];
 
@@ -239,6 +256,16 @@ function countConnectedFacilities(facilities) {
   return { paths, snacks, thrills, connectedPaths };
 }
 
+function finiteOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function airtimeCountOf(summary) {
+  if (typeof summary.airtimeCount === 'number' && Number.isFinite(summary.airtimeCount)) return summary.airtimeCount;
+  if (Array.isArray(summary.airtimeMoments)) return summary.airtimeMoments.length;
+  return 0;
+}
+
 function validSummary(summary) {
   if (!summary || typeof summary !== 'object') return null;
   const status = typeof summary.status === 'string' ? summary.status : '';
@@ -257,7 +284,10 @@ function validSummary(summary) {
     maxG: toFinite(summary.maxG, 1),
     maxLateralG: Math.abs(toFinite(summary.maxLateralG, 0)),
     airtime: Math.max(0, toFinite(summary.airtime, 0)),
+    airtimeCount: airtimeCountOf(summary),
     energyKWh,
+    gridEnergyKWh: Math.max(0, finiteOr(summary.gridEnergyKWh, energyKWh)),
+    peakGridKW: Math.max(0, toFinite(summary.peakGridKW, 0)),
     excitement: clamp(toFinite(summary.excitement, 0), 0, 10),
     intensity: clamp(toFinite(summary.intensity, 0), 0, 10),
     nausea: clamp(toFinite(summary.nausea, 0), 0, 10),
@@ -453,6 +483,36 @@ function updateCohortMemory(memory, counts, quality) {
   return next;
 }
 
+// Ancillary spend keeps the existing connected-amenity rate caps, then splits
+// each visitor's spend by the cohort that actually came: comfort lifts food
+// spend, thrill lifts ride-token spend, and both shares stay bounded.
+function amenityBaseRates(amenities) {
+  return {
+    snack: amenities.snacks > 0 ? Math.min(2.2, 0.9 + amenities.snacks * 0.25) : 0,
+    thrill: amenities.thrills > 0 ? Math.min(1.8, 0.4 + amenities.thrills * 0.2) : 0,
+  };
+}
+
+function cohortAmenityShares(cohort) {
+  return {
+    snack: clamp(0.85 + 0.45 * cohort.comfort - 0.25 * cohort.thrill, 0.6, 1.4),
+    thrill: clamp(0.85 + 0.4 * cohort.thrill - 0.15 * cohort.comfort, 0.6, 1.4),
+  };
+}
+
+function cohortAmenitySpend(cohortCounts, amenities) {
+  const base = amenityBaseRates(amenities);
+  if (base.snack === 0 && base.thrill === 0) return 0;
+  let spend = 0;
+  for (let i = 0; i < GUEST_COHORTS.length; i += 1) {
+    const count = Math.max(0, toInt(cohortCounts?.[i], 0));
+    if (count === 0) continue;
+    const share = cohortAmenityShares(GUEST_COHORTS[i]);
+    spend += count * (base.snack * share.snack + base.thrill * share.thrill);
+  }
+  return spend;
+}
+
 function applyLedger(park, delta) {
   const ledger = cloneLedger(park.ledger);
   ledger.revenue = roundMoney(Math.max(0, ledger.revenue + toFinite(delta.revenue, 0)));
@@ -470,12 +530,40 @@ function describeScenarioStatus(park) {
   return next.description;
 }
 
-function isScenarioComplete(park, scenario) {
+function scenarioRequiresRideGoal(goal) {
+  return (
+    typeof goal.status === 'string' ||
+    typeof goal.airtimeCount === 'number' ||
+    typeof goal.airtime === 'number' ||
+    typeof goal.gridEnergyKWh === 'number' ||
+    typeof goal.minG === 'number' ||
+    typeof goal.maxG === 'number' ||
+    typeof goal.maxLateralG === 'number'
+  );
+}
+
+function meetsRideGoal(checked, goal) {
+  if (checked.status !== goal.status) return false;
+  if (typeof goal.airtimeCount === 'number' && checked.airtimeCount < goal.airtimeCount) return false;
+  if (typeof goal.airtime === 'number' && checked.airtime < goal.airtime) return false;
+  if (typeof goal.gridEnergyKWh === 'number' && checked.gridEnergyKWh > goal.gridEnergyKWh) return false;
+  if (typeof goal.minG === 'number' && checked.minG < goal.minG) return false;
+  if (typeof goal.maxG === 'number' && checked.maxG > goal.maxG) return false;
+  if (typeof goal.maxLateralG === 'number' && checked.maxLateralG > goal.maxLateralG) return false;
+  return true;
+}
+
+function isScenarioComplete(park, scenario, summary) {
   const goal = scenario.goal;
   if (goal.open && !park.open) return false;
   if (typeof goal.guests === 'number' && park.guests < goal.guests) return false;
   if (typeof goal.reputation === 'number' && park.reputation < goal.reputation) return false;
   if (typeof goal.cash === 'number' && park.cash < goal.cash) return false;
+  if (scenarioRequiresRideGoal(goal)) {
+    const checked = validSummary(summary);
+    if (!checked) return false;
+    return meetsRideGoal(checked, goal);
+  }
   return true;
 }
 
@@ -485,11 +573,9 @@ export function scenarioProgress(parkInput, summary) {
   let changed = false;
   for (const scenario of SCENARIOS) {
     if (completed.has(scenario.id)) continue;
-    if (isScenarioComplete(park, scenario)) {
+    if (isScenarioComplete(park, scenario, summary)) {
       completed.add(scenario.id);
       changed = true;
-    } else {
-      break;
     }
   }
 
@@ -694,6 +780,7 @@ function simulateDay(park, summary) {
   let revenue = 0;
   let energy = 0;
   let energyKWh = 0;
+  let capacityFee = 0;
   let satisfaction = 0;
   let incidents = 0;
   let cohortCounts = null;
@@ -709,14 +796,17 @@ function simulateDay(park, summary) {
     const rideEnergyKWh = Math.max(0, toFinite(checked.energyKWh, 0));
     energyKWh = rideEnergyKWh * dispatches + 0.25;
     energy = roundMoney(energyKWh * ENERGY_RATE);
-    revenue = roundMoney(guests * park.price);
-
-    // Secondary spend from connected amenities, modest to keep economy healthy.
-    if (amenities.snacks > 0) {
-      revenue = roundMoney(revenue + guests * Math.min(2.2, 0.9 + amenities.snacks * 0.25));
+    if (dispatches > 0) {
+      const excessKW = Math.max(0, checked.peakGridKW - INCLUDED_PEAK_GRID_KW);
+      capacityFee = roundMoney(excessKW * CAPACITY_FEE_PER_EXCESS_KW);
+      energy = roundMoney(energy + capacityFee);
     }
+
+    cohortCounts = allocateGuestCounts(guests, demandInfo.cohortWeights);
+    // One rounding per day: tickets plus cohort-weighted connected-amenity spend.
+    revenue = roundMoney(guests * park.price + cohortAmenitySpend(cohortCounts, amenities));
+
     if (amenities.thrills > 0) {
-      revenue = roundMoney(revenue + guests * Math.min(1.8, 0.4 + amenities.thrills * 0.2));
       // Flat rides add small upkeep/energy overhead.
       energy = roundMoney(energy + amenities.thrills * 2.5);
       energyKWh = roundMoney(energyKWh + amenities.thrills * (2.5 / ENERGY_RATE));
@@ -725,8 +815,6 @@ function simulateDay(park, summary) {
     satisfaction = demandInfo.satisfaction;
     const incidentRisk = clamp((quality.nausea - 6.5) * 0.04 + (park.wear - 75) * 0.003, 0, 0.35);
     incidents = incidentRisk > 0.18 ? 1 : 0;
-
-    cohortCounts = allocateGuestCounts(guests, demandInfo.cohortWeights);
   }
 
   const maintenance = roundMoney(
@@ -739,6 +827,7 @@ function simulateDay(park, summary) {
     revenue,
     energy,
     energyKWh: roundMoney(energyKWh),
+    capacityFee,
     maintenance,
     satisfaction,
     incidents,
@@ -804,10 +893,11 @@ export function advanceDay(parkInput, summary) {
     next.cohortMemory = updateCohortMemory(park.cohortMemory, dayResult.cohortCounts, dayResult.quality);
   }
 
+  const capacityText = dayResult.capacityFee > 0 ? ` (capacity ${dayResult.capacityFee.toFixed(2)} €)` : '';
   const statusParts = [
     `Day ${park.day}: ${dayResult.guests} guests`,
     `revenue ${dayResult.revenue.toFixed(2)} €`,
-    `energy ${dayResult.energy.toFixed(2)} €`,
+    `energy ${dayResult.energy.toFixed(2)} €${capacityText}`,
     `maintenance ${dayResult.maintenance.toFixed(2)} €`,
     `profit ${profit.toFixed(2)} €`,
   ];

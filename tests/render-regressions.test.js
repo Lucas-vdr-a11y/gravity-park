@@ -210,3 +210,53 @@ test('draw calls clipping for ground washes without cropping tree tops', () => {
   assert.ok(calls.length >= 1, 'ground washes should be clipped to grass');
   renderer.destroy();
 });
+
+test('1-agent crowd remains visible after ride draw with existing draw truth', () => {
+  const { canvas, ctx } = makeCanvas();
+  const ops = [];
+  ctx.fillRect = (...args) => {
+    ops.push({ kind: 'fillRect', fillStyle: ctx.fillStyle, globalAlpha: ctx.globalAlpha, args: [...args] });
+  };
+  const renderer = createRenderer(canvas);
+  const samples = [{ x: 0, z: 0, y: 0 }, { x: 10, z: 0, y: 0 }, { x: 10, z: 10, y: 0 }];
+  const crowd = {
+    count: 1,
+    x: new Float32Array([0]),
+    z: new Float32Array([0]),
+    cohort: new Uint8Array([1]),
+    state: new Uint8Array([0]),
+  };
+  const result = renderer.draw({
+    samples,
+    park: { facilities: [] },
+    crowd,
+    stepCrowd: false,
+    rideSamples: samples,
+    progress: 1,
+  });
+
+  // Existing draw truth: density pass counts the single visible agent once.
+  assert.equal(result.simulatedAgents, 1);
+  assert.equal(result.processedAgents, 1);
+  assert.equal(result.projectedAgents, 1);
+  assert.equal(result.renderedAgents, 1);
+  assert.equal(result.occupiedCells, 1);
+  assert.equal(result.paintedCells, 1);
+  assert.equal(result.heroAgents, 0);
+
+  // Presence mark is drawn after the ride (cars draw last in drawRide).
+  const carIndex = ops.findIndex((op) => op.kind === 'fillRect' && op.args[2] === 8 && op.args[3] === 8);
+  assert.ok(carIndex >= 0, 'ride car should be drawn');
+  const haloIndex = ops.findIndex((op, i) =>
+    i > carIndex && op.kind === 'fillRect'
+    && op.fillStyle === '#f4f0e4' && op.args[2] === 4 && op.args[3] === 4);
+  assert.ok(haloIndex >= 0, 'paper halo mark should be drawn after ride');
+  const coreIndex = ops.findIndex((op, i) =>
+    i > haloIndex && op.kind === 'fillRect'
+    && op.fillStyle === '#d95938' && op.args[2] === 2 && op.args[3] === 2);
+  assert.ok(coreIndex >= 0, 'opaque cohort core mark should be drawn after halo');
+  assert.equal(ops[haloIndex].globalAlpha, 1);
+  assert.equal(ops[coreIndex].globalAlpha, 1);
+
+  renderer.destroy();
+});

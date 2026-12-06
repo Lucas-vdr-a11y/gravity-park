@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark } from './park.js';
+import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, SCENARIOS } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -10,9 +10,10 @@ import { createChart } from './chart.js';
 const $ = (id) => document.getElementById(id);
 const PLAYBACK_SPEED = 4;
 const MONEY_EPSILON = 0.000001;
-const CANVAS_LABEL_IDLE = 'Isometric park model. Click to place an amenity, select a track piece, or demolish a facility.';
+const CANVAS_LABEL_IDLE = 'Isometric park model. Drag to pan. Use +, -, 0, arrow keys, or F to inspect.';
 const TERMINAL_SPEED_LIMIT = 3;
 const TERMINAL_SPEED_TOLERANCE = 1e-6;
+const AIRTIME_SCENARIO = SCENARIOS.find(({ id }) => id === 'airtime-goal');
 
 const state = {
   track: [...STARTER_TRACK],
@@ -45,6 +46,8 @@ const state = {
   sharedImport: false,
   paidTrack: [...STARTER_TRACK],
   lastShareLink: null,
+  cameraDrag: null,
+  suppressCanvasClick: false,
 };
 
 const ui = {
@@ -479,6 +482,9 @@ function runTest() {
     state.crowd = null;
     stopCrowdRaf();
   }
+  if (result.summary && !state.sharedImport) {
+    state.park = scenarioProgress(state.park, result.summary);
+  }
   setWorkspaceMode('test', { render: false });
   renderAll();
   if (!clearance.ok) status(`Test ride: ${result.status}. ${clearance.detail}`);
@@ -521,6 +527,9 @@ function recoverTestedRide() {
     };
     state.crowd = null;
     stopCrowdRaf();
+  }
+  if (result.summary && !state.sharedImport) {
+    state.park = scenarioProgress(state.park, result.summary);
   }
 }
 
@@ -725,6 +734,10 @@ function doMaintain() {
 }
 
 function doAdvanceDay() {
+  if (state.sharedImport) {
+    status('Adopt the shared design before advancing the park day.');
+    return;
+  }
   const res = advanceDay(state.park, testedSummary());
   if (res) state.park = res;
   if (res?.message) status(res.message);
@@ -933,11 +946,12 @@ function renderTimeline() {
 
 function facilityToolMeta(type) {
   if (type === 'demolish') {
+    const percent = DEMOLITION_SALVAGE * 100;
     return {
       label: 'Demolish',
-      costText: '50% salvage',
-      description: 'Remove a placed facility and recover 50% of its build cost. The entrance walkway is protected.',
-      aria: 'Demolish facility. Remove a placed facility and recover 50 percent of its build cost. The entrance walkway is protected.',
+      costText: `${percent}% salvage`,
+      description: `Remove a placed facility and recover ${percent}% of its build cost. The entrance walkway is protected.`,
+      aria: `Demolish facility. Remove a placed facility and recover ${percent} percent of its build cost. The entrance walkway is protected.`,
     };
   }
   const facility = FACILITIES[type];
@@ -1107,24 +1121,28 @@ function renderParkDetails() {
 }
 
 function renderScenario() {
-  const el = document.querySelector('[data-scenario]');
-  if (!el) return;
-  let scenario = state.park.scenario;
+  const scenario = state.park.scenario;
+  const completed = scenario?.completed || [];
+  const key = [state.rideVersion, state.sharedImport, scenario?.id, scenario?.status, completed.join(',')].join('|');
+  if (ui.scenarioKey === key) return;
+  ui.scenarioKey = key;
+
+  const detail = scenario?.status || scenario?.description || 'Keep building your park.';
+  setText(document.querySelector('[data-scenario]'), `${scenario?.name || 'Scenario'} · ${detail} Completed ${completed.length} of ${SCENARIOS.length} goals.`);
+
+  const goal = AIRTIME_SCENARIO.goal;
   const summary = testedSummary();
-  const scenarioInputKey = `${state.rideVersion}|${state.park.scenario?.id}|${state.park.scenario?.status}|${state.park.open}|${state.park.guests}|${state.park.cash}|${state.park.reputation}`;
-  if (ui.scenarioKey === scenarioInputKey) return;
-  ui.scenarioKey = scenarioInputKey;
-  try {
-    const progress = scenarioProgress(state.park, summary);
-    scenario = progress?.scenario || scenario;
-  } catch {}
-  if (!scenario) {
-    setText(el, 'Complete a tested ride to open your park.');
-    return;
+  const criteria = `${goal.airtimeCount} moments, ${goal.airtime} s airtime, ≤${goal.gridEnergyKWh} kWh within G limits`;
+  let text = `Airtime goal · Complete a test with ${criteria}.`;
+  if (summary && state.sharedImport) {
+    text = `Airtime goal · Preview only · ${summary.airtimeCount} moments, ${formatNumber(summary.airtime, 2)} s, ${formatNumber(summary.gridEnergyKWh, 3)} kWh.`;
+  } else if (completed.includes(AIRTIME_SCENARIO.id)) {
+    text = 'Airtime goal complete.';
+  } else if (summary?.status === goal.status) {
+    const forcesWithinLimits = summary.minG >= goal.minG && summary.maxG <= goal.maxG && summary.maxLateralG <= goal.maxLateralG;
+    text = `Airtime goal · ${summary.airtimeCount}/${goal.airtimeCount} moments, ${formatNumber(summary.airtime, 2)}/${goal.airtime} s, ${formatNumber(summary.gridEnergyKWh, 3)}/${goal.gridEnergyKWh} kWh · ${forcesWithinLimits ? 'Within G limits' : 'Outside G limits'}.`;
   }
-  const completed = Array.isArray(scenario.completed) ? scenario.completed.length : 0;
-  const detail = scenario.status || scenario.description || 'Keep building your park.';
-  setText(el, `${scenario.name || 'Scenario'}: ${detail} Completed ${completed} of 3 goals.`);
+  setText(document.querySelector('[data-airtime-goal]'), text);
 }
 
 function renderControls() {
@@ -1345,8 +1363,8 @@ function handleAction(action, button) {
     case 'open': operateRide(); break;
     case 'next-day': doAdvanceDay(); break;
     case 'maintain': doMaintain(); break;
-    case 'zoom-in': state.renderer?.zoom(1); renderScene(true); break;
-    case 'zoom-out': state.renderer?.zoom(-1); renderScene(true); break;
+    case 'zoom-in': zoomToFocus(1); break;
+    case 'zoom-out': zoomToFocus(-1); break;
     case 'zoom-reset': state.renderer?.reset(); renderScene(true); break;
     case 'pause': toggleAnim(); break;
     case 'close-help': closeHelp(); break;
@@ -1415,7 +1433,7 @@ function demolishTileState(x, z) {
   if (!facility) return 'empty';
   if (facility.type === 'path' && x === 0 && z === 0) return 'protected entrance walkway';
   const label = FACILITIES[facility.type]?.label || facility.type;
-  const refund = ((FACILITIES[facility.type]?.cost || 0) * 0.5).toFixed(2);
+  const refund = ((FACILITIES[facility.type]?.cost || 0) * DEMOLITION_SALVAGE).toFixed(2);
   return `${label.toLowerCase()} (${refund} € salvage)`;
 }
 
@@ -1462,48 +1480,133 @@ function cancelFacilityPlacement() {
   status('Facility placement cancelled.');
 }
 
-function onCanvasClick(event) {
-  if (!state.renderer || state.mode !== 'park' || !state.facilityType) return;
-  const point = state.renderer.pick(event.clientX, event.clientY);
-  if (point) applyFacilityToolAt(Math.round(point.x), Math.round(point.z));
-}
+const CAMERA_DRAG_THRESHOLD = 6;
 
-function onCanvasMove(event) {
-  if (!state.renderer) return;
-  const point = state.renderer.pick(event.clientX, event.clientY);
+function updateHoverFromEvent(event) {
+  const point = state.renderer?.pick(event.clientX, event.clientY);
   if (!point) return;
-  const before = `${Math.round(state.hoverGrid.x)},${Math.round(state.hoverGrid.z)}`;
+  const before = cursorTile();
   state.hoverGrid = { x: point.x, z: point.z };
-  const after = `${Math.round(state.hoverGrid.x)},${Math.round(state.hoverGrid.z)}`;
-  if (before === after) return;
-  if (placementActive()) {
+  const after = cursorTile();
+  if (placementActive() && (before.x !== after.x || before.z !== after.z)) {
     syncPlacementFeedback();
     renderScene();
   }
 }
 
-function onCanvasKey(event) {
+function onCanvasClick(event) {
+  if (state.suppressCanvasClick) {
+    state.suppressCanvasClick = false;
+    return;
+  }
   if (!placementActive()) return;
-  const arrows = {
-    ArrowLeft: [-1, 0],
-    ArrowRight: [1, 0],
-    ArrowUp: [0, -1],
-    ArrowDown: [0, 1],
-  }[event.key];
-  if (arrows) {
-    event.preventDefault();
-    moveCursorTile(arrows[0], arrows[1]);
+  const point = state.renderer?.pick(event.clientX, event.clientY);
+  if (point) applyFacilityToolAt(Math.round(point.x), Math.round(point.z));
+}
+
+function onCanvasPointerDown(event) {
+  if (!state.renderer || event.button !== 0 || !event.isPrimary) return;
+  state.suppressCanvasClick = false;
+  // Leave scrolling and taps to the browser on touch screens.
+  if (event.pointerType === 'touch') return;
+  state.cameraDrag = {
+    pointerId: event.pointerId,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    lastClientX: event.clientX,
+    lastClientY: event.clientY,
+    dragging: false,
+  };
+  updateHoverFromEvent(event);
+}
+
+function onCanvasPointerMove(event) {
+  const drag = state.cameraDrag;
+  if (!drag || event.pointerId !== drag.pointerId) {
+    updateHoverFromEvent(event);
     return;
   }
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    cancelFacilityPlacement();
+  if (!drag.dragging) {
+    const distance = Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY);
+    if (distance < CAMERA_DRAG_THRESHOLD) return;
+    drag.dragging = true;
+    state.canvas.classList.add('is-panning');
+    try {
+      state.canvas.setPointerCapture(event.pointerId);
+    } catch {}
+  }
+  const dpr = window.devicePixelRatio || 1;
+  state.renderer.panBy((event.clientX - drag.lastClientX) * dpr, (event.clientY - drag.lastClientY) * dpr);
+  drag.lastClientX = event.clientX;
+  drag.lastClientY = event.clientY;
+  renderScene(true);
+  event.preventDefault();
+}
+
+function endCanvasPointer(event) {
+  const drag = state.cameraDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  state.cameraDrag = null;
+  state.canvas.classList.remove('is-panning');
+  state.suppressCanvasClick = drag.dragging;
+  if (drag.dragging && event.type === 'pointerup') updateHoverFromEvent(event);
+  try {
+    if (state.canvas.hasPointerCapture(event.pointerId)) state.canvas.releasePointerCapture(event.pointerId);
+  } catch {}
+}
+
+function zoomToFocus(delta) {
+  const renderer = state.renderer;
+  if (!renderer) return;
+  const focus = renderer.projectWorld(state.hoverGrid.x, state.hoverGrid.z);
+  renderer.zoomAt(delta, focus.x, focus.y);
+  renderScene(true);
+}
+
+const CANVAS_ARROW_MOVES = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+function onCanvasKey(event) {
+  const arrows = CANVAS_ARROW_MOVES[event.key];
+  if (placementActive()) {
+    if (arrows) {
+      event.preventDefault();
+      moveCursorTile(arrows[0], arrows[1]);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelFacilityPlacement();
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      const tile = cursorTile();
+      applyFacilityToolAt(tile.x, tile.z);
+      return;
+    }
+  }
+  if (!state.renderer) return;
+  const key = event.key.toLowerCase();
+  if (key === '+' || key === '=' || key === 'f') {
+    zoomToFocus(1);
+  } else if (key === '-' || key === '_') {
+    zoomToFocus(-1);
+  } else if (key === '0') {
+    state.renderer.reset();
+    renderScene(true);
+  } else if (arrows) {
+    const panStep = (event.shiftKey ? 160 : 80) * (window.devicePixelRatio || 1);
+    state.renderer.panBy(-arrows[0] * panStep, -arrows[1] * panStep);
+    renderScene(true);
+  } else {
     return;
   }
-  if ((event.key === 'Enter' || event.key === ' ')) {
-    event.preventDefault();
-    applyFacilityToolAt(Math.round(state.hoverGrid.x), Math.round(state.hoverGrid.z));
-  }
+  event.preventDefault();
 }
 
 function onChartKey(event) {
@@ -1625,8 +1728,11 @@ function wireControls() {
 
   if (state.canvas) {
     state.canvas.addEventListener('click', onCanvasClick);
-    state.canvas.addEventListener('pointermove', onCanvasMove);
-    state.canvas.addEventListener('mousemove', onCanvasMove);
+    state.canvas.addEventListener('pointerdown', onCanvasPointerDown);
+    state.canvas.addEventListener('pointermove', onCanvasPointerMove);
+    state.canvas.addEventListener('pointerup', endCanvasPointer);
+    state.canvas.addEventListener('pointercancel', endCanvasPointer);
+    state.canvas.addEventListener('lostpointercapture', endCanvasPointer);
     state.canvas.addEventListener('keydown', onCanvasKey);
   }
 
