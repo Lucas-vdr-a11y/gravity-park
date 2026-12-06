@@ -404,6 +404,21 @@ async function main() {
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
   }
+  async function mouseDrag(x1, y1, x2, y2) {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x1, y: y1, button: 'left', clickCount: 1, buttons: 1 }, sessionId);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x2, y: y2, buttons: 1 }, sessionId);
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', clickCount: 1, buttons: 0 }, sessionId);
+    await sleep(120);
+  }
+  async function touchDrag(x1, y1, x2, y2) {
+    const start = await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x1, y: y1, id: 1 }] }, sessionId);
+    if (start.error) return { ok: false, error: start.error.message || 'touchStart failed' };
+    const move = await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x2, y: y2, id: 1 }] }, sessionId);
+    if (move.error) return { ok: false, error: move.error.message || 'touchMove failed' };
+    const end = await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, sessionId);
+    await sleep(120);
+    return end.error ? { ok: false, error: end.error.message || 'touchEnd failed' } : { ok: true };
+  }
   async function tapAt(x, y) {
     const start = await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] }, sessionId);
     const end = await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, sessionId);
@@ -491,6 +506,17 @@ async function main() {
       scenarioText: (document.querySelector('[data-scenario]')?.textContent || '').trim(),
       statusText: (document.getElementById('status')?.textContent || '').trim(),
       parkMessage: p.message ?? null,
+    };
+  });
+
+  const chartPlaybackState = () => evFn(() => {
+    const s = window.__gravityPark || {};
+    return {
+      animating: !!s.animating,
+      progress: Number.isInteger(s.progress) ? s.progress : null,
+      playbackTime: Number.isFinite(s.playbackTime) ? s.playbackTime : null,
+      sampleCount: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+      focused: document.activeElement === document.getElementById('telemetry-canvas'),
     };
   });
 
@@ -1020,6 +1046,166 @@ async function main() {
       `desktop ${ovDesk.scrollWidth}>${ovDesk.clientWidth} overflow=${ovDesk.overflow}; mobile ${ovMob.scrollWidth}>${ovMob.clientWidth} overflow=${ovMob.overflow}`,
       !ovDesk.overflow && !ovMob.overflow
     );
+
+    // --- telemetry chart: hover is not scrub; intentional input still is ---
+    await resetApp(urlArg);
+    await evFn(() => document.getElementById('telemetry-canvas')?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }));
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    await clickSelector('[data-action="pause"]');
+    await sleep(150);
+    const chartProbe = await evFn(() => {
+      const canvas = document.getElementById('telemetry-canvas');
+      const s = window.__gravityPark;
+      const chart = s && s.chart;
+      const samples = s && Array.isArray(s.rideSamples) ? s.rideSamples : [];
+      if (!canvas || !chart || typeof chart.pick !== 'function' || samples.length < 2) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 60) return null;
+      const midY = rect.top + rect.height / 2;
+      let leftX = null;
+      let rightX = null;
+      for (let x = rect.left + 1; x < rect.right; x += 2) {
+        let index = null;
+        try { index = chart.pick(x); } catch {}
+        if (index != null) {
+          if (leftX == null) leftX = x;
+          rightX = x;
+        }
+      }
+      if (leftX == null || rightX == null || rightX - leftX < 40) return null;
+      const inset = Math.max(6, (rightX - leftX) * 0.05);
+      const plotLeft = leftX + inset;
+      const plotRight = rightX - inset;
+      const xAt = (fraction) => plotLeft + (plotRight - plotLeft) * fraction;
+      const point = (name, x, y) => {
+        let index = null;
+        try { index = chart.pick(x); } catch {}
+        const hit = document.elementFromPoint(x, y);
+        return {
+          name,
+          x,
+          y,
+          index,
+          hit: hit === canvas ? 'canvas' : (hit ? (hit.id || hit.className || hit.tagName) : 'none'),
+        };
+      };
+      const hoverPoints = [
+        point('plot', xAt(0.5), midY),
+        point('top-padding', xAt(0.5), rect.top + 2),
+        point('bottom-padding', xAt(0.5), rect.bottom - 2),
+        point('left-padding', rect.left + 2, midY),
+        point('right-padding', rect.right - 2, midY),
+      ];
+      const points = {
+        click: point('click', xAt(0.62), midY),
+        dragStart: point('dragStart', xAt(0.25), midY),
+        dragEnd: point('dragEnd', xAt(0.78), midY),
+        touchStart: point('touchStart', xAt(0.18), midY),
+        touchEnd: point('touchEnd', xAt(0.70), midY),
+      };
+      const summary = s.rideSummary || {};
+      const traceOk = samples.length > 1 &&
+        samples.every((sample) => Number.isFinite(sample.verticalG) && Number.isFinite(sample.lateralG)) &&
+        Number.isFinite(summary.minG) && Number.isFinite(summary.maxG) && Number.isFinite(summary.maxLateralG);
+      const legend = Array.from(document.querySelectorAll('.legend__key')).map((el) => el.textContent.trim());
+      const legendOk = ['Vertical G', 'Lateral G', '1 G baseline'].every((label) => legend.includes(label));
+      const ariaLabel = canvas.getAttribute('aria-label') || '';
+      return {
+        rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        plotLeft,
+        plotRight,
+        hoverPoints,
+        points,
+        indices: Object.fromEntries(Object.entries(points).map(([key, value]) => [key, value.index])),
+        traceOk,
+        legendOk,
+        ariaOk: /vertical and lateral G/i.test(ariaLabel) && /1 G baseline/i.test(ariaLabel),
+        sampleCount: samples.length,
+      };
+    });
+
+    if (!chartProbe) {
+      record(
+        'telemetry chart hover does not interrupt playback',
+        'after Test and Play, trusted mousemoves over plot and padding leave animating=true and the playhead advancing',
+        'chart probe unavailable',
+        false
+      );
+    } else {
+      const hoverStart = await chartPlaybackState();
+      for (const point of chartProbe.hoverPoints) {
+        await mouseMove(point.x, point.y);
+        await sleep(90);
+      }
+      const hoverEnd = await chartPlaybackState();
+      let hoverAdvanced = hoverEnd;
+      for (let i = 0; i < 24; i += 1) {
+        await sleep(150);
+        hoverAdvanced = await chartPlaybackState();
+        if (!hoverAdvanced.animating) break;
+        if (hoverAdvanced.progress != null && hoverEnd.progress != null && hoverAdvanced.progress > hoverEnd.progress) break;
+      }
+      record(
+        'telemetry chart hover does not interrupt playback',
+        'after Test and Play, trusted mousemoves over plot, top/bottom padding and side padding leave animating=true and the playhead advancing',
+        `start=${JSON.stringify(hoverStart)} afterHover=${JSON.stringify(hoverEnd)} advanced=${JSON.stringify(hoverAdvanced)} points=${chartProbe.hoverPoints.map((p) => `${p.name}:${Math.round(p.x)},${Math.round(p.y)}:${p.hit}`).join(' ')}`,
+        !!(hoverStart.animating && hoverEnd.animating && hoverAdvanced.animating &&
+          hoverAdvanced.progress != null && hoverEnd.progress != null && hoverAdvanced.progress > hoverEnd.progress),
+        `traceOk=${chartProbe.traceOk} legendOk=${chartProbe.legendOk} ariaOk=${chartProbe.ariaOk} samples=${chartProbe.sampleCount}`
+      );
+
+      const indicesOk = ['click', 'dragStart', 'dragEnd', 'touchStart', 'touchEnd']
+        .every((key) => Number.isInteger(chartProbe.indices[key])) &&
+        chartProbe.indices.dragStart !== chartProbe.indices.dragEnd &&
+        chartProbe.indices.touchStart !== chartProbe.indices.touchEnd;
+      const pointsHitCanvas = [...chartProbe.hoverPoints, ...Object.values(chartProbe.points)]
+        .every((point) => point.hit === 'canvas');
+      if (!indicesOk || !pointsHitCanvas) {
+        record(
+          'telemetry chart click, drag, keyboard and touch scrub playback',
+          'trusted click/drag/touch and arrow/Space keys scrub to chart.pick indices and pause or resume playback on the real vertical/lateral G trace',
+          `bad probe indices=${JSON.stringify(chartProbe.indices)} hits=${JSON.stringify([...chartProbe.hoverPoints, ...Object.values(chartProbe.points)].map((p) => `${p.name}:${p.hit}`))}`,
+          false
+        );
+      } else {
+        const click = chartProbe.points.click;
+        await mouseClickAt(click.x, click.y);
+        const afterClick = await chartPlaybackState();
+
+        const dragStart = chartProbe.points.dragStart;
+        const dragEnd = chartProbe.points.dragEnd;
+        await mouseDrag(dragStart.x, dragStart.y, dragEnd.x, dragEnd.y);
+        const afterDrag = await chartPlaybackState();
+
+        await pressKey('ArrowRight', 'ArrowRight', 39);
+        const afterArrow = await chartPlaybackState();
+        await pressKey(' ', 'Space', 32, ' ');
+        const afterSpacePlay = await chartPlaybackState();
+        await pressKey(' ', 'Space', 32, ' ');
+        const afterSpacePause = await chartPlaybackState();
+
+        const touchStart = chartProbe.points.touchStart;
+        const touchEnd = chartProbe.points.touchEnd;
+        const touch = await touchDrag(touchStart.x, touchStart.y, touchEnd.x, touchEnd.y);
+        const afterTouch = await chartPlaybackState();
+
+        const expectedArrow = Math.min(chartProbe.sampleCount - 1, chartProbe.indices.dragEnd + 1);
+        const ok = !afterClick.animating && afterClick.progress === chartProbe.indices.click &&
+          !afterDrag.animating && afterDrag.progress === chartProbe.indices.dragEnd &&
+          !afterArrow.animating && afterArrow.progress === expectedArrow &&
+          afterSpacePlay.animating && !afterSpacePause.animating &&
+          touch.ok && !afterTouch.animating && afterTouch.progress === chartProbe.indices.touchEnd && afterTouch.focused &&
+          chartProbe.traceOk && chartProbe.legendOk && chartProbe.ariaOk;
+        record(
+          'telemetry chart click, drag, keyboard and touch scrub playback',
+          'trusted click/drag/touch and arrow/Space keys scrub to chart.pick indices and pause or resume playback on the real vertical/lateral G trace',
+          `click=${JSON.stringify(afterClick)} drag=${JSON.stringify(afterDrag)} arrow=${JSON.stringify(afterArrow)} spacePlay=${JSON.stringify(afterSpacePlay)} spacePause=${JSON.stringify(afterSpacePause)} touch=${JSON.stringify({ result: touch, state: afterTouch })}`,
+          ok,
+          `expected click=${chartProbe.indices.click} drag=${chartProbe.indices.dragEnd} arrow=${expectedArrow} touch=${chartProbe.indices.touchEnd}; focused=${afterTouch.focused}`
+        );
+      }
+    }
 
     // --- explicit left/right turn variants in the builder ---
     // Runs on a clean page and restores a clean page afterwards so the legacy
