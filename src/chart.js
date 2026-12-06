@@ -27,6 +27,17 @@ function niceStep(range, target) {
   return (norm < 1.5 ? 1 : norm < 3.5 ? 2 : norm < 7.5 ? 5 : 10) * mag;
 }
 
+function decimalsForStep(step) {
+  if (!(step > 0) || step >= 1) return 0;
+  return Math.min(3, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)));
+}
+
+function formatTick(v, decimals) {
+  const n = Math.abs(v) < (decimals ? 0.5 * Math.pow(10, -decimals) : 1e-9) ? 0 : v;
+  const s = n.toFixed(decimals);
+  return s === '-0' ? '0' : s;
+}
+
 export function createChart(canvas) {
   const ctx = canvas.getContext('2d');
   let samples = [], cursor = -1;
@@ -83,11 +94,21 @@ export function createChart(canvas) {
     c.textBaseline = 'middle';
     c.lineWidth = 1;
 
+    if (!samples.length) {
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillStyle = COLOR.empty;
+      c.font = `italic 12px Iowan Old Style, Georgia, serif`;
+      c.fillText('Run a test to see vertical and lateral G along the track.', w / 2, h / 2);
+      return { layer, g, x0, x1, sx, sy, samples };
+    }
+
     // Signed G grid and labels.
     const yStep = niceStep(yMax - yMin, 4);
-    for (let v = Math.ceil(yMin / yStep) * yStep; v <= yMax; v += yStep) {
-      v = Math.abs(v) < yStep * 1e-6 ? 0 : v;
-      const y = sy(v);
+    const yDecimals = decimalsForStep(yStep);
+    for (let v = Math.ceil(yMin / yStep) * yStep; v <= yMax + yStep * 1e-6; v += yStep) {
+      const vv = Math.abs(v) < yStep * 1e-6 ? 0 : v;
+      const y = sy(vv);
       c.beginPath();
       c.moveTo(g.left, y);
       c.lineTo(g.right, y);
@@ -95,14 +116,17 @@ export function createChart(canvas) {
       c.stroke();
       c.fillStyle = COLOR.ink;
       c.textAlign = 'right';
-      c.fillText(`${v > 0 ? '+' : ''}${v.toFixed(Math.abs(v) < 10 ? 1 : 0)}`, g.left - 6, y);
+      c.textBaseline = 'middle';
+      const label = formatTick(vv, yDecimals);
+      c.fillText(vv > 0 && label !== '0' ? `+${label}` : label, g.left - 6, y);
     }
 
     // Distance grid and labels.
     const xStep = niceStep(x1 - x0, 6);
-    for (let v = Math.ceil(x0 / xStep) * xStep; v <= x1; v += xStep) {
+    const xDecimals = decimalsForStep(xStep);
+    for (let v = Math.ceil(x0 / xStep) * xStep; v <= x1 + xStep * 1e-6; v += xStep) {
       const x = sx(v);
-      if (x < g.left || x > g.right) continue;
+      if (x < g.left - 1 || x > g.right + 1) continue;
       c.beginPath();
       c.moveTo(x, g.top);
       c.lineTo(x, g.bottom);
@@ -111,41 +135,34 @@ export function createChart(canvas) {
       c.fillStyle = COLOR.ink;
       c.textAlign = 'center';
       c.textBaseline = 'top';
-      c.fillText(`${Math.round(v)} m`, x, g.bottom + 6);
+      c.fillText(`${formatTick(v, xDecimals)} m`, x, g.bottom + 6);
       c.textBaseline = 'middle';
     }
 
-    if (samples.length) {
-      // The dashed 1 G baseline is the only dashed guide (zero is a plain grid line).
-      const y1 = sy(1);
-      c.beginPath();
-      c.moveTo(g.left, y1);
-      c.lineTo(g.right, y1);
-      c.strokeStyle = COLOR.baseline;
-      c.setLineDash([6, 5]);
-      c.stroke();
-      c.setLineDash([]);
+    // The dashed 1 G baseline is the only dashed guide (zero is a plain grid line).
+    const y1 = sy(1);
+    c.beginPath();
+    c.moveTo(g.left, y1);
+    c.lineTo(g.right, y1);
+    c.strokeStyle = COLOR.baseline;
+    c.setLineDash([6, 5]);
+    c.stroke();
+    c.setLineDash([]);
 
-      c.lineWidth = 1.6;
-      c.lineJoin = 'round';
-      for (const [field, color] of SERIES) {
-        c.strokeStyle = color;
-        c.beginPath();
-        let started = false;
-        for (const s of samples) {
-          const x = xOf(s);
-          if (!Number.isFinite(x)) continue;
-          const px = sx(x), py = sy(yOf(s, field));
-          if (!started) { c.moveTo(px, py); started = true; }
-          else c.lineTo(px, py);
-        }
-        c.stroke();
+    c.lineWidth = 1.6;
+    c.lineJoin = 'round';
+    for (const [field, color] of SERIES) {
+      c.strokeStyle = color;
+      c.beginPath();
+      let started = false;
+      for (const s of samples) {
+        const x = xOf(s);
+        if (!Number.isFinite(x)) continue;
+        const px = sx(x), py = sy(yOf(s, field));
+        if (!started) { c.moveTo(px, py); started = true; }
+        else c.lineTo(px, py);
       }
-    } else {
-      c.textAlign = 'center';
-      c.fillStyle = COLOR.empty;
-      c.font = `italic 12px Iowan Old Style, Georgia, serif`;
-      c.fillText('Run a test to see vertical and lateral G along the track.', w / 2, h / 2);
+      c.stroke();
     }
     return { layer, g, x0, x1, sx, sy, samples };
   }

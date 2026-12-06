@@ -752,7 +752,7 @@ function renderSummary() {
     });
   }
   const caption = state.rideSamples
-    ? `Vertical and lateral G. Cursor at ${formatNumber(state.playbackTime, 2)} s; click, drag, or use arrow keys to scrub.`
+    ? `${formatNumber(state.playbackTime, 2)} s · Scrub by click, drag, or arrow keys.`
     : 'Run a test to see vertical and lateral G along the track.';
   if (ui.chartCaption !== caption) {
     ui.chartCaption = caption;
@@ -811,6 +811,7 @@ function renderControls() {
     state.track.length,
     state.park.open,
     state.animating,
+    state.rideVersion,
     state.park.price,
   ].join('|');
   if (ui.controlsKey === key) return;
@@ -833,8 +834,11 @@ function renderControls() {
   const pauseButton = document.querySelector('[data-action="pause"]');
   if (pauseButton) {
     const label = state.animating ? 'Pause playback' : 'Play playback';
+    const icon = state.animating ? '#icon-pause' : '#icon-test';
+    pauseButton.disabled = !state.rideSamples?.length;
     pauseButton.setAttribute('aria-label', label);
     pauseButton.title = label;
+    pauseButton.querySelector('use')?.setAttribute('href', icon);
     const sr = pauseButton.querySelector('.sr-only');
     setText(sr, label);
   }
