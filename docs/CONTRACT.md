@@ -1,0 +1,29 @@
+# Gravity Park implementation contracts
+
+One zero-dependency static web game. ES modules under src/, Node built-ins for checks, Canvas 2D for the park and telemetry. UI in English with SI units. Share links contain a track only. Park state stays local.
+
+## Track
+
+src/track.js exports PARTS (object keyed by station, lift, drop, hill, curve, loop, launch, brake, straight), STARTER_TRACK (array of IDs), MAX_PARTS (64), validateTrack(ids) (boolean), buildTrack(ids) (array of samples, initial at s=0). Each PARTS entry has label, cost, description. Sample keys: s in metres increasing, x,y,z (y height), pitch (rad), heading (rad, x-axis zero towards positive z), bank (rad, positive seat-up rotates towards the positive heading-normal direction), kVertical=d(pitch)/ds, kHorizontal=cos(pitch)*d(heading)/ds, part (ID), partIndex (0-based). Active part at each endpoint controls the interval that ends there. Track always begins with station, station may only appear first or last. Editor accepts evolving drafts with at least the initial station. Closing a route and ending a test are separate. Geometry chooses valid finite parameters, controls heights near ground, and uses bank with horizontal curvature. Station starts at rest, station drive runs slowly. Default playable line has a lift, drop, hills, some banked turns, and final brakes or a station.
+
+## Physics
+
+src/physics.js exports G, ride(samples, options={}), forces(sample, speed). Options mass, rollingResistance, drag, startingSpeed. Defaults can tune launch, lift and braking within plausible values. forces returns {verticalG,lateralG,longitudinalG} with longitudinalG 0 for its unaccelerated point sample; ride computes it with actual tangent acceleration. ride returns {status:'complete'|'rollback'|'stalled', samples:[...geometry plus speed (m/s), time (s), verticalG,lateralG,longitudinalG,energy (mechanical J), work (cumulative powered mechanical J), braking (cumulative dissipated braking J)], summary:{duration,maxSpeed,minG,maxG,maxLateralG,airtime,airtimeMoments,energyKWh,excitement,intensity,nausea}}. airtime is seconds, ratings 0–10. Mechanical energy must not rise except with powered work. Budget energy includes losses in propulsion. A stalled/rollback draft is valid track input and operable in test mode.
+
+## Park
+
+src/park.js exports FACILITIES object (path, snack, thrill each with label, cost, description), createPark(), placeFacility(park,type,x,z), setPrice(park,price), maintain(park), operate(park,summary), advanceDay(park,summary), guestReaction(summary,guest), scenarioProgress(park,summary). Pure transitions return a new park object for success and also supply park.message for outcome. Park shape at least {cash,day,guests,price,reputation,wear,facilities:[{type,x,z}],ledger:{revenue,energy,maintenance,other,profit},open,message,scenario}. Guests is a count with different preference cohorts in simulation. operate toggles open with valid tested ride; advanceDay simulates only open rides and connected path/facilities, with real energy costs, wear, and guests. Integrate with the rest of app.
+
+## Persistence
+
+src/save.js exports savePark(state), loadPark(), encodeTrack(ids), decodeTrack(encoded). Local autosave returns boolean, load returns null on corrupt or unsupported version. State shape {park,track,name}; configure names safely and keep sharing validates against track. Encoded string URL-safe.
+
+## Interface and renderer
+
+index.html loads ./style.css and ./src/app.js. One desktop workspace, responsive single column. Required DOM ids: park-canvas (main scene), telemetry-canvas (G traces), tab-bar (buttons data-tab=build|test|park), workspace (has data-mode), pieces (dynamic track palette), timeline (track steps), ride-name (editable input), summary (metrics), facility-palette, park-details, scenario-details, help-dialog (dialog), status (live region), cash, guests, day, chart-caption, viewport-title, park-view (canvas container). Controls are buttons with data-action=test|undo|redo|clear|share|help|open|next-day|maintain|zoom-in|zoom-out|zoom-reset|pause|close-help. App generates data-part, data-facility and interactive selected states. Keep every control reachable by keyboard. Index can use original inline vector pictograms where meaningful. CSS visual direction: warm cream paper UI #f4f0e4, forest ink #17392d, moss #8a9e65, lacquer vermilion ride #d95938, chart rust/teal with distinct keys. Park as isometric architectural model with sunlight, water and gardens, framed hero. In game stay dense where useful. Rounded nested rail viewport, restrained shadows, distinct editorial display type (Iowan Old Style/Georgia) with system humanist UI, restrained microinteractions, responsive. Performance before effects.
+
+src/render.js exports createRenderer(canvas), returning {draw(view), zoom(delta), reset(), pick(clientX,clientY), destroy()}. view is {samples,rideSamples,progress (index or null),park,mode,selected (part index or null)}. Shared fixed map coordinates, x/z; park click returns {x,z} in park grid units matching track metres. DOM overlay for visible labels and camera controls. Scene show rails, supports, train, park amenities, walking guests, optional heat colors in test. src/chart.js exports createChart(canvas) returning {draw(samples,index),pick(clientX),destroy()} using vertical/lateral measures, timed or distance x-axis, 1G baseline, accessible visible units and chart marker. Empty series handles gracefully.
+
+## Build and release
+
+npm run dev / npm test / npm run build. Dev default 5173. GitHub Pages free static deploy. One unified game, no unrelated material or dependencies. Each worker edits only assigned paths, does not commit, deploy, access credentials, modify outside this workspace, start subagents, or call other models. Orchestrator gates integrations and handles GitHub.
