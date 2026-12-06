@@ -31,6 +31,8 @@ Gravity Park is a zero-dependency browser theme-park game: design a roller coast
 
 The simulation is a deterministic 2D/track-sample model for gameplay, not a full engineering or safety certification tool.
 
+The Airtime Goal is visible before the first run. Test a design you built or adopted for at least three separate airtime moments totaling 2.5 s or more, using at most 0.08 kWh within G limits. Shared previews show measurements. Progress counts once the design belongs to your park. [Before testing](docs/screenshots/airtime-goal-guide.png) · [Completed ride](docs/screenshots/airtime-completed-test.png) · [Mobile completion](docs/screenshots/mobile-airtime-completed.png) · [Mobile preview](docs/screenshots/mobile-airtime-preview.png).
+
 ## Controls
 
 - **Tabs:** Build / Test / Park.
