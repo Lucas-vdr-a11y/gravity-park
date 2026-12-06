@@ -656,8 +656,10 @@ async function main() {
     await sleep(300);
     const sApplied = await snap();
     const saveApplied = await savedState();
+    const costOf = (ids) => ids.reduce((sum, id) => sum + (PART_COST[id] || 0), 0);
+    const netAdoptDelta = costOf([...sharedIds, 'straight']) - costOf(beforeShare.track);
     const applyOk = sApplied.track.join() === [...sharedIds, 'straight'].join() &&
-      sApplied.cash === round2(cashPreApply - 250) &&
+      sApplied.cash === round2(cashPreApply - netAdoptDelta) &&
       saveApplied && saveApplied.track.join() === sApplied.track.join();
     record(
       'explicit edit applies shared track and autosaves',
@@ -665,6 +667,78 @@ async function main() {
       `track=${JSON.stringify(sApplied.track)} cash ${cashPreApply}->${sApplied.cash}; saved=${JSON.stringify(saveApplied?.track)}`,
       applyOk,
       `status="${sApplied.statusText}"`
+    );
+
+    // undo restores the previously paid track and cash exactly
+    await clickSelector('[data-action="undo"]');
+    await sleep(300);
+    const sUndoAdopt = await snap();
+    const undoAdoptOk = sUndoAdopt.track.join() === beforeShare.track.join() &&
+      sUndoAdopt.cash === round2(cashPreApply);
+    record(
+      'shared adoption undo restores paid track and cash',
+      'undo after a charged shared adoption restores the previously paid track and refunds the exact net construction cost',
+      `track=${JSON.stringify(sUndoAdopt.track)} cash=${sUndoAdopt.cash} (want ${JSON.stringify(beforeShare.track)} / ${cashPreApply})`,
+      undoAdoptOk,
+      `status="${sUndoAdopt.statusText}"`
+    );
+
+    // --- overpriced shared track: preview/test allowed, adoption fails without mutation ---
+    const overpricedIds = ['station', 'lift', 'drop', 'drop', 'drop', 'loop', 'loop', 'loop', 'drop', 'curve', 'station'];
+    const overpricedEnc = encodeTrack(overpricedIds);
+    const overpricedUrl = new URL(urlArg);
+    overpricedUrl.searchParams.set('track', overpricedEnc);
+    const cashBeforeOver = (await snap()).cash;
+    const trackBeforeOver = (await snap()).track.join();
+    await navigate(overpricedUrl.toString());
+    await sleep(800);
+    const sOver = await snap();
+    const overPreviewOk = sOver.track.join() === overpricedIds.join() &&
+      sOver.sharedImport === true && sOver.cash === cashBeforeOver;
+    await clickSelector('[data-action="test"]');
+    await sleep(800);
+    const sOverTest = await snap();
+    const overTestOk = sOverTest.rideStatus != null && sOverTest.sharedImport === true &&
+      sOverTest.cash === cashBeforeOver;
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const sOverOpen = await snap();
+    const overAdoptBlockedOk = sOverOpen.sharedImport === true &&
+      sOverOpen.cash === cashBeforeOver && sOverOpen.track.join() === overpricedIds.join();
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const sOverReload = await snap();
+    const overReloadOk = sOverReload.track.join() === trackBeforeOver;
+    record(
+      'overpriced shared track stays preview-only',
+      'an overpriced shared track can be previewed and tested for free, but keeping/opening it is blocked without charging or mutating state, and reload restores the paid track',
+      `preview=${sOver.sharedImport} test=${sOverTest.rideStatus} openCash=${sOverOpen.cash} (before ${cashBeforeOver}) reloadTrack=${JSON.stringify(sOverReload.track)}`,
+      overPreviewOk && overTestOk && overAdoptBlockedOk && overReloadOk,
+      `status="${sOverOpen.statusText}"`
+    );
+
+    // Opening a safe shared design adopts it at the net construction cost.
+    await resetApp(urlArg);
+    const paidBeforeOpen = await snap();
+    const openSharedIds = ['station', 'lift', 'drop', 'hill', 'brake', 'station'];
+    const openSharedUrl = new URL(urlArg);
+    openSharedUrl.searchParams.set('track', encodeTrack(openSharedIds));
+    await navigate(openSharedUrl.toString());
+    await clickSelector('[data-action="test"]');
+    const testedPreview = await snap();
+    await clickSelector('[data-action="open"]');
+    const adoptedOpen = await snap();
+    const adoptedSave = await savedState();
+    const expectedOpenCash = round2(paidBeforeOpen.cash + costOf(paidBeforeOpen.track) - costOf(openSharedIds));
+    record(
+      'opening a safe preview applies the net construction balance',
+      'testing leaves cash untouched, then opening adopts the safe design at the exact net cost and saves that balance',
+      `test=${testedPreview.rideStatus} cash=${paidBeforeOpen.cash}->${testedPreview.cash}->${adoptedOpen.cash} want=${expectedOpenCash} opened=${adoptedOpen.open} saved=${adoptedSave?.cash}`,
+      testedPreview.sharedImport && testedPreview.cash === paidBeforeOpen.cash &&
+        testedPreview.rideStatus === 'complete' && adoptedOpen.open && !adoptedOpen.sharedImport &&
+        adoptedOpen.cash === expectedOpenCash && adoptedSave?.cash === expectedOpenCash &&
+        adoptedSave?.track.join() === openSharedIds.join(),
+      `status="${adoptedOpen.statusText}"`
     );
 
     // --- keyboard facility placement at a real coordinate ---
