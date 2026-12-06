@@ -191,6 +191,42 @@ function writeManifestAtomic(manifestPath, manifest) {
   fs.renameSync(tmp, manifestPath);
 }
 
+function parseRgb(str) {
+  const m = String(str).match(/rgba?\(([^)]+)\)/);
+  if (!m) return null;
+  const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+  if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return null;
+  return { r: parts[0], g: parts[1], b: parts[2], a: parts.length >= 4 && Number.isFinite(parts[3]) ? parts[3] : 1 };
+}
+function srgbToLin(c) { const v = c / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+function luminance(rgb) { return 0.2126 * srgbToLin(rgb.r) + 0.7152 * srgbToLin(rgb.g) + 0.0722 * srgbToLin(rgb.b); }
+function contrastRatio(fg, bg) {
+  const L1 = luminance(fg);
+  const L2 = luminance(bg);
+  const lighter = Math.max(L1, L2);
+  const darker = Math.min(L1, L2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+function parseGradientStops(bgImage) {
+  const colors = [];
+  const re = /rgba?\([^)]+\)/g;
+  let m;
+  while ((m = re.exec(String(bgImage)))) {
+    const c = parseRgb(m[0]);
+    if (c) colors.push(c);
+  }
+  return colors;
+}
+function minContrast(textStr, bgImage, bgColor) {
+  const fg = parseRgb(textStr);
+  const stops = parseGradientStops(bgImage);
+  const colors = stops.length ? stops : (parseRgb(bgColor) ? [parseRgb(bgColor)] : []);
+  if (!fg || !colors.length) return { min: null, max: null, fg, colors, ratios: [] };
+  const ratios = colors.map((c) => contrastRatio(fg, c));
+  return { min: Math.min(...ratios), max: Math.max(...ratios), fg, colors, ratios };
+}
+function fmtRatio(r) { return r && r.min != null ? r.min.toFixed(2) : 'unreadable'; }
+
 const results = [];
 function record(name, expected, actual, ok, detail = '') {
   results.push({ name, expected, actual, ok, detail });
@@ -1078,6 +1114,73 @@ async function main() {
       `desktop ${ovDesk.scrollWidth}>${ovDesk.clientWidth} overflow=${ovDesk.overflow}; 390 ${ovMob.scrollWidth}>${ovMob.clientWidth} overflow=${ovMob.overflow}; 320 ${ovNarrow.scrollWidth}>${ovNarrow.clientWidth} overflow=${ovNarrow.overflow}`,
       !ovDesk.overflow && !ovMob.overflow && !ovNarrow.overflow
     );
+
+    // --- contrast: Run test button + selected Test tab (normal + hover) ---
+    {
+      await setViewport(1366, 900);
+      await clickSelector('[data-tab="test"]');
+      await sleep(200);
+      const readContrastTargets = () => evFn(() => {
+        const btn = document.querySelector('[data-action="test"]');
+        const tab = document.querySelector('.tabbar__tab[data-tab="test"]');
+        const pick = (el) => {
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          return {
+            text: cs.color,
+            bg: cs.backgroundColor,
+            bgImage: cs.backgroundImage,
+            fontSize: cs.fontSize,
+            fontWeight: cs.fontWeight,
+            ariaSelected: el.getAttribute('aria-selected'),
+            visible: r.width > 0 && r.height > 0,
+          };
+        };
+        return { button: pick(btn), testTab: pick(tab) };
+      });
+
+      const normal = await readContrastTargets();
+      const btnRect = await rectOf('[data-action="test"]');
+      if (btnRect) { await mouseMove(btnRect.x, btnRect.y); await sleep(180); }
+      const hoveredBtn = await readContrastTargets();
+      await mouseMove(0, 0);
+      await sleep(100);
+
+      const tabRect = await rectOf('.tabbar__tab[data-tab="test"]');
+      if (tabRect) { await mouseMove(tabRect.x, tabRect.y); await sleep(180); }
+      const hoveredTab = await readContrastTargets();
+      await mouseMove(0, 0);
+      await sleep(80);
+
+      const btnNormal = minContrast(normal?.button?.text, normal?.button?.bgImage, normal?.button?.bg);
+      const btnHover = minContrast(hoveredBtn?.button?.text, hoveredBtn?.button?.bgImage, hoveredBtn?.button?.bg);
+      const tabNormal = minContrast(normal?.testTab?.text, normal?.testTab?.bgImage, normal?.testTab?.bg);
+      const tabHover = minContrast(hoveredTab?.testTab?.text, hoveredTab?.testTab?.bgImage, hoveredTab?.testTab?.bg);
+
+      const threshold = 4.5;
+      const detail = [
+        `button.normal text=${normal?.button?.text} bgImage=${normal?.button?.bgImage} ratios=${btnNormal.ratios?.map((v) => v.toFixed(2)).join(',')}`,
+        `button.hover  text=${hoveredBtn?.button?.text} bgImage=${hoveredBtn?.button?.bgImage} ratios=${btnHover.ratios?.map((v) => v.toFixed(2)).join(',')}`,
+        `testTab.selected aria=${normal?.testTab?.ariaSelected} text=${normal?.testTab?.text} bg=${normal?.testTab?.bg} bgImage=${normal?.testTab?.bgImage} ratios=${tabNormal.ratios?.map((v) => v.toFixed(2)).join(',')}`,
+        `testTab.hover    aria=${hoveredTab?.testTab?.ariaSelected} text=${hoveredTab?.testTab?.text} bg=${hoveredTab?.testTab?.bg} bgImage=${hoveredTab?.testTab?.bgImage} ratios=${tabHover.ratios?.map((v) => v.toFixed(2)).join(',')}`,
+      ].join(' | ');
+
+      const ok = normal?.testTab?.ariaSelected === 'true'
+        && normal?.button?.visible === true
+        && normal?.testTab?.visible === true
+        && btnNormal.min != null && btnNormal.min >= threshold
+        && btnHover.min != null && btnHover.min >= threshold
+        && tabNormal.min != null && tabNormal.min >= threshold
+        && tabHover.min != null && tabHover.min >= threshold;
+      record(
+        'Run test button and selected Test tab meet 4.5:1 text contrast (normal + hover)',
+        'computed text color vs actual computed gradient stops/background is >= 4.5:1 for Run test button (normal, hover) and selected Test tab (normal, hover); selected tab is actually selected',
+        `button normal=${fmtRatio(btnNormal)} hover=${fmtRatio(btnHover)}; selected Test tab normal=${fmtRatio(tabNormal)} hover=${fmtRatio(tabHover)}; selected=${normal?.testTab?.ariaSelected}`,
+        ok,
+        detail
+      );
+    }
 
     // --- telemetry chart: hover is not scrub; intentional input still is ---
     await resetApp(urlArg);

@@ -330,7 +330,8 @@ canvas {
 }
 
 .tabbar__tab[data-tab="build"][aria-selected="true"] { background: var(--moss-deep); }
-.tabbar__tab[data-tab="test"][aria-selected="true"] { background: var(--vermilion); }
+.tabbar__tab[data-tab="test"][aria-selected="true"],
+.tabbar__tab[data-tab="test"][aria-selected="true"]:hover { background: #b2492b; }
 .tabbar__tab[data-tab="park"][aria-selected="true"] { background: var(--teal); }
 
 .app__toolbar-actions {
@@ -414,13 +415,13 @@ button[disabled] {
 
 .btn[data-action="test"] {
   color: #fffaf0;
-  border-color: var(--vermilion-deep);
-  background: linear-gradient(180deg, #e26948, var(--vermilion));
+  border-color: #8e3520;
+  background: linear-gradient(180deg, #b44a2b, #a23d25);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 6px 13px rgb(var(--vermilion-rgb) / 0.24);
 }
 
 .btn[data-action="test"]:hover {
-  background: linear-gradient(180deg, #e87352, #c84f31);
+  background: linear-gradient(180deg, #b85230, #ab4429);
 }
 
 .btn[data-action="open"] {
