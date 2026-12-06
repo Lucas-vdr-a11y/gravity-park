@@ -1,6 +1,6 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack } from './track.js';
 import { ride } from './physics.js';
-import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet } from './park.js';
+import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, SCENARIOS } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -417,6 +417,10 @@ function runTest() {
     state.crowd = null;
     stopCrowdRaf();
   }
+  if (result.summary) {
+    // A test run can complete a ride-only scenario goal; persist that.
+    state.park = scenarioProgress(state.park, result.summary);
+  }
   state.sharedImport = false;
   setWorkspaceMode('test', { render: false });
   renderAll();
@@ -452,6 +456,9 @@ function recoverTestedRide() {
     };
     state.crowd = null;
     stopCrowdRaf();
+  }
+  if (result.summary) {
+    state.park = scenarioProgress(state.park, result.summary);
   }
 }
 
@@ -928,7 +935,7 @@ function renderScenario() {
   }
   const completed = Array.isArray(scenario.completed) ? scenario.completed.length : 0;
   const detail = scenario.status || scenario.description || 'Keep building your park.';
-  setText(el, `${scenario.name || 'Scenario'}: ${detail} Completed ${completed} of 3 goals.`);
+  setText(el, `${scenario.name || 'Scenario'}: ${detail} Completed ${completed} of ${SCENARIOS.length} goals.`);
 }
 
 function renderControls() {

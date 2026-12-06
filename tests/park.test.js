@@ -13,6 +13,7 @@ import {
   advanceDay,
   guestReaction,
   scenarioProgress,
+  SCENARIOS,
 } from '../src/park.js';
 
 function makeSummary(overrides = {}) {
@@ -421,7 +422,7 @@ test('fourteen-day balance rewards sensible pricing and upkeep over neglect and 
 });
 
 test('scenarioProgress tracks the playable goal without snapshotting text', () => {
-  const KNOWN_GOALS = ['opening-day', 'crowd-pleaser', 'park-tycoon'];
+  const KNOWN_GOALS = SCENARIOS.map((s) => s.id);
   const start = createPark();
   const p0 = scenarioProgress(start, null);
 

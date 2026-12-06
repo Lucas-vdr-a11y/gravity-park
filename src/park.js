@@ -34,7 +34,7 @@ const GUEST_COHORTS = [
   { name: 'students', weight: 0.15, thrill: 0.7, comfort: 0.5, value: 1.0, scenery: 0.4 },
 ];
 
-const SCENARIOS = [
+export const SCENARIOS = [
   {
     id: 'opening-day',
     name: 'Opening Day',
@@ -52,6 +52,21 @@ const SCENARIOS = [
     name: 'Park Tycoon',
     description: 'Hold 200 guests with 1500 cash in the bank.',
     goal: { guests: 200, cash: 1500 },
+  },
+  {
+    id: 'airtime-goal',
+    name: 'Airtime Goal',
+    description:
+      'A complete ride with at least 3 airtime moments, at least 2.5 s airtime and at most 0.08 kWh grid energy within the safe G limits.',
+    goal: {
+      status: 'complete',
+      airtimeCount: 3,
+      airtime: 2.5,
+      gridEnergyKWh: 0.08,
+      minG: -2,
+      maxG: 6,
+      maxLateralG: 4,
+    },
   },
 ];
 
@@ -220,6 +235,16 @@ function countConnectedFacilities(facilities) {
   return { paths, snacks, thrills, connectedPaths };
 }
 
+function finiteOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function airtimeCountOf(summary) {
+  if (typeof summary.airtimeCount === 'number' && Number.isFinite(summary.airtimeCount)) return summary.airtimeCount;
+  if (Array.isArray(summary.airtimeMoments)) return summary.airtimeMoments.length;
+  return 0;
+}
+
 function validSummary(summary) {
   if (!summary || typeof summary !== 'object') return null;
   const status = typeof summary.status === 'string' ? summary.status : '';
@@ -238,7 +263,9 @@ function validSummary(summary) {
     maxG: toFinite(summary.maxG, 1),
     maxLateralG: Math.abs(toFinite(summary.maxLateralG, 0)),
     airtime: Math.max(0, toFinite(summary.airtime, 0)),
+    airtimeCount: airtimeCountOf(summary),
     energyKWh,
+    gridEnergyKWh: Math.max(0, finiteOr(summary.gridEnergyKWh, energyKWh)),
     excitement: clamp(toFinite(summary.excitement, 0), 0, 10),
     intensity: clamp(toFinite(summary.intensity, 0), 0, 10),
     nausea: clamp(toFinite(summary.nausea, 0), 0, 10),
@@ -408,12 +435,40 @@ function describeScenarioStatus(park) {
   return next.description;
 }
 
-function isScenarioComplete(park, scenario) {
+function scenarioRequiresRideGoal(goal) {
+  return (
+    typeof goal.status === 'string' ||
+    typeof goal.airtimeCount === 'number' ||
+    typeof goal.airtime === 'number' ||
+    typeof goal.gridEnergyKWh === 'number' ||
+    typeof goal.minG === 'number' ||
+    typeof goal.maxG === 'number' ||
+    typeof goal.maxLateralG === 'number'
+  );
+}
+
+function meetsRideGoal(checked, goal) {
+  if (checked.status !== goal.status) return false;
+  if (typeof goal.airtimeCount === 'number' && checked.airtimeCount < goal.airtimeCount) return false;
+  if (typeof goal.airtime === 'number' && checked.airtime < goal.airtime) return false;
+  if (typeof goal.gridEnergyKWh === 'number' && checked.gridEnergyKWh > goal.gridEnergyKWh) return false;
+  if (typeof goal.minG === 'number' && checked.minG < goal.minG) return false;
+  if (typeof goal.maxG === 'number' && checked.maxG > goal.maxG) return false;
+  if (typeof goal.maxLateralG === 'number' && checked.maxLateralG > goal.maxLateralG) return false;
+  return true;
+}
+
+function isScenarioComplete(park, scenario, summary) {
   const goal = scenario.goal;
   if (goal.open && !park.open) return false;
   if (typeof goal.guests === 'number' && park.guests < goal.guests) return false;
   if (typeof goal.reputation === 'number' && park.reputation < goal.reputation) return false;
   if (typeof goal.cash === 'number' && park.cash < goal.cash) return false;
+  if (scenarioRequiresRideGoal(goal)) {
+    const checked = validSummary(summary);
+    if (!checked) return false;
+    return meetsRideGoal(checked, goal);
+  }
   return true;
 }
 
@@ -423,11 +478,9 @@ export function scenarioProgress(parkInput, summary) {
   let changed = false;
   for (const scenario of SCENARIOS) {
     if (completed.has(scenario.id)) continue;
-    if (isScenarioComplete(park, scenario)) {
+    if (isScenarioComplete(park, scenario, summary)) {
       completed.add(scenario.id);
       changed = true;
-    } else {
-      break;
     }
   }
 
@@ -442,7 +495,14 @@ export function scenarioProgress(parkInput, summary) {
 
   const quality = rideQuality(summary);
   if (summary && quality.valid && next) {
-    scenario.status = `${next.description} Last ride: excitement ${quality.excitement.toFixed(1)}, nausea ${quality.nausea.toFixed(1)}.`;
+    let statusText = `${next.description} Last ride: excitement ${quality.excitement.toFixed(1)}, nausea ${quality.nausea.toFixed(1)}.`;
+    if (scenarioRequiresRideGoal(next.goal)) {
+      const checked = validSummary(summary);
+      if (checked) {
+        statusText += ` Airtime ${checked.airtime.toFixed(2)} s, ${checked.airtimeCount} moments, ${checked.gridEnergyKWh.toFixed(3)} kWh grid.`;
+      }
+    }
+    scenario.status = statusText;
   } else if (summary && quality.valid && !next) {
     scenario.status = `All scenarios completed. Last ride excitement ${quality.excitement.toFixed(1)}.`;
   }
