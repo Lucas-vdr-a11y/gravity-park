@@ -6,14 +6,15 @@ const ROOT = process.cwd();
 const DIST = path.join(ROOT, "dist");
 const MAX_TOTAL_BYTES = 1_000_000; // 1.0 decimal MB (10^6 bytes), not 1 MiB
 
-// The complete runtime: index.html, style.css and the seven named src modules
-// (app, chart, park, physics, render, save, track). All nine are verified
+// The complete runtime: index.html, style.css and the eight named src modules
+// (app, chart, guests, park, physics, render, save, track). All ten are verified
 // before anything is removed from or copied into dist/.
 const REQUIRED_RUNTIME_FILES = [
   "index.html",
   "style.css",
   "src/app.js",
   "src/chart.js",
+  "src/guests.js",
   "src/park.js",
   "src/physics.js",
   "src/render.js",

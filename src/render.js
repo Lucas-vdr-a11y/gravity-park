@@ -1,3 +1,5 @@
+import { stepCrowd } from './guests.js';
+
 // Isometric park renderer. World coordinates: x/z on the ground, y = height.
 // World scale: 1 grid unit = 1 metre, matching park.js facility coordinates and
 // track.js sample coordinates. fit(), draw() and pick() all use this scale.
@@ -14,6 +16,11 @@ export function createRenderer(canvas) {
   let staticKey = '';
   let staticCanvas = null;
   let staticCtx = null;
+  let lastFrameTime = 0;
+  // Reused per frame for same viewport to avoid per-frame crowd buffer allocations.
+  let crowdCellCounts = null;
+  let crowdCohortCounts = null;
+  let crowdBufCells = 0;
 
   const project = (x, z, y = 0) => ({
     x: transform.cx + (x - z) * ISO_X * transform.scale,
@@ -487,18 +494,101 @@ export function createRenderer(canvas) {
     }
   }
 
-  function drawGuests(guests, facilities, bounds, dpr) {
-    const paths = facilities.filter((f) => f.type === 'path');
-    const count = Math.min(Math.max(0, Math.floor(guests) || 0), 60);
-    const rnd = (i) => { const v = Math.sin(i * 12.9898 + 7.13) * 43758.5453; return v - Math.floor(v); };
-    renderCtx.fillStyle = '#17392d';
-    for (let i = 0; i < count; i++) {
-      const host = paths.length ? paths[i % paths.length] : { x: bounds.midX, z: bounds.midZ };
-      const gx = host.x + (rnd(i) - 0.5) * 0.9;
-      const gz = host.z + (rnd(i + 1000) - 0.5) * 0.9;
-      const p = project(gx, gz, 0.05);
-      renderCtx.beginPath(); renderCtx.arc(p.x, p.y, Math.max(1.2, 1.5 * dpr), 0, Math.PI * 2); renderCtx.fill();
+  const COHORT_COLORS = ['#17392d', '#d95938', '#2f7a6e', '#6f9452'];
+
+  function drawCrowd(crowd, width, height, dpr) {
+    const crowdCount = crowd && crowd.count > 0 ? (crowd.count | 0) : 0;
+    const stats = {
+      simulatedAgents: crowdCount,
+      processedAgents: 0,
+      projectedAgents: 0,
+      renderedAgents: 0,
+      occupiedCells: 0,
+      paintedCells: 0,
+      heroAgents: 0,
+    };
+    if (!crowd || crowdCount <= 0) return stats;
+
+    // Aggregate into fixed screen-space bins (6px cells): one blended cell per
+    // occupied bin instead of per-agent shapes, so draw cost scales with visible
+    // coverage, not simulated population. Projection uses the existing isometric
+    // transform inline to avoid per-agent objects.
+    const cellW = 6;
+    const cellH = 6;
+    const cols = Math.max(1, Math.ceil(width / cellW));
+    const rows = Math.max(1, Math.ceil(height / cellH));
+    const cells = cols * rows;
+    if (!crowdCellCounts || crowdBufCells !== cells) {
+      crowdCellCounts = new Uint16Array(cells);
+      crowdCohortCounts = new Uint16Array(cells * 4);
+      crowdBufCells = cells;
+    } else {
+      crowdCellCounts.fill(0);
+      crowdCohortCounts.fill(0);
     }
+
+    const cx0 = transform.cx;
+    const cy0 = transform.cy;
+    const sxScale = ISO_X * transform.scale;
+    const syScale = ISO_Y * transform.scale;
+    const zScale = transform.scale; // world y (height) uses same metre scale
+
+    for (let i = 0; i < crowdCount; i++) {
+      stats.processedAgents++;
+      const wx = crowd.x[i];
+      const wz = crowd.z[i];
+      const sx = cx0 + (wx - wz) * sxScale;
+      const sy = cy0 + ((wx + wz) * syScale - 0.05 * zScale);
+      // Skip actual offscreen centres; do not bin into the ceil gutter past edges.
+      if (sx < 0 || sy < 0 || sx >= width || sy >= height) continue;
+      stats.projectedAgents++;
+      const cx = (sx / cellW) | 0;
+      const cy = (sy / cellH) | 0;
+      if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) continue;
+      const idx = cy * cols + cx;
+      crowdCellCounts[idx]++;
+      const c = crowd.cohort[i] & 3;
+      crowdCohortCounts[idx * 4 + c]++;
+      stats.renderedAgents++; // contributed to a visible bin exactly once
+    }
+
+    renderCtx.save();
+    for (let cell = 0; cell < cells; cell++) {
+      const cnt = crowdCellCounts[cell];
+      if (cnt === 0) continue;
+      stats.occupiedCells++;
+      let best = 0;
+      let bestN = crowdCohortCounts[cell * 4];
+      for (let c = 1; c < 4; c++) {
+        const n = crowdCohortCounts[cell * 4 + c];
+        if (n > bestN) { bestN = n; best = c; }
+      }
+      const col = cell % cols;
+      const row = (cell / cols) | 0;
+      renderCtx.globalAlpha = cnt >= 8 ? 1 : cnt / 8;
+      renderCtx.fillStyle = COHORT_COLORS[best];
+      renderCtx.fillRect(col * cellW, row * cellH, cellW, cellH);
+      stats.paintedCells++;
+    }
+    renderCtx.globalAlpha = 1;
+    renderCtx.restore();
+
+    // Hero tier: up to 40 non-walking agents as small rects (separate from bins).
+    renderCtx.fillStyle = '#17392d';
+    let hero = 0;
+    const heroW = Math.max(1, 2 * dpr);
+    for (let i = 0; i < crowdCount && hero < 40; i++) {
+      if ((crowd.state[i] | 0) === 0) continue;
+      const wx = crowd.x[i];
+      const wz = crowd.z[i];
+      const sx = cx0 + (wx - wz) * sxScale;
+      const sy = cy0 + ((wx + wz) * syScale - 0.05 * zScale);
+      if (sx < 0 || sy < 0 || sx >= width || sy >= height) continue;
+      renderCtx.fillRect(sx - heroW * 0.5, sy - heroW * 0.5, heroW, heroW);
+      hero++;
+    }
+    stats.heroAgents = hero;
+    return stats;
   }
 
   function draw(view) {
@@ -523,10 +613,58 @@ export function createRenderer(canvas) {
         drawStaticTo(staticCtx, bounds, facilities, dpr);
       }
     }
+
+    // Step crowd simulation by default; allow an explicit static frame to skip
+    // stepping (e.g. reduced-motion / paused snapshot) while still drawing state.
+    let agentsAdvanced = 0;
+    let guestStepMs = 0;
+    const crowd = view?.crowd || null;
+    const stepCrowdSim = view?.stepCrowd !== false;
+    if (crowd) {
+      if (stepCrowdSim) {
+        const now = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+        if (!lastFrameTime) lastFrameTime = now;
+        const dtMs = Math.min(50, Math.max(0, now - lastFrameTime));
+        lastFrameTime = now;
+        const res = stepCrowd(crowd, dtMs / 1000);
+        agentsAdvanced = res?.advanced ?? 0;
+        guestStepMs = crowd.stepMs || 0;
+      } else {
+        lastFrameTime = 0;
+        agentsAdvanced = 0;
+        guestStepMs = 0;
+      }
+    } else {
+      lastFrameTime = 0;
+    }
+
     renderCtx.clearRect(0, 0, width, height);
     if (staticCanvas && staticCtx) renderCtx.drawImage(staticCanvas, 0, 0);
-    drawGuests(view?.park?.guests, facilities, bounds, dpr);
+    const crowdStats = drawCrowd(crowd, width, height, dpr);
     drawRide(view || {}, samples, dpr);
+
+    // Report agents actually contributed to visible bins (not the full population).
+    const renderedAgents = crowdStats.renderedAgents | 0;
+    renderer.renderedAgents = renderedAgents;
+    renderer.projectedAgents = crowdStats.projectedAgents | 0;
+    renderer.simulatedAgents = crowdStats.simulatedAgents | 0;
+    renderer.processedAgents = crowdStats.processedAgents | 0;
+    renderer.agentsAdvanced = agentsAdvanced | 0;
+    renderer.guestStepMs = guestStepMs;
+    renderer.paintedCells = crowdStats.paintedCells | 0;
+    renderer.occupiedCells = crowdStats.occupiedCells | 0;
+    renderer.heroAgents = crowdStats.heroAgents | 0;
+    return {
+      renderedAgents,
+      projectedAgents: crowdStats.projectedAgents | 0,
+      simulatedAgents: crowdStats.simulatedAgents | 0,
+      processedAgents: crowdStats.processedAgents | 0,
+      agentsAdvanced: agentsAdvanced | 0,
+      guestStepMs,
+      paintedCells: crowdStats.paintedCells | 0,
+      occupiedCells: crowdStats.occupiedCells | 0,
+      heroAgents: crowdStats.heroAgents | 0,
+    };
   }
 
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
@@ -536,7 +674,16 @@ export function createRenderer(canvas) {
   }) : null;
   ro?.observe(canvas);
 
-  return {
+  const renderer = {
+    renderedAgents: 0,
+    projectedAgents: 0,
+    simulatedAgents: 0,
+    processedAgents: 0,
+    agentsAdvanced: 0,
+    guestStepMs: 0,
+    paintedCells: 0,
+    occupiedCells: 0,
+    heroAgents: 0,
     draw,
     zoom(delta) { zoomLevel = Math.max(0.45, Math.min(3.5, zoomLevel * (delta > 0 ? 1.2 : 1 / 1.2))); },
     reset() { zoomLevel = 1; },
@@ -551,4 +698,5 @@ export function createRenderer(canvas) {
     },
     destroy() { ro?.disconnect(); lastView = null; },
   };
+  return renderer;
 }
