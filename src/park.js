@@ -134,6 +134,21 @@ function normalizeCohortMemory(src) {
   return memory;
 }
 
+
+function normalizeCohortCounts(src, guests) {
+  if (!Array.isArray(src) || src.length !== GUEST_COHORTS.length) return null;
+  const counts = [];
+  let total = 0;
+  for (const value of src) {
+    if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+    if (value < 0 || value > MAX_DAILY_GUESTS) return null;
+    counts.push(value);
+    total += value;
+  }
+  if (total !== guests) return null;
+  return counts;
+}
+
 function defaultScenarioState() {
   return {
     id: SCENARIOS[0].id,
@@ -166,10 +181,11 @@ export function normalizePark(park) {
   const ledger = cloneLedger(src.ledger);
   ledger.profit = roundMoney(ledger.revenue - ledger.energy - ledger.maintenance - ledger.other);
   const facilities = cloneFacilities(src.facilities).slice(0, MAX_FACILITIES);
+  const guests = clamp(toInt(src.guests, 0), 0, MAX_DAILY_GUESTS);
   return {
     cash: roundMoney(clamp(toFinite(src.cash, START_CASH), -1000000, 1000000000)),
     day: clamp(toInt(src.day, 1), 1, 1000000),
-    guests: clamp(toInt(src.guests, 0), 0, MAX_DAILY_GUESTS),
+    guests,
     price: roundMoney(clamp(toFinite(src.price, 10), 0, MAX_PRICE)),
     reputation: roundMoney(clamp(toFinite(src.reputation, 50), 0, MAX_REPUTATION)),
     wear: roundMoney(clamp(toFinite(src.wear, 10), 0, MAX_WEAR)),
@@ -179,6 +195,7 @@ export function normalizePark(park) {
     message: cleanMessage(src.message, ''),
     scenario: cloneScenario(src.scenario),
     cohortMemory: normalizeCohortMemory(src.cohortMemory),
+    cohortCounts: normalizeCohortCounts(src.cohortCounts, guests),
   };
 }
 
@@ -817,6 +834,7 @@ export function advanceDay(parkInput, summary) {
       ...park,
       day: park.day + 1,
       guests: 0,
+      cohortCounts: null,
       ledger: applyLedger(park, { maintenance: dayResult.maintenance }),
       cash: roundMoney(park.cash - dayResult.maintenance),
     };
@@ -861,6 +879,9 @@ export function advanceDay(parkInput, summary) {
   };
   if (dayResult.cohortCounts) {
     next.cohortMemory = updateCohortMemory(park.cohortMemory, dayResult.cohortCounts, dayResult.quality);
+    next.cohortCounts = [...dayResult.cohortCounts];
+  } else {
+    next.cohortCounts = null;
   }
 
   const capacityText = dayResult.capacityFee > 0 ? ` (capacity ${dayResult.capacityFee.toFixed(2)} €)` : '';
