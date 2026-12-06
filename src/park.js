@@ -22,7 +22,7 @@ const MAX_WEAR = 100;
 const MAX_REPUTATION = 100;
 const MAX_FACILITIES = 200;
 const MAX_DAILY_GUESTS = 450;
-const GRID_LIMIT = 40;
+export const PARK_GRID_LIMIT = 40;
 const ENERGY_RATE = 0.35; // cash per kWh
 const BASE_MAINTENANCE = 25;
 const WEAR_MAINTENANCE = 2.2;
@@ -193,7 +193,7 @@ function key(x, z) {
 }
 
 function isInsideGrid(x, z) {
-  return Math.abs(x) <= GRID_LIMIT && Math.abs(z) <= GRID_LIMIT;
+  return Math.abs(x) <= PARK_GRID_LIMIT && Math.abs(z) <= PARK_GRID_LIMIT;
 }
 
 export function connectedPathSet(facilities) {

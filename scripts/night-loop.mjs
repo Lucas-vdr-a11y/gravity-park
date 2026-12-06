@@ -1,10 +1,13 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const DEFAULT_END = '2026-12-07T08:00:00+01:00';
 const DEFAULT_INTERVAL_MS = 45000;
@@ -171,64 +174,78 @@ async function pathExists(p) {
   try { await fs.access(p); return true; } catch { return false; }
 }
 
-async function measureDiskBytes(root, { capBytes = DISK_CAP_BYTES, maxEntries = 500000 } = {}) {
+async function statIfPresent(file) {
+  try {
+    return await fs.lstat(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
+async function listRegisteredWorktrees(root) {
+  if (!await statIfPresent(path.join(root, '.git'))) return [];
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain', '-z'], {
+      cwd: root,
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: 256 * 1024,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    }));
+  } catch (error) {
+    throw new Error(`Could not list registered Git worktrees (${error.code ?? 'subprocess error'})`);
+  }
+  const records = stdout.split('\0\0');
+  if (records.pop() !== '' || records.length === 0 || records.some((record) => !record.startsWith('worktree '))) {
+    throw new Error('Git returned an incomplete worktree list');
+  }
+  return records.map((record) => path.resolve(root, record.split('\0', 1)[0].slice('worktree '.length)));
+}
+
+function isWithin(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+async function measureDiskBytes(root, { maxEntries = 500000 } = {}) {
   let total = 0;
   let entriesSeen = 0;
-  let stopped = false;
-  let overCap = false;
-  const seenInodes = new Set();
+  const seenDirectories = new Set();
 
-  async function walk(dir) {
-    if (stopped) return;
-    let entries;
-    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      if (stopped) return;
-      entriesSeen++;
-      if (entriesSeen > maxEntries) {
-        // Runaway scan guard: stop walking but preserve an over-cap signal.
-        stopped = true;
-        total = Math.max(total, capBytes + 1);
-        return;
-      }
-      const full = path.join(dir, entry.name);
-      let st;
-      try { st = await fs.lstat(full); } catch { continue; }
-      if (st.isSymbolicLink()) {
-        // Count the symlink entry itself but never traverse it.
-        total += typeof st.size === 'number' ? st.size : 0;
-      } else if (st.isDirectory()) {
-        // Guard against directory cycles from bind mounts/hardlinked dirs.
-        const key = st.dev + ':' + st.ino;
-        if (seenInodes.has(key)) continue;
-        seenInodes.add(key);
-        await walk(full);
-      } else if (st.isFile()) {
-        total += st.size;
-      } else {
-        // sockets/fifos/devices: count reported size if any, but don't read.
-        if (typeof st.size === 'number' && st.size > 0) total += st.size;
-      }
-      if (!overCap && total > capBytes) {
-        overCap = true;
-        // Keep scanning so totals include .night/chrome profiles and remain
-        // accurate for reporting; maxEntries is the runaway guard.
-      }
+  async function measure(target, knownStat) {
+    if (++entriesSeen > maxEntries) throw new Error('Disk scan exceeded its entry limit');
+    const stat = knownStat ?? await statIfPresent(target);
+    if (!stat) return;
+    if (!stat.isDirectory()) {
+      total += stat.size;
+      return;
     }
+    const inode = `${stat.dev}:${stat.ino}`;
+    if (seenDirectories.has(inode)) return;
+    seenDirectories.add(inode);
+    let children;
+    try {
+      children = await fs.readdir(target);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return;
+    }
+    for (const child of children) await measure(path.join(target, child));
   }
 
-  try {
-    const rootSt = await fs.lstat(root);
-    if (rootSt.isSymbolicLink()) return rootSt.size || 0;
-    if (rootSt.isDirectory()) {
-      const key = rootSt.dev + ':' + rootSt.ino;
-      seenInodes.add(key);
-      await walk(root);
-    } else if (rootSt.isFile()) {
-      return rootSt.size;
-    }
-  } catch {
-    return total;
+  const resolvedRoot = path.resolve(root);
+  const rootStat = await statIfPresent(resolvedRoot);
+  if (!rootStat?.isDirectory()) return rootStat?.size ?? 0;
+  const canonicalRoot = await fs.realpath(resolvedRoot);
+  await measure(resolvedRoot, rootStat);
+  for (const worktree of await listRegisteredWorktrees(resolvedRoot)) {
+    if (isWithin(resolvedRoot, worktree)) continue;
+    const stat = await statIfPresent(worktree);
+    if (!stat) continue;
+    // A replaced worktree root contributes only its symlink entry.
+    if (stat.isDirectory() && isWithin(canonicalRoot, await fs.realpath(worktree))) continue;
+    await measure(worktree, stat);
   }
   return total;
 }
@@ -581,7 +598,7 @@ function formatHeartbeat(record) {
   return [
     record.ts,
     'status=' + record.status,
-    'disk=' + record.diskBytes,
+    'disk=' + (record.diskBytes ?? 'unknown'),
     'diskOk=' + record.diskOk,
     'changed=' + changed,
     'baseline=' + base,
@@ -597,6 +614,7 @@ async function appendHeartbeat(root, record) {
 }
 
 function evaluateStatus(record) {
+  if (record.diskError) return 'disk-unverified';
   if (!record.diskOk) return 'disk-cap';
   if (!record.baseline.complete) return 'baseline-incomplete';
   if (!record.build.ran) return record.build.reason === 'disk cap exceeded' ? 'disk-cap' : (record.build.reason === 'baseline incomplete' ? 'baseline-incomplete' : 'skipped');
@@ -607,17 +625,25 @@ async function runCycle(ctx, prevState) {
   const { root, endIso, intervalMs } = ctx;
   await fs.mkdir(path.join(root, '.night'), { recursive: true });
   const git = await collectGit(root);
-  const diskBytes = await measureDiskBytes(root);
+  let diskBytes = null;
+  let diskError = null;
+  try {
+    diskBytes = await measureDiskBytes(root);
+  } catch (error) {
+    diskError = error.message;
+  }
   const baseline = await checkBaseline(root);
   const candidate = await collectCandidateFingerprint(root);
-  const diskOk = diskBytes <= DISK_CAP_BYTES;
+  const diskOk = diskBytes !== null && diskBytes <= DISK_CAP_BYTES;
 
   let build;
   let reused = false;
   const prevFp = prevState && prevState.fingerprint;
   const prevBuild = prevState && prevState.build;
   const canReuse = Boolean(prevFp && prevFp === candidate.fingerprint && prevBuild && prevBuild.ran);
-  if (canReuse) {
+  if (diskError) {
+    build = { ran: false, reason: 'disk usage could not be verified', ok: false, reused: false };
+  } else if (canReuse && diskOk) {
     build = { ...prevBuild, reused: true };
     reused = true;
   } else {
@@ -631,6 +657,7 @@ async function runCycle(ctx, prevState) {
     intervalMs,
     git: { sha: git.sha, dirty: git.dirty, changed: git.changed, changedCount: git.changedCount },
     diskBytes,
+    diskError,
     diskCapBytes: DISK_CAP_BYTES,
     diskOk,
     baseline,
