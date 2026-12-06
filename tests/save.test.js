@@ -61,6 +61,72 @@ test('encodeTrack/decodeTrack round-trip custom track', () => {
   assert.deepEqual(decoded, track);
 });
 
+test('legacy compact route fixture remains byte-exact', () => {
+  const legacyTrack = ['station', 'lift', 'drop', 'hill', 'curve', 'loop', 'launch', 'brake', 'straight', 'station'];
+  const legacyBytes = '1sldhconbts';
+  assert.equal(encodeTrack(legacyTrack), legacyBytes);
+  assert.deepEqual(decodeTrack(legacyBytes), legacyTrack);
+});
+
+test('version-1 local save preserves a legacy park and track across writes', () => {
+  const fixture = JSON.stringify({
+    version: 1,
+    state: {
+      park: {
+        cash: 2500,
+        day: 1,
+        guests: 0,
+        price: 10,
+        reputation: 50,
+        wear: 10,
+        facilities: [
+          { type: 'path', x: 0, z: 0 },
+          { type: 'path', x: 1, z: 0 },
+          { type: 'path', x: 2, z: 0 },
+          { type: 'snack', x: 2, z: 1 },
+        ],
+        ledger: { revenue: 0, energy: 0, maintenance: 0, other: 0, profit: 0 },
+        open: false,
+        message: 'Build a safe coaster, then open the park.',
+        scenario: {
+          id: 'opening-day',
+          name: 'Opening Day',
+          description: 'Open the coaster and welcome 40 guests.',
+          completed: [],
+          status: 'Open the coaster and welcome 40 guests.',
+        },
+      },
+      track: ['station', 'lift', 'drop', 'hill', 'curve', 'brake', 'station'],
+      name: 'Legacy Curves',
+    },
+  });
+
+  withMockLocalStorage((mock) => {
+    mock.setItem('gravity-park.save', fixture);
+    const loaded = loadPark();
+    assert.ok(loaded);
+    assert.deepEqual(loaded.track, ['station', 'lift', 'drop', 'hill', 'curve', 'brake', 'station']);
+    assert.equal(loaded.name, 'Legacy Curves');
+    assert.equal(savePark(loaded), true);
+    assert.deepEqual(loadPark(), loaded);
+  });
+});
+
+test('explicit curve directions use unused one-byte URL-safe codes in version 1', () => {
+  const track = ['station', 'curve-left', 'curve-right', 'station'];
+  const encoded = encodeTrack(track);
+  assert.equal(encoded, '1sLRs');
+  assert.match(encoded, /^[A-Za-z0-9._~-]+$/);
+  assert.deepEqual(decodeTrack(encoded), track);
+});
+
+test('compact codec and validator share canonical explicit-curve data', () => {
+  assert.equal(encodeTrack(['station', 'curve-left', 'station', 'curve-right']), null,
+    'structurally invalid explicit-curve track must not encode');
+  assert.equal(decodeTrack('1sLsRs'), null,
+    'structurally invalid explicit-curve bytes must not decode');
+});
+
 test('decodeTrack rejects malformed and unsupported share strings', () => {
   const badInputs = [
     '',

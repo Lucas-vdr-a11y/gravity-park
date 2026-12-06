@@ -68,6 +68,16 @@ export const PARTS = Object.freeze({
     cost: 250,
     description: '25 m level connector.',
   }),
+  'curve-left': Object.freeze({
+    label: 'Left banked turn',
+    cost: 800,
+    description: '65 m, 90° banked turn. Always curves left.',
+  }),
+  'curve-right': Object.freeze({
+    label: 'Right banked turn',
+    cost: 800,
+    description: '65 m, 90° banked turn. Always curves right.',
+  }),
 });
 
 const SPECS = Object.freeze({
@@ -80,6 +90,8 @@ const SPECS = Object.freeze({
   launch: { kind: 'flat', length: 40 },
   brake: { kind: 'flat', length: 30 },
   straight: { kind: 'flat', length: 25 },
+  'curve-left': { kind: 'curve', length: 65, angle: Math.PI / 2, direction: 1 },
+  'curve-right': { kind: 'curve', length: 65, angle: Math.PI / 2, direction: -1 },
 });
 
 export const STARTER_TRACK = Object.freeze([
@@ -220,7 +232,7 @@ function makeGeometry(id, state, context) {
 
   if (spec.kind === 'curve') {
     const L = spec.length;
-    const angle = context.curveDirection * spec.angle;
+    const angle = (spec.direction ?? context.curveDirection) * spec.angle;
     return {
       length: L,
       pitchAt: () => basePitch,
@@ -407,7 +419,7 @@ export function buildTrack(ids) {
   let referenceHeight = 0;
   for (const sample of samples) {
     referenceHeight = Math.max(referenceHeight, sample.y);
-    if (sample.part !== 'curve') {
+    if (SPECS[sample.part]?.kind !== 'curve') {
       sample.bank = 0;
       continue;
     }
