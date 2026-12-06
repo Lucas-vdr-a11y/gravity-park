@@ -4,6 +4,132 @@
 const ISO_X = 0.8660254;
 const ISO_Y = 0.5;
 
+// Pond placement contract: the sandy bank is the outermost shoreline, so pond
+// candidates are validated against the exact bank polygon (wobble included).
+// Anything the pond could visually collide with becomes an obstacle: track
+// samples (rail + trestle footprint) and facility tiles/buildings.
+const POND_STEPS = 72;
+const POND_CLEAR_GAP = 1.6;
+const POND_TRACK_RADIUS = 1;
+const POND_FACILITY_RADIUS = { path: 0.9, snack: 1.6, thrill: 1.8 };
+const EMPTY_SAMPLES = [];
+// Preferred spot first (near-left, matching the classic look), then bounded
+// deterministic offsets toward the edges; scales shrink only when needed.
+const POND_SPOTS = [
+  [0.28, 0.06], [0.18, 0.06], [0.38, 0.06], [0.28, 0.2], [0.28, -0.2],
+  [0.18, 0.2], [0.38, 0.2], [0.18, -0.2], [0.38, -0.2], [0.28, 0.34],
+  [0.28, -0.34], [0.1, 0.1], [0.48, 0.1], [0.28, 0.45], [0.28, -0.45],
+  [0.1, -0.3], [0.5, -0.3],
+];
+const POND_SCALES = [1, 0.85, 0.7, 0.55, 0.4];
+
+function pondShorePoint(cx, cz, rx, rz, a, extraR = 0, extraZ = 0) {
+  const wob = 1
+    + Math.sin(a * 2.2) * 0.08
+    + Math.sin(a * 5.1 + 0.7) * 0.035
+    + Math.cos(a * 3.4 + 1.1) * 0.04;
+  return {
+    x: cx + Math.cos(a) * (rx + extraR) * wob,
+    z: cz + Math.sin(a) * (rz + extraR * 0.55) * wob + extraZ,
+  };
+}
+
+function pondObstacles(samples, facilities) {
+  const obstacles = [];
+  for (const sample of samples) {
+    if (Number.isFinite(sample?.x) && Number.isFinite(sample?.z)) {
+      obstacles.push({ x: sample.x, z: sample.z, r: POND_TRACK_RADIUS });
+    }
+  }
+  for (const f of facilities || []) {
+    if (!Number.isFinite(f?.x) || !Number.isFinite(f?.z)) continue;
+    obstacles.push({
+      x: f.x,
+      z: f.z,
+      r: POND_FACILITY_RADIUS[f.type] ?? 1.4,
+    });
+  }
+  return obstacles;
+}
+
+function pointInPoly(x, z, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i];
+    const b = pts[j];
+    if ((a.z > z) !== (b.z > z)
+      && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function distToSegSq(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 === 0 ? 0 : Math.min(1, Math.max(0, ((px - ax) * dx + (pz - az) * dz) / len2));
+  const qx = ax + t * dx;
+  const qz = az + t * dz;
+  const ex = px - qx;
+  const ez = pz - qz;
+  return ex * ex + ez * ez;
+}
+
+// True when the pond's sandy bank keeps POND_CLEAR_GAP plus each obstacle's own
+// footprint radius away from every obstacle. Runs once per static-cache build.
+function pondClearOfObstacles(cx, cz, rx, rz, obstacles) {
+  if (!obstacles.length) return true;
+  const pts = [];
+  let minPx = Infinity, maxPx = -Infinity, minPz = Infinity, maxPz = -Infinity;
+  for (let i = 0; i < POND_STEPS; i++) {
+    const w = pondShorePoint(cx, cz, rx, rz, (i / POND_STEPS) * Math.PI * 2, 1.1, 0.15);
+    pts.push(w);
+    if (w.x < minPx) minPx = w.x;
+    if (w.x > maxPx) maxPx = w.x;
+    if (w.z < minPz) minPz = w.z;
+    if (w.z > maxPz) maxPz = w.z;
+  }
+  for (const o of obstacles) {
+    const reach = o.r + POND_CLEAR_GAP + 0.5;
+    if (o.x < minPx - reach || o.x > maxPx + reach
+      || o.z < minPz - reach || o.z > maxPz + reach) continue;
+    if (pointInPoly(o.x, o.z, pts)) return false;
+    const need = o.r + POND_CLEAR_GAP;
+    const need2 = need * need;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      if (distToSegSq(o.x, o.z, a.x, a.z, b.x, b.z) < need2) return false;
+    }
+  }
+  return true;
+}
+
+function placePond(bounds, baseRx, baseRz, obstacles) {
+  const { minX, maxX, minZ, maxZ, midZ } = bounds;
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+  for (const scale of POND_SCALES) {
+    const rx = Math.max(1, baseRx * scale);
+    const rz = Math.max(1, baseRz * scale);
+    const loX = minX + rx + 1;
+    const hiX = maxX - rx - 1;
+    const loZ = minZ + rz + 1;
+    const hiZ = maxZ - rz - 1;
+    if (loX > hiX || loZ > hiZ) continue;
+    for (const [fx, fz] of POND_SPOTS) {
+      const cx = Math.min(Math.max(minX + spanX * fx, loX), hiX);
+      const cz = Math.min(Math.max(midZ + spanZ * fz, loZ), hiZ);
+      if (pondClearOfObstacles(cx, cz, rx, rz, obstacles)) {
+        return { cx, cz, rx, rz };
+      }
+    }
+  }
+  return null;
+}
+
 export function createRenderer(canvas) {
   let ctx = typeof canvas?.getContext === 'function' ? canvas.getContext('2d') : null;
   let renderCtx = ctx;
@@ -12,8 +138,11 @@ export function createRenderer(canvas) {
   let lastView = null;
   let lastSize = '';
   let staticKey = '';
+  let staticSamples = null;
   let staticCanvas = null;
   let staticCtx = null;
+  let lastBounds = null;
+  let lastScenery = null;
 
   const project = (x, z, y = 0) => ({
     x: transform.cx + (x - z) * ISO_X * transform.scale,
@@ -93,17 +222,20 @@ export function createRenderer(canvas) {
     if (stroke) { renderCtx.strokeStyle = stroke; renderCtx.lineWidth = lineWidth || 1; renderCtx.stroke(); }
   }
 
-  function drawStaticTo(targetCtx, bounds, facilities, dpr) {
+  function drawStaticTo(targetCtx, bounds, facilities, samples, dpr) {
     const prev = renderCtx;
     renderCtx = targetCtx;
-    drawGround(bounds, dpr);
+    const scenery = drawGround(bounds, dpr, pondObstacles(samples, facilities));
     drawFacilities(facilities, bounds, dpr);
     renderCtx = prev;
+    return scenery;
   }
 
-  function drawGround(bounds, dpr) {
+  function drawGround(bounds, dpr, obstacles = []) {
     const { minX, maxX, minZ, maxZ, midX, midZ } = bounds;
-    const span = Math.max(20, maxX - minX, maxZ - minZ);
+    const spanX = Math.max(1, maxX - minX);
+    const spanZ = Math.max(1, maxZ - minZ);
+    const span = Math.max(20, spanX, spanZ);
     const thickness = 2.4;
     // raised slab side faces first (depth)
     poly([[minX - 2, minZ - 2, -thickness], [maxX + 2, minZ - 2, -thickness], [maxX + 2, minZ - 2, 0], [minX - 2, minZ - 2, 0]], '#5a7f4a');
@@ -113,7 +245,22 @@ export function createRenderer(canvas) {
     poly([[minX - 2, minZ - 2, 0], [maxX + 2, minZ - 2, 0], [maxX + 2, maxZ + 2, 0], [minX - 2, maxZ + 2, 0]], '#7a9f5c');
 
     // Warm grass patches and a soft sunlight wash to break up the field.
+    // Clip washes to the grass slab only; never crop tree tops (drawn later).
+    const grassCorners = [
+      project(minX - 2, minZ - 2, 0),
+      project(maxX + 2, minZ - 2, 0),
+      project(maxX + 2, maxZ + 2, 0),
+      project(minX - 2, maxZ + 2, 0),
+    ];
+    const patches = [];
+    renderCtx.save();
+    renderCtx.beginPath();
+    renderCtx.moveTo(grassCorners[0].x, grassCorners[0].y);
+    for (let i = 1; i < grassCorners.length; i++) renderCtx.lineTo(grassCorners[i].x, grassCorners[i].y);
+    renderCtx.closePath();
+    if (typeof renderCtx.clip === 'function') renderCtx.clip();
     const patch = (cx, cz, rx, rz, color, alpha = 0.32) => {
+      patches.push({ cx, cz, rx, rz, color, alpha });
       renderCtx.save();
       renderCtx.globalAlpha = alpha;
       renderCtx.beginPath();
@@ -128,10 +275,11 @@ export function createRenderer(canvas) {
       renderCtx.fill();
       renderCtx.restore();
     };
-    patch(midX - span * 0.18, midZ - span * 0.08, span * 0.22, span * 0.16, '#d9c57a', 0.16); // sunlight
-    patch(midX + span * 0.16, midZ + span * 0.12, span * 0.18, span * 0.13, '#91b06a', 0.22);
-    patch(midX - span * 0.24, midZ + span * 0.18, span * 0.14, span * 0.1, '#6f9452', 0.18);
-    patch(midX + span * 0.05, midZ - span * 0.24, span * 0.16, span * 0.1, '#a8bf72', 0.14);
+    patch(midX - spanX * 0.18, midZ - spanZ * 0.08, Math.max(1, spanX * 0.22), Math.max(1, spanZ * 0.16), '#d9c57a', 0.16); // sunlight
+    patch(midX + spanX * 0.16, midZ + spanZ * 0.12, Math.max(1, spanX * 0.18), Math.max(1, spanZ * 0.13), '#91b06a', 0.22);
+    patch(midX - spanX * 0.24, midZ + spanZ * 0.18, Math.max(1, spanX * 0.14), Math.max(1, spanZ * 0.1), '#6f9452', 0.18);
+    patch(midX + spanX * 0.05, midZ - spanZ * 0.24, Math.max(1, spanX * 0.16), Math.max(1, spanZ * 0.1), '#a8bf72', 0.14);
+    renderCtx.restore();
 
     // subtle grid (kept light so the acreage reads as space, not a blueprint)
     renderCtx.strokeStyle = 'rgba(23,57,45,0.05)';
@@ -148,82 +296,84 @@ export function createRenderer(canvas) {
 
     // Adaptive pond near-left, away from rails/operational entrance (track origin is near center).
     // Long axis scales with world but is capped to ~45m for readability.
-    const pondCx = minX + span * 0.28;
-    const pondCz = midZ + span * 0.06;
-    const rx = Math.min(22.5, Math.max(7, span * 0.22)); // length up to ~45m
-    const rz = Math.max(4.2, rx * 0.48);
-    const shore = (a, extraR = 0, extraZ = 0) => {
-      const wob = 1
-        + Math.sin(a * 2.2) * 0.08
-        + Math.sin(a * 5.1 + 0.7) * 0.035
-        + Math.cos(a * 3.4 + 1.1) * 0.04;
-      return {
-        x: pondCx + Math.cos(a) * (rx + extraR) * wob,
-        z: pondCz + Math.sin(a) * (rz + extraR * 0.55) * wob + extraZ,
-      };
-    };
-    // sandy bank underlay
-    renderCtx.beginPath();
-    for (let i = 0; i <= 72; i++) {
-      const a = (i / 72) * Math.PI * 2;
-      const w = shore(a, 1.1, 0.15);
-      const p = project(w.x, w.z, 0.04);
-      if (i === 0) renderCtx.moveTo(p.x, p.y); else renderCtx.lineTo(p.x, p.y);
-    }
-    renderCtx.closePath();
-    renderCtx.fillStyle = '#d8caa0';
-    renderCtx.fill();
-    // water
-    renderCtx.beginPath();
-    for (let i = 0; i <= 72; i++) {
-      const a = (i / 72) * Math.PI * 2;
-      const w = shore(a, 0, 0);
-      const p = project(w.x, w.z, 0.08);
-      if (i === 0) renderCtx.moveTo(p.x, p.y); else renderCtx.lineTo(p.x, p.y);
-    }
-    renderCtx.closePath();
-    renderCtx.fillStyle = '#3f86a6';
-    renderCtx.fill();
-    renderCtx.strokeStyle = '#2d6f8d';
-    renderCtx.lineWidth = Math.max(1, 1.2 * dpr);
-    renderCtx.stroke();
-    // shoreline highlight on near side
-    renderCtx.beginPath();
-    for (let i = 32; i <= 72; i++) {
-      const a = (i / 72) * Math.PI * 2;
-      const w = shore(a, 0.45, 0.1);
-      const p = project(w.x, w.z, 0.06);
-      if (i === 32) renderCtx.moveTo(p.x, p.y); else renderCtx.lineTo(p.x, p.y);
-    }
-    renderCtx.strokeStyle = 'rgba(246,236,210,0.9)';
-    renderCtx.lineWidth = Math.max(1.5, 2.2 * dpr);
-    renderCtx.stroke();
-    // ripples
-    renderCtx.strokeStyle = 'rgba(244,247,248,0.22)';
-    renderCtx.lineWidth = Math.max(1, dpr);
-    for (let r = 1; r <= 3; r++) {
+    // Constrain to independent ground extents so a narrow axis cannot overflow.
+    // The bank must also keep clear of the track ribbon and facility footprints;
+    // candidates are tried deterministically and the pond shrinks or is omitted
+    // only when no clear spot exists.
+    let baseRx = Math.min(22.5, Math.max(7, spanX * 0.22)); // length up to ~45m
+    let baseRz = Math.max(4.2, baseRx * 0.48);
+    baseRx = Math.min(baseRx, Math.max(1, spanX * 0.45 - 1));
+    baseRz = Math.min(baseRz, Math.max(1, spanZ * 0.45 - 1));
+    baseRx = Math.max(1, baseRx);
+    baseRz = Math.max(1, baseRz);
+    const pond = placePond(bounds, baseRx, baseRz, obstacles);
+    if (pond) {
+      const { cx: pondCx, cz: pondCz, rx, rz } = pond;
+      const shore = (a, extraR = 0, extraZ = 0) => pondShorePoint(pondCx, pondCz, rx, rz, a, extraR, extraZ);
+      // sandy bank underlay
       renderCtx.beginPath();
-      for (let i = 0; i <= 36; i++) {
-        const a = (i / 36) * Math.PI * 2;
-        const w = shore(a, -(rx * (0.22 * r)), 0);
-        const p = project(w.x, w.z, 0.09);
+      for (let i = 0; i <= 72; i++) {
+        const a = (i / 72) * Math.PI * 2;
+        const w = shore(a, 1.1, 0.15);
+        const p = project(w.x, w.z, 0.04);
         if (i === 0) renderCtx.moveTo(p.x, p.y); else renderCtx.lineTo(p.x, p.y);
       }
       renderCtx.closePath();
+      renderCtx.fillStyle = '#d8caa0';
+      renderCtx.fill();
+      // water
+      renderCtx.beginPath();
+      for (let i = 0; i <= 72; i++) {
+        const a = (i / 72) * Math.PI * 2;
+        const w = shore(a, 0, 0);
+        const p = project(w.x, w.z, 0.08);
+        if (i === 0) renderCtx.moveTo(p.x, p.y); else renderCtx.lineTo(p.x, p.y);
+      }
+      renderCtx.closePath();
+      renderCtx.fillStyle = '#3f86a6';
+      renderCtx.fill();
+      renderCtx.strokeStyle = '#2d6f8d';
+      renderCtx.lineWidth = Math.max(1, 1.2 * dpr);
       renderCtx.stroke();
+      // shoreline highlight on near side
+      renderCtx.beginPath();
+      for (let i = 32; i <= 72; i++) {
+        const a = (i / 72) * Math.PI * 2;
+        const w = shore(a, 0.45, 0.1);
+        const p = project(w.x, w.z, 0.06);
+        if (i === 32) renderCtx.moveTo(p.x, p.y); else renderCtx.lineTo(p.x, p.y);
+      }
+      renderCtx.strokeStyle = 'rgba(246,236,210,0.9)';
+      renderCtx.lineWidth = Math.max(1.5, 2.2 * dpr);
+      renderCtx.stroke();
+      // ripples
+      renderCtx.strokeStyle = 'rgba(244,247,248,0.22)';
+      renderCtx.lineWidth = Math.max(1, dpr);
+      for (let r = 1; r <= 3; r++) {
+        renderCtx.beginPath();
+        for (let i = 0; i <= 36; i++) {
+          const a = (i / 36) * Math.PI * 2;
+          const w = shore(a, -(rx * (0.22 * r)), 0);
+          const p = project(w.x, w.z, 0.09);
+          if (i === 0) renderCtx.moveTo(p.x, p.y); else renderCtx.lineTo(p.x, p.y);
+        }
+        renderCtx.closePath();
+        renderCtx.stroke();
+      }
     }
 
     // Planted copses scattered across acreage (spaced, varied 5–12m silhouettes).
     const copses = [
-      [minX + span * 0.12, minZ + span * 0.18],
-      [minX + span * 0.44, minZ + span * 0.14],
-      [maxX - span * 0.16, minZ + span * 0.26],
-      [maxX - span * 0.12, midZ + span * 0.05],
-      [minX + span * 0.16, maxZ - span * 0.18],
-      [midX + span * 0.18, maxZ - span * 0.14],
-      [midX - span * 0.05, minZ + span * 0.38],
-      [maxX - span * 0.34, maxZ - span * 0.28],
+      [minX + spanX * 0.12, minZ + spanZ * 0.18],
+      [minX + spanX * 0.44, minZ + spanZ * 0.14],
+      [maxX - spanX * 0.16, minZ + spanZ * 0.26],
+      [maxX - spanX * 0.12, midZ + spanZ * 0.05],
+      [minX + spanX * 0.16, maxZ - spanZ * 0.18],
+      [midX + spanX * 0.18, maxZ - spanZ * 0.14],
+      [midX - spanX * 0.05, minZ + spanZ * 0.38],
+      [maxX - spanX * 0.34, maxZ - spanZ * 0.28],
     ];
+    const trees = [];
     let ti = 0;
     for (let ci = 0; ci < copses.length; ci++) {
       const [gx, gz] = copses[ci];
@@ -231,19 +381,26 @@ export function createRenderer(canvas) {
       for (let t = 0; t < count; t++) {
         const a = (t / count) * Math.PI * 2 + ci * 1.1;
         const r = 2.2 + (t % 3) * 1.8;
-        const wx = gx + Math.cos(a) * r;
-        const wz = gz + Math.sin(a) * r * 0.72;
+        let wx = gx + Math.cos(a) * r;
+        let wz = gz + Math.sin(a) * r * 0.72;
+        // constrain tree bases to ground extents
+        wx = Math.min(Math.max(wx, minX + 0.5), maxX - 0.5);
+        wz = Math.min(Math.max(wz, minZ + 0.5), maxZ - 0.5);
         // keep clear of pond center area
-        const dx = wx - pondCx;
-        const dz = wz - pondCz;
-        if ((dx * dx) / ((rx + 3) * (rx + 3)) + (dz * dz) / ((rz + 2.5) * (rz + 2.5)) < 1) continue;
+        if (pond) {
+          const dx = wx - pond.cx;
+          const dz = wz - pond.cz;
+          if ((dx * dx) / ((pond.rx + 3) * (pond.rx + 3)) + (dz * dz) / ((pond.rz + 2.5) * (pond.rz + 2.5)) < 1) continue;
+        }
         // keep a loose clearing around ride core
-        if (Math.abs(wx - midX) < span * 0.16 && Math.abs(wz - midZ) < span * 0.16) continue;
+        if (Math.abs(wx - midX) < spanX * 0.16 && Math.abs(wz - midZ) < spanZ * 0.16) continue;
         const heightM = 5 + ((ti * 1.7 + ci * 2.3) % 7); // 5..12m
+        trees.push({ x: wx, z: wz, height: heightM });
         drawTree(wx, wz, heightM, dpr, ti);
         ti++;
       }
     }
+    return { trees, pond, patches, spanX, spanZ };
   }
 
   function drawTree(wx, wz, heightM, dpr, seed = 0) {
@@ -507,12 +664,16 @@ export function createRenderer(canvas) {
     const { width, height, dpr, size } = resize();
     renderCtx = ctx;
     lastSize = size;
-    const samples = Array.isArray(view?.samples) ? view.samples : [];
+    const samples = Array.isArray(view?.samples) ? view.samples : EMPTY_SAMPLES;
     const facilities = Array.isArray(view?.park?.facilities) ? view.park.facilities : [];
     const bounds = fit(samples, facilities, width, height);
-    const key = `${size}|${transform.scale.toFixed(3)}|${transform.cx.toFixed(1)}|${transform.cy.toFixed(1)}|${facilities.map((f) => f.type + f.x + f.z).join(',')}|${samples.length}`;
-    if (key !== staticKey || !staticCanvas || staticCanvas.width !== width || staticCanvas.height !== height) {
+    lastBounds = bounds;
+    const key = `${size}|${transform.scale.toFixed(3)}|${transform.cx.toFixed(1)}|${transform.cy.toFixed(1)}|${facilities.map((f) => f.type + f.x + f.z).join(',')}`;
+    let scenery = lastScenery;
+    if (samples !== staticSamples || key !== staticKey || !staticCanvas
+      || staticCanvas.width !== width || staticCanvas.height !== height) {
       staticKey = key;
+      staticSamples = samples;
       if (!staticCanvas || staticCanvas.width !== width || staticCanvas.height !== height) {
         staticCanvas = (typeof document !== 'undefined') ? document.createElement('canvas') : canvas;
         staticCanvas.width = width; staticCanvas.height = height;
@@ -520,13 +681,15 @@ export function createRenderer(canvas) {
       }
       if (staticCtx) {
         staticCtx.clearRect(0, 0, width, height);
-        drawStaticTo(staticCtx, bounds, facilities, dpr);
+        scenery = drawStaticTo(staticCtx, bounds, facilities, samples, dpr);
+        lastScenery = scenery;
       }
     }
     renderCtx.clearRect(0, 0, width, height);
     if (staticCanvas && staticCtx) renderCtx.drawImage(staticCanvas, 0, 0);
     drawGuests(view?.park?.guests, facilities, bounds, dpr);
     drawRide(view || {}, samples, dpr);
+    return { bounds, scenery };
   }
 
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
@@ -549,6 +712,8 @@ export function createRenderer(canvas) {
       const dz = (sy - transform.cy) / (ISO_Y * transform.scale);
       return { x: (dx + dz) / 2, z: (dz - dx) / 2 };
     },
+    get bounds() { return lastBounds; },
+    get scenery() { return lastScenery; },
     destroy() { ro?.disconnect(); lastView = null; },
   };
 }
