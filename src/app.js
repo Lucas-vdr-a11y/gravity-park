@@ -46,6 +46,8 @@ const state = {
   sharedImport: false,
   paidTrack: [...STARTER_TRACK],
   lastShareLink: null,
+  cameraDrag: null,
+  suppressCanvasClick: false,
 };
 
 const ui = {
@@ -1340,8 +1342,8 @@ function handleAction(action, button) {
     case 'open': operateRide(); break;
     case 'next-day': doAdvanceDay(); break;
     case 'maintain': doMaintain(); break;
-    case 'zoom-in': state.renderer?.zoom(1); renderScene(true); break;
-    case 'zoom-out': state.renderer?.zoom(-1); renderScene(true); break;
+    case 'zoom-in': zoomToFocus(1); break;
+    case 'zoom-out': zoomToFocus(-1); break;
     case 'zoom-reset': state.renderer?.reset(); renderScene(true); break;
     case 'pause': toggleAnim(); break;
     case 'close-help': closeHelp(); break;
@@ -1439,48 +1441,133 @@ function cancelFacilityPlacement() {
   status('Facility placement cancelled.');
 }
 
-function onCanvasClick(event) {
-  if (!state.renderer || state.mode !== 'park' || !state.facilityType) return;
-  const point = state.renderer.pick(event.clientX, event.clientY);
-  if (point) placeFacilityAt(Math.round(point.x), Math.round(point.z));
-}
+const CAMERA_DRAG_THRESHOLD = 6;
 
-function onCanvasMove(event) {
-  if (!state.renderer) return;
-  const point = state.renderer.pick(event.clientX, event.clientY);
+function updateHoverFromEvent(event) {
+  const point = state.renderer?.pick(event.clientX, event.clientY);
   if (!point) return;
-  const before = `${Math.round(state.hoverGrid.x)},${Math.round(state.hoverGrid.z)}`;
+  const before = cursorTile();
   state.hoverGrid = { x: point.x, z: point.z };
-  const after = `${Math.round(state.hoverGrid.x)},${Math.round(state.hoverGrid.z)}`;
-  if (before === after) return;
-  if (placementActive()) {
+  const after = cursorTile();
+  if (placementActive() && (before.x !== after.x || before.z !== after.z)) {
     syncPlacementFeedback();
     renderScene();
   }
 }
 
-function onCanvasKey(event) {
+function onCanvasClick(event) {
+  if (state.suppressCanvasClick) {
+    state.suppressCanvasClick = false;
+    return;
+  }
   if (!placementActive()) return;
-  const arrows = {
-    ArrowLeft: [-1, 0],
-    ArrowRight: [1, 0],
-    ArrowUp: [0, -1],
-    ArrowDown: [0, 1],
-  }[event.key];
-  if (arrows) {
-    event.preventDefault();
-    moveCursorTile(arrows[0], arrows[1]);
+  const point = state.renderer?.pick(event.clientX, event.clientY);
+  if (point) placeFacilityAt(Math.round(point.x), Math.round(point.z));
+}
+
+function onCanvasPointerDown(event) {
+  if (!state.renderer || event.button !== 0 || !event.isPrimary) return;
+  state.suppressCanvasClick = false;
+  // Leave scrolling and taps to the browser on touch screens.
+  if (event.pointerType === 'touch') return;
+  state.cameraDrag = {
+    pointerId: event.pointerId,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    lastClientX: event.clientX,
+    lastClientY: event.clientY,
+    dragging: false,
+  };
+  updateHoverFromEvent(event);
+}
+
+function onCanvasPointerMove(event) {
+  const drag = state.cameraDrag;
+  if (!drag || event.pointerId !== drag.pointerId) {
+    updateHoverFromEvent(event);
     return;
   }
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    cancelFacilityPlacement();
+  if (!drag.dragging) {
+    const distance = Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY);
+    if (distance < CAMERA_DRAG_THRESHOLD) return;
+    drag.dragging = true;
+    state.canvas.classList.add('is-panning');
+    try {
+      state.canvas.setPointerCapture(event.pointerId);
+    } catch {}
+  }
+  const dpr = window.devicePixelRatio || 1;
+  state.renderer.panBy((event.clientX - drag.lastClientX) * dpr, (event.clientY - drag.lastClientY) * dpr);
+  drag.lastClientX = event.clientX;
+  drag.lastClientY = event.clientY;
+  renderScene(true);
+  event.preventDefault();
+}
+
+function endCanvasPointer(event) {
+  const drag = state.cameraDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  state.cameraDrag = null;
+  state.canvas.classList.remove('is-panning');
+  state.suppressCanvasClick = drag.dragging;
+  if (drag.dragging && event.type === 'pointerup') updateHoverFromEvent(event);
+  try {
+    if (state.canvas.hasPointerCapture(event.pointerId)) state.canvas.releasePointerCapture(event.pointerId);
+  } catch {}
+}
+
+function zoomToFocus(delta) {
+  const renderer = state.renderer;
+  if (!renderer) return;
+  const focus = renderer.projectWorld(state.hoverGrid.x, state.hoverGrid.z);
+  renderer.zoomAt(delta, focus.x, focus.y);
+  renderScene(true);
+}
+
+const CANVAS_ARROW_MOVES = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+function onCanvasKey(event) {
+  const arrows = CANVAS_ARROW_MOVES[event.key];
+  if (placementActive()) {
+    if (arrows) {
+      event.preventDefault();
+      moveCursorTile(arrows[0], arrows[1]);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelFacilityPlacement();
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      const tile = cursorTile();
+      placeFacilityAt(tile.x, tile.z);
+      return;
+    }
+  }
+  if (!state.renderer) return;
+  const key = event.key.toLowerCase();
+  if (key === '+' || key === '=' || key === 'f') {
+    zoomToFocus(1);
+  } else if (key === '-' || key === '_') {
+    zoomToFocus(-1);
+  } else if (key === '0') {
+    state.renderer.reset();
+    renderScene(true);
+  } else if (arrows) {
+    const panStep = (event.shiftKey ? 160 : 80) * (window.devicePixelRatio || 1);
+    state.renderer.panBy(-arrows[0] * panStep, -arrows[1] * panStep);
+    renderScene(true);
+  } else {
     return;
   }
-  if ((event.key === 'Enter' || event.key === ' ')) {
-    event.preventDefault();
-    placeFacilityAt(Math.round(state.hoverGrid.x), Math.round(state.hoverGrid.z));
-  }
+  event.preventDefault();
 }
 
 function onChartKey(event) {
@@ -1602,8 +1689,11 @@ function wireControls() {
 
   if (state.canvas) {
     state.canvas.addEventListener('click', onCanvasClick);
-    state.canvas.addEventListener('pointermove', onCanvasMove);
-    state.canvas.addEventListener('mousemove', onCanvasMove);
+    state.canvas.addEventListener('pointerdown', onCanvasPointerDown);
+    state.canvas.addEventListener('pointermove', onCanvasPointerMove);
+    state.canvas.addEventListener('pointerup', endCanvasPointer);
+    state.canvas.addEventListener('pointercancel', endCanvasPointer);
+    state.canvas.addEventListener('lostpointercapture', endCanvasPointer);
     state.canvas.addEventListener('keydown', onCanvasKey);
   }
 

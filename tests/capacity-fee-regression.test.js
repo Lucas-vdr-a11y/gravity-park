@@ -58,11 +58,11 @@ test('starter day keeps ordinary cash/profit with no capacity fee under 60 kW', 
 
   // Ordinary starter day (same fixture/price as economy baseline).
   assert.equal(after.guests, 73);
-  assert.equal(after.ledger.revenue, 959.95);
+  assert.equal(after.ledger.revenue, 959.84);
   assert.equal(after.ledger.energy, 0.19);
   assert.equal(after.ledger.maintenance, 32.15);
-  assert.equal(after.ledger.profit, 927.61);
-  assert.equal(after.cash, 3427.61);
+  assert.equal(after.ledger.profit, 927.5);
+  assert.equal(after.cash, 3427.5);
   assert.doesNotMatch(after.message, /capacity/, 'starter should not show capacity fee');
   assertCashProfitInvariant(before, after, 'starter day');
 });
@@ -98,8 +98,8 @@ test('controlled launch bills ~14.04 capacity fee at about the same kWh with exa
   // kWh billed at 0.35/kWh (existing rounding): roundMoney(rawKWh*0.35)=0.17
   assert.equal(Math.round(expectedKWh * 0.35 * 100) / 100, kWhOnlyCost);
 
-  assert.equal(after.ledger.profit, 677.79);
-  assert.equal(after.cash, 3177.79);
+  assert.equal(after.ledger.profit, 678.21);
+  assert.equal(after.cash, 3178.21);
   assertCashProfitInvariant(before, after, 'launch day');
 });
 

@@ -265,25 +265,25 @@
       <!-- Centre: hero park view -->
       <section class="stage" aria-labelledby="viewport-title">
         <div id="park-view" class="viewport park-view" data-view="park">
-          <canvas id="park-canvas" class="viewport__canvas" aria-label="Isometric park model. Click to place an amenity or select a track piece.">Your browser cannot draw the park model.</canvas>
+          <canvas id="park-canvas" class="viewport__canvas" aria-label="Isometric park model. Drag to pan. Click to place an amenity. Use +, -, 0, arrow keys, or F to inspect.">Your browser cannot draw the park model.</canvas>
           <div class="viewport__overlay">
             <div class="viewport__heading">
               <p class="viewport__eyebrow">Isometric model</p>
               <h2 class="viewport__title" id="viewport-title">Park overview</h2>
             </div>
             <div class="viewport__controls" role="group" aria-label="Camera controls">
-              <button class="btn btn--icon" type="button" data-action="zoom-in" aria-label="Zoom in" title="Zoom in">
+              <button class="btn btn--icon" type="button" data-action="zoom-in" aria-label="Zoom in" title="Zoom in (+)">
                 <svg class="icon" aria-hidden="true"><use href="#icon-zoom-in"></use></svg><span class="sr-only">Zoom in</span>
               </button>
-              <button class="btn btn--icon" type="button" data-action="zoom-out" aria-label="Zoom out" title="Zoom out">
+              <button class="btn btn--icon" type="button" data-action="zoom-out" aria-label="Zoom out" title="Zoom out (-)">
                 <svg class="icon" aria-hidden="true"><use href="#icon-zoom-out"></use></svg><span class="sr-only">Zoom out</span>
               </button>
-              <button class="btn btn--icon" type="button" data-action="zoom-reset" aria-label="Reset camera" title="Reset camera">
-                <svg class="icon" aria-hidden="true"><use href="#icon-zoom-reset"></use></svg><span class="sr-only">Reset camera</span>
+              <button class="btn btn--icon" type="button" data-action="zoom-reset" aria-label="Reset view" title="Reset view (0)">
+                <svg class="icon" aria-hidden="true"><use href="#icon-zoom-reset"></use></svg><span class="sr-only">Reset view</span>
               </button>
             </div>
           </div>
-          <p class="viewport__hint" aria-hidden="true">Click the model to place an amenity or select a piece · SI units throughout</p>
+          <p class="viewport__hint" aria-hidden="true">Drag to pan · click place/select · +/− zoom · 0 reset · arrows pan · SI units</p>
         </div>
       </section>
 

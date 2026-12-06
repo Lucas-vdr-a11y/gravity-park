@@ -135,8 +135,9 @@ function placePond(bounds, baseRx, baseRz, obstacles) {
 export function createRenderer(canvas) {
   let ctx = typeof canvas?.getContext === 'function' ? canvas.getContext('2d') : null;
   let renderCtx = ctx;
-  let zoomLevel = 1;
+  const cam = { zoom: 1, panX: 0, panY: 0 };
   let transform = { cx: 0, cy: 0, scale: 8 };
+  let base = { cx: 0, cy: 0, scale: 8, minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
   let lastView = null;
   let lastSize = '';
   let staticKey = '';
@@ -150,6 +151,13 @@ export function createRenderer(canvas) {
   let crowdCellCounts = null;
   let crowdCohortCounts = null;
   let crowdBufCells = 0;
+  // Reusable typed scratch for the post-ride presence marks (one per occupied cell).
+  let crowdMarkCells = null;
+  let crowdMarkCohorts = null;
+  let crowdMarkCount = 0;
+  let crowdMarkCols = 0;
+  let crowdMarkCellW = 6;
+  let crowdMarkCellH = 6;
 
   const project = (x, z, y = 0) => ({
     x: transform.cx + (x - z) * ISO_X * transform.scale,
@@ -209,13 +217,47 @@ export function createRenderer(canvas) {
     const scale = Math.min(
       width / (Math.max(10, (pxMax - pxMin) * pad)),
       height / (Math.max(8, (pyMax - pyMin) * pad)),
-    ) * zoomLevel;
-    transform = {
+    );
+    const nextBase = {
       cx: width / 2 - ((pxMin + pxMax) / 2) * scale,
       cy: height / 2 - ((pyMin + pyMax) / 2) * scale + Math.max(10, height * 0.035),
       scale,
+      minX, maxX, minZ, maxZ, width, height,
     };
+    const baseChanged = !base
+      || Math.abs(nextBase.cx - base.cx) > 0.01
+      || Math.abs(nextBase.cy - base.cy) > 0.01
+      || Math.abs(nextBase.scale - base.scale) > 0.0001
+      || nextBase.minX !== base.minX || nextBase.maxX !== base.maxX
+      || nextBase.minZ !== base.minZ || nextBase.maxZ !== base.maxZ;
+    const hadCamera = cam.zoom !== 1 || cam.panX !== 0 || cam.panY !== 0;
+    if (baseChanged && hadCamera) {
+      // Preserve the world point currently at the viewport center across content-bounds
+      // changes (e.g. adding/removing track parts) so the camera target stays coherent.
+      const point = screenToWorld(base.width / 2, base.height / 2);
+      base = nextBase;
+      applyCamera();
+      keepPointAt(point, width / 2, height / 2);
+    } else {
+      base = nextBase;
+      applyCamera();
+      if (hadCamera) clampPan();
+    }
     return { minX, maxX, minZ, maxZ, midX: (minX + maxX) / 2, midZ: (minZ + maxZ) / 2, maxY, contentSpan };
+  }
+
+  function applyCamera() {
+    transform = {
+      cx: base.cx + cam.panX,
+      cy: base.cy + cam.panY,
+      scale: base.scale * cam.zoom,
+    };
+  }
+
+  function screenToWorld(sx, sy) {
+    const dx = (sx - transform.cx) / (ISO_X * transform.scale);
+    const dz = (sy - transform.cy) / (ISO_Y * transform.scale);
+    return { x: (dx + dz) / 2, z: (dz - dx) / 2 };
   }
 
   function poly(coords, fill, stroke, lineWidth) {
@@ -692,6 +734,7 @@ export function createRenderer(canvas) {
       paintedCells: 0,
       heroAgents: 0,
     };
+    crowdMarkCount = 0;
     if (!crowd || crowdCount <= 0) return stats;
 
     // Aggregate into fixed screen-space bins (6px cells): one blended cell per
@@ -703,9 +746,14 @@ export function createRenderer(canvas) {
     const cols = Math.max(1, Math.ceil(width / cellW));
     const rows = Math.max(1, Math.ceil(height / cellH));
     const cells = cols * rows;
+    crowdMarkCols = cols;
+    crowdMarkCellW = cellW;
+    crowdMarkCellH = cellH;
     if (!crowdCellCounts || crowdBufCells !== cells) {
       crowdCellCounts = new Uint16Array(cells);
       crowdCohortCounts = new Uint16Array(cells * 4);
+      crowdMarkCells = new Uint32Array(cells);
+      crowdMarkCohorts = new Uint8Array(cells);
       crowdBufCells = cells;
     } else {
       crowdCellCounts.fill(0);
@@ -754,6 +802,10 @@ export function createRenderer(canvas) {
       renderCtx.fillStyle = COHORT_COLORS[best];
       renderCtx.fillRect(col * cellW, row * cellH, cellW, cellH);
       stats.paintedCells++;
+      // Record for the post-ride presence pass (O(occupied cells), no recount).
+      crowdMarkCells[crowdMarkCount] = cell;
+      crowdMarkCohorts[crowdMarkCount] = best;
+      crowdMarkCount++;
     }
     renderCtx.globalAlpha = 1;
     renderCtx.restore();
@@ -774,6 +826,36 @@ export function createRenderer(canvas) {
     }
     stats.heroAgents = hero;
     return stats;
+  }
+
+  function drawCrowdPresenceMarks(dpr) {
+    // One small fully opaque cohort-color presence mark with slim paper halo per
+    // occupied cell, drawn above the ride so visitors stay readable at fit.
+    // Reuses typed scratch filled during the density pass; O(occupied cells).
+    if (crowdMarkCount <= 0) return;
+    const cols = crowdMarkCols;
+    const cellW = crowdMarkCellW;
+    const cellH = crowdMarkCellH;
+    const core = Math.max(1, Math.round(2 * dpr));
+    const halo = Math.max(1, Math.round(1 * dpr));
+    const size = core + halo * 2;
+    const offsetX = ((cellW - core) / 2) | 0;
+    const offsetY = ((cellH - core) / 2) | 0;
+    renderCtx.save();
+    renderCtx.globalAlpha = 1;
+    for (let i = 0; i < crowdMarkCount; i++) {
+      const cell = crowdMarkCells[i];
+      const col = cell % cols;
+      const row = (cell / cols) | 0;
+      const x = col * cellW + offsetX;
+      const y = row * cellH + offsetY;
+      // Slim paper halo keeps the mark readable over dark track without a blur.
+      renderCtx.fillStyle = '#f4f0e4';
+      renderCtx.fillRect(x - halo, y - halo, size, size);
+      renderCtx.fillStyle = COHORT_COLORS[crowdMarkCohorts[i] & 3];
+      renderCtx.fillRect(x, y, core, core);
+    }
+    renderCtx.restore();
   }
 
   function draw(view) {
@@ -832,6 +914,7 @@ export function createRenderer(canvas) {
     if (staticCanvas && staticCtx) renderCtx.drawImage(staticCanvas, 0, 0);
     const crowdStats = drawCrowd(crowd, width, height, dpr);
     drawRide(view || {}, samples, dpr);
+    drawCrowdPresenceMarks(dpr);
     drawPlacementCursor(view || {}, dpr);
     // Report agents actually contributed to visible bins (not the full population).
     const renderedAgents = crowdStats.renderedAgents | 0;
@@ -866,6 +949,43 @@ export function createRenderer(canvas) {
   }) : null;
   ro?.observe(canvas);
 
+  function clampPan() {
+    const width = canvas.width || 1;
+    const height = canvas.height || 1;
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const margin = Math.min(32 * dpr, width * 0.1, height * 0.1);
+    const { minX, maxX, minZ, maxZ, cx, cy } = base;
+    const scale = transform.scale;
+    const minScreenX = cx + (minX - maxZ) * ISO_X * scale;
+    const maxScreenX = cx + (maxX - minZ) * ISO_X * scale;
+    const minScreenY = cy + (minX + minZ) * ISO_Y * scale;
+    const maxScreenY = cy + (maxX + maxZ) * ISO_Y * scale;
+    cam.panX = Math.min(width - margin - minScreenX, Math.max(margin - maxScreenX, cam.panX));
+    cam.panY = Math.min(height - margin - minScreenY, Math.max(margin - maxScreenY, cam.panY));
+    applyCamera();
+  }
+
+  function keepPointAt(point, sx, sy) {
+    const shifted = project(point.x, point.z);
+    cam.panX += sx - shifted.x;
+    cam.panY += sy - shifted.y;
+    clampPan();
+  }
+
+  function zoomAt(delta, clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const sx = (clientX - rect.left) * dpr;
+    const sy = (clientY - rect.top) * dpr;
+    const point = screenToWorld(sx, sy);
+    const next = Math.max(0.45, Math.min(6, cam.zoom * (delta > 0 ? 1.2 : 1 / 1.2)));
+    if (next === cam.zoom) return false;
+    cam.zoom = next;
+    applyCamera();
+    keepPointAt(point, sx, sy);
+    return true;
+  }
+
   const renderer = {
     renderedAgents: 0,
     projectedAgents: 0,
@@ -877,16 +997,29 @@ export function createRenderer(canvas) {
     occupiedCells: 0,
     heroAgents: 0,
     draw,
-    zoom(delta) { zoomLevel = Math.max(0.45, Math.min(3.5, zoomLevel * (delta > 0 ? 1.2 : 1 / 1.2))); },
-    reset() { zoomLevel = 1; },
+    zoom(delta) { return zoomAt(delta, canvas.getBoundingClientRect().left + canvas.getBoundingClientRect().width / 2, canvas.getBoundingClientRect().top + canvas.getBoundingClientRect().height / 2); },
+    zoomAt,
+    panBy(dx, dy) {
+      cam.panX += dx;
+      cam.panY += dy;
+      clampPan();
+      return true;
+    },
+    reset() { cam.zoom = 1; cam.panX = 0; cam.panY = 0; applyCamera(); return true; },
+    getCamera() { return { zoom: cam.zoom, panX: cam.panX, panY: cam.panY, baseScale: base.scale, scale: transform.scale }; },
+    getTransform() { return { ...transform }; },
+    projectWorld(x, z, y = 0) {
+      const p = project(x, z, y);
+      const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+      const rect = canvas.getBoundingClientRect();
+      return { x: rect.left + p.x / dpr, y: rect.top + p.y / dpr, px: p.x, py: p.y };
+    },
     pick(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
       const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
       const sx = (clientX - rect.left) * dpr;
       const sy = (clientY - rect.top) * dpr;
-      const dx = (sx - transform.cx) / (ISO_X * transform.scale);
-      const dz = (sy - transform.cy) / (ISO_Y * transform.scale);
-      return { x: (dx + dz) / 2, z: (dz - dx) / 2 };
+      return screenToWorld(sx, sy);
     },
     get bounds() { return lastBounds; },
     get scenery() { return lastScenery; },
