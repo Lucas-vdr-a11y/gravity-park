@@ -883,6 +883,19 @@ button[disabled] {
   border-color: #1f5f56;
 }
 
+.palette__grid > button[data-facility="demolish"]::before {
+  border-color: var(--vermilion);
+  border-radius: 4px;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.palette__grid > button[data-facility="demolish"][aria-selected="true"],
+.palette__grid > button[data-facility="demolish"].selected,
+.palette__grid > button[data-facility="demolish"].is-selected {
+  background: linear-gradient(180deg, #b8432a, var(--vermilion));
+  border-color: #a83a25;
+}
+
 /* Timeline */
 .timeline {
   min-height: 0;

@@ -1019,15 +1019,17 @@ async function main() {
         turnCount: turnIds.filter((id) => partIds.includes(id)).length,
         iconsOk,
         facilities: document.querySelectorAll('[data-facility]').length,
+        demolishExists: !!document.querySelector('[data-facility="demolish"]'),
         timelineSteps: document.querySelectorAll('#timeline li').length,
         status: (document.getElementById('status')?.textContent || '').trim(),
       };
     });
+    const hasDemolish = boot.demolishExists === true;
     record(
       'app boots and exposes interactive controls',
-      'app loads, initializes window.__gravityPark, renders the complete 11-piece palette (9 core pieces plus left/right turns with icons), timeline, facility palette and action buttons',
-      `hasState=${boot.hasState} canvas=${boot.hasCanvas} telemetry=${boot.hasTelemetry} parts=${boot.parts} (core=${boot.coreCount}/9 turns=${boot.turnCount}/2 icons=${boot.iconsOk}) facilities=${boot.facilities} timeline=${boot.timelineSteps} ids=${boot.partIds.join(',')} status="${boot.status}"`,
-      boot.hasState && boot.hasCanvas && boot.hasTelemetry && boot.hasTest && boot.hasUndo && boot.hasRedo && boot.hasShare && boot.hasOpen && boot.hasNextDay && boot.parts === 11 && boot.coreCount === 9 && boot.turnCount === 2 && boot.iconsOk && boot.facilities === 3,
+      'app loads, initializes window.__gravityPark, renders the complete 11-piece palette (9 core pieces plus left/right turns with icons), timeline, 3 facility tools plus Demolish, and action buttons',
+      `hasState=${boot.hasState} canvas=${boot.hasCanvas} telemetry=${boot.hasTelemetry} parts=${boot.parts} (core=${boot.coreCount}/9 turns=${boot.turnCount}/2 icons=${boot.iconsOk}) facilities=${boot.facilities} demolish=${hasDemolish} timeline=${boot.timelineSteps} ids=${boot.partIds.join(',')} status="${boot.status}"`,
+      boot.hasState && boot.hasCanvas && boot.hasTelemetry && boot.hasTest && boot.hasUndo && boot.hasRedo && boot.hasShare && boot.hasOpen && boot.hasNextDay && boot.parts === 11 && boot.coreCount === 9 && boot.turnCount === 2 && boot.iconsOk && boot.facilities === 4 && hasDemolish,
       `pageErrors=${JSON.stringify(pageErrors.slice(0, 5))}`
     );
     if (!boot.hasState) throw new Error('app did not boot; aborting dependent checks');
@@ -1863,6 +1865,233 @@ async function main() {
         kbReload.cash === kbPlaced.cash && kbReload.facilities === kbPlaced.facilities
     );
 
+    // --- demolition tool: keyboard place, demolish, salvage, protection, persistence ---
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    await setViewport(1366, 900);
+    const demoBaseline = await snap();
+
+    // Place a Path by trusted keyboard for exactly €10 (reuse keyboard flow).
+    await evFn(() => document.querySelector('[data-facility="path"]')?.focus());
+    await pressEnter();
+    await sleep(250);
+    const demoNav = await evFn(() => {
+      const s = window.__gravityPark;
+      const facs = (s.park && s.park.facilities) || [];
+      const occupied = new Set(facs.map((f) => `${f.x},${f.z}`));
+      const typeAt = new Map(facs.map((f) => [`${f.x},${f.z}`, f.type]));
+      const connected = new Set();
+      const queue = [];
+      if (typeAt.get('0,0') === 'path') { connected.add('0,0'); queue.push([0, 0]); }
+      while (queue.length) {
+        const [x, z] = queue.shift();
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const k = `${x + dx},${z + dz}`;
+          if (typeAt.get(k) === 'path' && !connected.has(k)) { connected.add(k); queue.push([x + dx, z + dz]); }
+        }
+      }
+      const hx = Math.round(s.hoverGrid.x), hz = Math.round(s.hoverGrid.z);
+      let best = null, bestScore = Infinity;
+      for (const k of connected) {
+        const [x, z] = k.split(',').map(Number);
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, nz = z + dz;
+          if (occupied.has(`${nx},${nz}`) || Math.abs(nx) > 38 || Math.abs(nz) > 38) continue;
+          const dist = Math.abs(nx - hx) + Math.abs(nz - hz);
+          if (dist === 0 || dist > 60) continue;
+          const score = Math.abs(dist - 3);
+          if (score < bestScore) { bestScore = score; best = { x: nx, z: nz, dist }; }
+        }
+      }
+      return best ? { target: best, from: { x: hx, z: hz }, presses: best.dist } : null;
+    });
+    if (demoNav) {
+      const dx = demoNav.target.x - demoNav.from.x;
+      const dz = demoNav.target.z - demoNav.from.z;
+      const keys = [];
+      for (let i = 0; i < Math.abs(dx); i += 1) keys.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
+      for (let i = 0; i < Math.abs(dz); i += 1) keys.push(dz > 0 ? 'ArrowDown' : 'ArrowUp');
+      for (const k of keys) { await pressKey(k, k, { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[k]); }
+    }
+    await sleep(200);
+    await pressEnter();
+    await sleep(300);
+    const demoPlaced = await snap();
+    const demoPlacedOk = !!demoNav &&
+      demoPlaced.facilities === demoBaseline.facilities + 1 &&
+      demoPlaced.cash === round2(demoBaseline.cash - 10) &&
+      demoPlaced.facilityList.some((f) => f.type === 'path' && f.x === demoNav.target.x && f.z === demoNav.target.z);
+    record(
+      'demolition setup: keyboard places Path for exactly €10',
+      'trusted keyboard selects Path, arrow-keys to a free connected tile, Enter places it and charges exactly 10 €',
+      `nav=${JSON.stringify(demoNav)} facilities ${demoBaseline.facilities}->${demoPlaced.facilities} cash ${demoBaseline.cash}->${demoPlaced.cash} placed=${demoPlacedOk}`,
+      demoPlacedOk
+    );
+
+    // Select Demolish tool from the facility palette and remove the just-placed tile from existing cursor.
+    await evFn(() => document.querySelector('[data-facility="demolish"]')?.focus());
+    await pressEnter();
+    await sleep(250);
+    const demoSelect = await evFn(() => ({
+      facilityType: window.__gravityPark?.facilityType || null,
+      mode: window.__gravityPark?.mode || null,
+      active: document.activeElement?.id || document.activeElement?.dataset?.facility || null,
+      label: document.getElementById('park-canvas')?.getAttribute('aria-label') || '',
+      status: (document.getElementById('status')?.textContent || '').trim(),
+      demolishExists: !!document.querySelector('[data-facility="demolish"]'),
+    }));
+    // Cursor should still be on the placed tile (no pointer movement since placement).
+    await evFn(() => document.getElementById('park-canvas')?.focus());
+    await pressEnter();
+    await sleep(300);
+    const demoRemoved = await snap();
+    const demoRemovedTileGone = !!demoNav && !demoRemoved.facilityList.some((f) => f.x === demoNav.target.x && f.z === demoNav.target.z);
+    record(
+      'demolish tool removes the targeted facility for 50% salvage while retaining mode',
+      'selecting Demolish then pressing Enter on the existing cursor removes the placed Path, refunds 5 €, keeps park mode and demolish selection active',
+      `select=${JSON.stringify(demoSelect)} facilities ${demoPlaced.facilities}->${demoRemoved.facilities} cash ${demoPlaced.cash}->${demoRemoved.cash} tileGone=${demoRemovedTileGone} status="${demoRemoved.statusText.slice(0, 140)}"`,
+      demoSelect.demolishExists && demoSelect.facilityType === 'demolish' && demoSelect.mode === 'park' &&
+        demoRemovedTileGone && demoRemoved.facilities === demoPlaced.facilities - 1 &&
+        demoRemoved.cash === round2(demoPlaced.cash + 5) && demoRemoved.mode === undefined &&
+        /demolish/i.test(demoRemoved.statusText) && /5/.test(demoRemoved.statusText),
+      `activeAfter=${(await evFn(() => ({ facilityType: window.__gravityPark?.facilityType || null, mode: window.__gravityPark?.mode || null }))).facilityType}`
+    );
+    // Retaining mode/selection: demolish should still be active after removal.
+    const demoStillActive = await evFn(() => ({
+      facilityType: window.__gravityPark?.facilityType || null,
+      mode: window.__gravityPark?.mode || null,
+    }));
+    record(
+      'demolish selection remains active after a removal',
+      'after demolishing a tile the demolish tool stays selected in park mode for follow-up removals',
+      `facilityType=${demoStillActive.facilityType} mode=${demoStillActive.mode}`,
+      demoStillActive.facilityType === 'demolish' && demoStillActive.mode === 'park'
+    );
+
+    // Repeated empty-tile demolish: no change.
+    const beforeEmpty = await snap();
+    await evFn(() => document.getElementById('park-canvas')?.focus());
+    await pressEnter();
+    await sleep(250);
+    const afterEmpty = await snap();
+    record(
+      'demolish on empty tile makes no state change and gives explicit feedback',
+      'pressing Enter on an already-empty tile leaves facilities/cash unchanged and reports no facility',
+      `facilities ${beforeEmpty.facilities}->${afterEmpty.facilities} cash ${beforeEmpty.cash}->${afterEmpty.cash} status="${afterEmpty.statusText.slice(0, 140)}"`,
+      afterEmpty.facilities === beforeEmpty.facilities && afterEmpty.cash === beforeEmpty.cash &&
+        /no facility/i.test(afterEmpty.statusText)
+    );
+
+    // Protected entrance: move cursor to (0,0) and attempt demolish.
+    await evFn(() => {
+      const s = window.__gravityPark;
+      s.hoverGrid = { x: 0, z: 0 };
+      return true;
+    });
+    await sleep(100);
+    const beforeEntrance = await snap();
+    await evFn(() => document.getElementById('park-canvas')?.focus());
+    await pressEnter();
+    await sleep(250);
+    const afterEntrance = await snap();
+    const entranceStillThere = afterEntrance.facilityList.some((f) => f.type === 'path' && f.x === 0 && f.z === 0);
+    record(
+      'demolish protects the entrance walkway with explicit feedback',
+      'attempting to demolish tile (0,0) leaves the entrance path and cash unchanged and reports protection',
+      `entranceStillThere=${entranceStillThere} facilities ${beforeEntrance.facilities}->${afterEntrance.facilities} cash ${beforeEntrance.cash}->${afterEntrance.cash} status="${afterEntrance.statusText.slice(0, 160)}"`,
+      entranceStillThere && afterEntrance.facilities === beforeEntrance.facilities && afterEntrance.cash === beforeEntrance.cash &&
+        /entrance/i.test(afterEntrance.statusText) && /cannot/i.test(afterEntrance.statusText)
+    );
+
+    // Reload persists (no stray demolition state change beyond what was done).
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer));
+      if (ready) break;
+      await sleep(200);
+    }
+    const demoReload = await snap();
+    record(
+      'demolition result persists after reload',
+      'after reload the demolished tile stays removed, entrance remains, and cash reflects the net 5 € loss',
+      `facilities=${demoReload.facilities} cash=${demoReload.cash} entrance=${demoReload.facilityList.some((f) => f.type === 'path' && f.x === 0 && f.z === 0)} targetGone=${!!demoNav && !demoReload.facilityList.some((f) => f.x === demoNav.target.x && f.z === demoNav.target.z)}`,
+      !!demoNav && demoReload.facilities === demoRemoved.facilities && demoReload.cash === demoRemoved.cash &&
+        demoReload.facilityList.some((f) => f.type === 'path' && f.x === 0 && f.z === 0) &&
+        !demoReload.facilityList.some((f) => f.x === demoNav.target.x && f.z === demoNav.target.z)
+    );
+
+    // Practical: connected path cut removes a node from crowd after opening and operating day.
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    // Place a path at (1,0) (adjacent to entrance (0,0)) via direct keyboard walk.
+    await evFn(() => document.querySelector('[data-facility="path"]')?.focus());
+    await pressEnter();
+    await sleep(200);
+    await evFn(() => { window.__gravityPark.hoverGrid = { x: 1, z: 0 }; return true; });
+    await evFn(() => document.getElementById('park-canvas')?.focus());
+    await pressEnter();
+    await sleep(300);
+    const beforeCutPlace = await snap();
+    const cutPlaced = beforeCutPlace.facilityList.some((f) => f.type === 'path' && f.x === 1 && f.z === 0);
+    // Open park and advance day to get crowd.
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    await clickSelector('[data-action="open"]');
+    await sleep(400);
+    await clickSelector('[data-action="next-day"]');
+    await sleep(700);
+    const crowdBeforeCut = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s?.crowd;
+      const hasNode10 = !!(c && Array.isArray(c.lanes) && c.lanes.some((lane) => Array.isArray(lane?.keys) && lane.keys.includes('1,0')));
+      return {
+        hasCrowd: !!c,
+        count: c?.count ?? null,
+        hasNode10,
+        laneCount: c?.laneCount ?? null,
+        mode: s?.mode ?? null,
+        open: !!s?.park?.open,
+        guests: s?.park?.guests ?? 0,
+      };
+    });
+    // Demolish the (1,0) path.
+    await evFn(() => document.querySelector('[data-facility="demolish"]')?.focus());
+    await pressEnter();
+    await sleep(200);
+    await evFn(() => { window.__gravityPark.hoverGrid = { x: 1, z: 0 }; return true; });
+    await evFn(() => document.getElementById('park-canvas')?.focus());
+    await pressEnter();
+    await sleep(400);
+    const crowdAfterCut = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s?.crowd;
+      const hasNode10 = !!(c && Array.isArray(c.lanes) && c.lanes.some((lane) => Array.isArray(lane?.keys) && lane.keys.includes('1,0')));
+      return {
+        hasCrowd: !!c,
+        count: c?.count ?? null,
+        hasNode10,
+        laneCount: c?.laneCount ?? null,
+        tileGone: !(s?.park?.facilities || []).some((f) => f.x === 1 && f.z === 0),
+        status: (document.getElementById('status')?.textContent || '').trim(),
+      };
+    });
+    record(
+      'connected path cut removes that node from crowd after operating day',
+      'after opening/advancing day, demolishing a connected path tile rebuilds crowd so the cut node is no longer present',
+      `cutPlaced=${cutPlaced} before=${JSON.stringify(crowdBeforeCut)} after=${JSON.stringify(crowdAfterCut)}`,
+      cutPlaced && crowdBeforeCut.hasCrowd && crowdBeforeCut.hasNode10 === true &&
+        crowdAfterCut.tileGone === true && crowdAfterCut.hasNode10 === false
+    );
+
     // --- mobile viewport: tap facility, tap canvas tile still places ---
     await resetApp(urlArg);
     await setViewport(390, 844);
@@ -2288,12 +2517,13 @@ async function main() {
     // facility buttons are native keyboard-reachable controls
     const a11y = await evFn(() => Array.from(document.querySelectorAll('[data-facility]')).map((b) => ({
       tag: b.tagName.toLowerCase(), tabIndex: b.tabIndex, disabled: b.disabled, label: !!(b.textContent || '').trim(),
+      facility: b.dataset.facility || null,
     })));
     record(
       'facility palette controls are keyboard-focusable buttons',
-      'every facility control is an enabled native button in the tab order with a label',
+      'every facility control (3 facilities + Demolish tool) is an enabled native button in the tab order with a label',
       `facilities=${JSON.stringify(a11y)}`,
-      a11y.length === 3 && a11y.every((b) => b.tag === 'button' && b.tabIndex === 0 && !b.disabled && b.label)
+      a11y.length === 4 && a11y.some((b) => b.facility === 'demolish') && a11y.every((b) => b.tag === 'button' && b.tabIndex === 0 && !b.disabled && b.label)
     );
 
     // --- tablist keyboard contract (roving tabindex, arrows wrap, Home/End) ---
