@@ -27,6 +27,33 @@ function niceStep(range, target) {
   return (norm < 1.5 ? 1 : norm < 3.5 ? 2 : norm < 7.5 ? 5 : 10) * mag;
 }
 
+function nextNiceStep(step) {
+  const mag = Math.pow(10, Math.floor(Math.log10(step)));
+  const norm = step / mag;
+  return (norm < 1.5 ? 2 : norm < 3.5 ? 5 : 10) * mag;
+}
+
+function fitXStep(x0, x1, target, measure, plotW) {
+  let step = niceStep(x1 - x0, target);
+  for (let tries = 0; tries < 6; tries++) {
+    const decimals = decimalsForStep(step);
+    const values = [];
+    for (let v = Math.ceil(x0 / step) * step; v <= x1 + step * 1e-6; v += step) values.push(v);
+    if (values.length <= 2) return step;
+    let maxW = 0;
+    for (const v of values) {
+      const label = `${formatTick(v, decimals)} m`;
+      const labelW = measure(label);
+      if (labelW > maxW) maxW = labelW;
+    }
+    const minGap = maxW + 10;
+    const tickSpacing = (step / (x1 - x0)) * plotW;
+    if (tickSpacing >= minGap) return step;
+    step = nextNiceStep(step);
+  }
+  return step;
+}
+
 function decimalsForStep(step) {
   if (!(step > 0) || step >= 1) return 0;
   return Math.min(3, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)));
@@ -80,6 +107,51 @@ export function createChart(canvas) {
     const xp = (x1 - x0) * 0.02;
     x0 -= xp; x1 += xp;
 
+    const measure = (text) => {
+      if (ctx && typeof ctx.measureText === 'function') {
+        ctx.font = FONT;
+        const m = ctx.measureText(text);
+        if (m && Number.isFinite(m.width)) return m.width;
+      }
+      return text.length * 6.2;
+    };
+
+    const yStep = niceStep(yMax - yMin, 4);
+    const yDecimals = decimalsForStep(yStep);
+    let yLabelMax = 0;
+    for (let v = Math.ceil(yMin / yStep) * yStep; v <= yMax + yStep * 1e-6; v += yStep) {
+      const vv = Math.abs(v) < yStep * 1e-6 ? 0 : v;
+      const label = formatTick(vv, yDecimals);
+      const text = vv > 0 && label !== '0' ? `+${label}` : label;
+      const labelW = measure(text);
+      if (labelW > yLabelMax) yLabelMax = labelW;
+    }
+    const left = Math.min(Math.max(MARGIN.left, Math.ceil(yLabelMax + 10)), Math.max(30, w - 56));
+    g.left = left;
+    g.right = w - MARGIN.right;
+    g.plotW = Math.max(1, g.right - g.left);
+
+    // Reserve right edge for the final distance label when it would overflow.
+    const xTarget = Math.max(3, Math.floor(g.plotW / 72));
+    let xStep = fitXStep(x0, x1, xTarget, (t) => measure(t), g.plotW);
+    let xDecimals = decimalsForStep(xStep);
+    const xValues = [];
+    for (let v = Math.ceil(x0 / xStep) * xStep; v <= x1 + xStep * 1e-6; v += xStep) xValues.push(v);
+    if (xValues.length) {
+      const last = xValues[xValues.length - 1];
+      const lastLabel = `${formatTick(last, xDecimals)} m`;
+      const lastW = measure(lastLabel);
+      const overflow = (g.left + ((last - x0) / (x1 - x0)) * g.plotW + lastW / 2) - (w - 2);
+      if (overflow > 0) {
+        g.right = Math.max(g.left + 40, g.right - Math.ceil(overflow));
+        g.plotW = Math.max(1, g.right - g.left);
+        xStep = fitXStep(x0, x1, xTarget, (t) => measure(t), g.plotW);
+        xDecimals = decimalsForStep(xStep);
+        xValues.length = 0;
+        for (let v = Math.ceil(x0 / xStep) * xStep; v <= x1 + xStep * 1e-6; v += xStep) xValues.push(v);
+      }
+    }
+
     const sx = (x) => g.left + ((x - x0) / (x1 - x0)) * g.plotW;
     const sy = (y) => g.top + ((yMax - y) / (yMax - yMin)) * g.plotH;
 
@@ -104,8 +176,6 @@ export function createChart(canvas) {
     }
 
     // Signed G grid and labels.
-    const yStep = niceStep(yMax - yMin, 4);
-    const yDecimals = decimalsForStep(yStep);
     for (let v = Math.ceil(yMin / yStep) * yStep; v <= yMax + yStep * 1e-6; v += yStep) {
       const vv = Math.abs(v) < yStep * 1e-6 ? 0 : v;
       const y = sy(vv);
@@ -122,9 +192,7 @@ export function createChart(canvas) {
     }
 
     // Distance grid and labels.
-    const xStep = niceStep(x1 - x0, 6);
-    const xDecimals = decimalsForStep(xStep);
-    for (let v = Math.ceil(x0 / xStep) * xStep; v <= x1 + xStep * 1e-6; v += xStep) {
+    for (const v of xValues) {
       const x = sx(v);
       if (x < g.left - 1 || x > g.right + 1) continue;
       c.beginPath();
@@ -133,9 +201,16 @@ export function createChart(canvas) {
       c.strokeStyle = COLOR.grid;
       c.stroke();
       c.fillStyle = COLOR.ink;
-      c.textAlign = 'center';
+      const label = `${formatTick(v, xDecimals)} m`;
+      const labelW = measure(label);
+      const half = labelW / 2;
+      let align = 'center';
+      let tx = x;
+      if (x - half < 1) { align = 'left'; tx = Math.max(1, g.left); }
+      if (x + half > w - 1) { align = 'right'; tx = Math.min(w - 1, g.right); }
+      c.textAlign = align;
       c.textBaseline = 'top';
-      c.fillText(`${formatTick(v, xDecimals)} m`, x, g.bottom + 6);
+      c.fillText(label, tx, g.bottom + 6);
       c.textBaseline = 'middle';
     }
 
