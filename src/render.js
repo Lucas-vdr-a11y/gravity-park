@@ -150,6 +150,13 @@ export function createRenderer(canvas) {
   let crowdCellCounts = null;
   let crowdCohortCounts = null;
   let crowdBufCells = 0;
+  // Reusable typed scratch for the post-ride presence marks (one per occupied cell).
+  let crowdMarkCells = null;
+  let crowdMarkCohorts = null;
+  let crowdMarkCount = 0;
+  let crowdMarkCols = 0;
+  let crowdMarkCellW = 6;
+  let crowdMarkCellH = 6;
 
   const project = (x, z, y = 0) => ({
     x: transform.cx + (x - z) * ISO_X * transform.scale,
@@ -692,6 +699,7 @@ export function createRenderer(canvas) {
       paintedCells: 0,
       heroAgents: 0,
     };
+    crowdMarkCount = 0;
     if (!crowd || crowdCount <= 0) return stats;
 
     // Aggregate into fixed screen-space bins (6px cells): one blended cell per
@@ -703,9 +711,14 @@ export function createRenderer(canvas) {
     const cols = Math.max(1, Math.ceil(width / cellW));
     const rows = Math.max(1, Math.ceil(height / cellH));
     const cells = cols * rows;
+    crowdMarkCols = cols;
+    crowdMarkCellW = cellW;
+    crowdMarkCellH = cellH;
     if (!crowdCellCounts || crowdBufCells !== cells) {
       crowdCellCounts = new Uint16Array(cells);
       crowdCohortCounts = new Uint16Array(cells * 4);
+      crowdMarkCells = new Uint32Array(cells);
+      crowdMarkCohorts = new Uint8Array(cells);
       crowdBufCells = cells;
     } else {
       crowdCellCounts.fill(0);
@@ -754,6 +767,10 @@ export function createRenderer(canvas) {
       renderCtx.fillStyle = COHORT_COLORS[best];
       renderCtx.fillRect(col * cellW, row * cellH, cellW, cellH);
       stats.paintedCells++;
+      // Record for the post-ride presence pass (O(occupied cells), no recount).
+      crowdMarkCells[crowdMarkCount] = cell;
+      crowdMarkCohorts[crowdMarkCount] = best;
+      crowdMarkCount++;
     }
     renderCtx.globalAlpha = 1;
     renderCtx.restore();
@@ -774,6 +791,36 @@ export function createRenderer(canvas) {
     }
     stats.heroAgents = hero;
     return stats;
+  }
+
+  function drawCrowdPresenceMarks(dpr) {
+    // One small fully opaque cohort-color presence mark with slim paper halo per
+    // occupied cell, drawn above the ride so visitors stay readable at fit.
+    // Reuses typed scratch filled during the density pass; O(occupied cells).
+    if (crowdMarkCount <= 0) return;
+    const cols = crowdMarkCols;
+    const cellW = crowdMarkCellW;
+    const cellH = crowdMarkCellH;
+    const core = Math.max(1, Math.round(2 * dpr));
+    const halo = Math.max(1, Math.round(1 * dpr));
+    const size = core + halo * 2;
+    const offsetX = ((cellW - core) / 2) | 0;
+    const offsetY = ((cellH - core) / 2) | 0;
+    renderCtx.save();
+    renderCtx.globalAlpha = 1;
+    for (let i = 0; i < crowdMarkCount; i++) {
+      const cell = crowdMarkCells[i];
+      const col = cell % cols;
+      const row = (cell / cols) | 0;
+      const x = col * cellW + offsetX;
+      const y = row * cellH + offsetY;
+      // Slim paper halo keeps the mark readable over dark track without a blur.
+      renderCtx.fillStyle = '#f4f0e4';
+      renderCtx.fillRect(x - halo, y - halo, size, size);
+      renderCtx.fillStyle = COHORT_COLORS[crowdMarkCohorts[i] & 3];
+      renderCtx.fillRect(x, y, core, core);
+    }
+    renderCtx.restore();
   }
 
   function draw(view) {
@@ -832,6 +879,7 @@ export function createRenderer(canvas) {
     if (staticCanvas && staticCtx) renderCtx.drawImage(staticCanvas, 0, 0);
     const crowdStats = drawCrowd(crowd, width, height, dpr);
     drawRide(view || {}, samples, dpr);
+    drawCrowdPresenceMarks(dpr);
     drawPlacementCursor(view || {}, dpr);
     // Report agents actually contributed to visible bins (not the full population).
     const renderedAgents = crowdStats.renderedAgents | 0;
