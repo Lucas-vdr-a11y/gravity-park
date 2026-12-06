@@ -1,4 +1,4 @@
-import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack } from './track.js';
+import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { ride } from './physics.js';
 import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark } from './park.js';
 import { createCrowd } from './guests.js';
@@ -280,7 +280,7 @@ function appendPart(partId) {
     return;
   }
   if (isRouteClosed()) {
-    status('The route is closed at the final station. Remove or replace that station before adding pieces.');
+    status('The route already ends at a station. Remove or replace that station before adding pieces.');
     return;
   }
   const next = state.track.concat(partId);
@@ -714,6 +714,45 @@ function renderBudget() {
   }
   setText($('track-cost'), formatMoney(trackCost(state.track)));
   document.querySelectorAll('[data-track-count]').forEach((el) => setText(el, String(used)));
+  renderRouteReadout();
+}
+
+function terminalStationSpan(samples, ids) {
+  if (!Array.isArray(samples) || samples.length < 2 || !Array.isArray(ids) || ids.length < 2) return null;
+  if (ids[ids.length - 1] !== 'station') return null;
+  const lastPartIndex = ids.length - 1;
+  let first = -1;
+  for (let i = 0; i < samples.length; i += 1) {
+    if (samples[i]?.partIndex === lastPartIndex) { first = i; break; }
+  }
+  if (first <= 0) return null;
+  const end = samples[samples.length - 1];
+  if (end?.partIndex !== lastPartIndex) return null;
+  const span = end.s - samples[first - 1].s;
+  return Number.isFinite(span) ? span : null;
+}
+
+function renderRouteReadout() {
+  const el = $('route-readout');
+  if (!el) return;
+  const samples = getGeometrySamples();
+  if (!Array.isArray(samples) || samples.length < 2) {
+    setText(el, 'Route unavailable.');
+    return;
+  }
+  const total = samples[samples.length - 1].s;
+  const span = terminalStationSpan(samples, state.track);
+  const closed = getCircuitStatus(samples).closed;
+  let text;
+  if (closed) {
+    const station = span == null ? '' : ` · ${span.toFixed(0)} m return station`;
+    text = `Joined circuit · ${total.toFixed(0)} m${station}`;
+  } else if (span != null) {
+    text = `One-way route · ${total.toFixed(0)} m · ${span.toFixed(0)} m terminal station`;
+  } else {
+    text = `Open route · ${total.toFixed(0)} m · terminal station missing`;
+  }
+  setText(el, text);
 }
 
 function ensurePiecePalette() {
