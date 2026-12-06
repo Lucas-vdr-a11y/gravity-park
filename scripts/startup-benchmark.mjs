@@ -29,12 +29,14 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { REQUIRED_RUNTIME_FILES } from './runtime-files.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(ROOT, '.night', 'startup-benchmark');
@@ -193,32 +195,25 @@ async function getFreePort() {
   });
 }
 
-function assertBuildRoot(rootDir) {
-  const root = path.resolve(rootDir);
+function verifyBuildRuntime(root) {
+  if (root === ROOT) throw new Error('use the built dist directory as the local target');
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`local static root does not exist or is not a directory: ${root}`);
   }
-  const indexPath = path.join(root, 'index.html');
-  if (!fs.existsSync(indexPath) || !fs.statSync(indexPath).isFile()) {
-    throw new Error(`local static root is missing index.html (expected a build): ${root}`);
-  }
-  // Require the built runtime files that scripts/build.mjs copies.
-  const required = ['style.css', 'src/app.js', 'src/chart.js', 'src/park.js', 'src/physics.js', 'src/render.js'];
-  for (const rel of required) {
+  return REQUIRED_RUNTIME_FILES.map((rel) => {
     const file = path.join(root, rel);
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
       throw new Error(`local static root is missing ${rel} (expected exact dist build): ${root}`);
     }
-  }
-  const indexHtml = fs.readFileSync(indexPath, 'utf8');
-  if (!indexHtml.includes('src/app.js')) {
-    throw new Error(`local dist index.html does not reference src/app.js: ${indexPath}`);
-  }
-  return root;
+    const data = fs.readFileSync(file);
+    if (!data.equals(fs.readFileSync(path.join(ROOT, rel)))) {
+      throw new Error(`local build is out of date for ${rel}. Run npm run build.`);
+    }
+    return { file: rel, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+  });
 }
 
-function createStaticServer(rootDir) {
-  const root = assertBuildRoot(rootDir);
+function createStaticServer(root) {
   const server = http.createServer((req, res) => {
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -607,6 +602,7 @@ async function runSample(cdp, targetUrl, viewport, opts) {
     const [width, height] = viewport.split('x').map(Number);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: INIT_SOURCE }, sessionId);
+    await cdp.send('Page.bringToFront', {}, sessionId);
     await cdp.send('Page.navigate', { url: targetUrl }, sessionId);
 
     const times = {};
@@ -843,8 +839,8 @@ async function main() {
 
   // Local target is the production build output. No dev fallback.
   const defaultRoot = path.join(ROOT, 'dist');
-  const root = opts.root ? path.resolve(opts.root) : defaultRoot;
-  const rootResolved = assertBuildRoot(root);
+  const rootResolved = opts.root ? path.resolve(opts.root) : defaultRoot;
+  const runtimeFiles = verifyBuildRuntime(rootResolved);
   const chromePath = findChrome(opts.chrome);
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -882,6 +878,7 @@ async function main() {
       profile,
     },
     targets: [],
+    localRuntimeFiles: runtimeFiles,
     failures: [],
     conclusion: [],
   };
@@ -933,6 +930,9 @@ async function main() {
     }
 
     report.failures = report.targets.flatMap((t) => t.failures);
+    if (JSON.stringify(verifyBuildRuntime(rootResolved)) !== JSON.stringify(runtimeFiles)) {
+      report.failures.push('local runtime changed during measurement');
+    }
     report.ok = report.failures.length === 0 && report.targets.length === targets.length;
     report.conclusion = reportConclusion(report);
 
