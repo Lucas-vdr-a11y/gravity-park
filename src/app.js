@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark } from './park.js';
+import { FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -10,6 +10,7 @@ import { createChart } from './chart.js';
 const $ = (id) => document.getElementById(id);
 const PLAYBACK_SPEED = 4;
 const MONEY_EPSILON = 0.000001;
+const CANVAS_LABEL_IDLE = 'Isometric park model. Click to place an amenity or select a track piece.';
 const TERMINAL_SPEED_LIMIT = 3;
 const TERMINAL_SPEED_TOLERANCE = 1e-6;
 
@@ -691,6 +692,7 @@ function placeFacilityAt(x, z) {
   renderAll();
   syncCrowdRaf();
   autosave();
+  syncPlacementFeedback(false);
 }
 
 function setPriceValue(price) {
@@ -728,6 +730,7 @@ function setWorkspaceMode(mode, options = {}) {
     button.setAttribute('aria-selected', active ? 'true' : 'false');
     button.tabIndex = active ? 0 : -1;
   });
+  syncPlacementFeedback(false);
   if (options.render !== false) renderAll();
   syncCrowdRaf();
 }
@@ -931,7 +934,8 @@ function ensureFacilityPalette() {
       state.facilityType = type;
       setWorkspaceMode('park', { render: false });
       renderAll();
-      status(`Place ${facility.label}. Click the park model or press Enter on it.`);
+      state.canvas?.focus();
+      syncPlacementFeedback();
     });
     ui.facilityButtons.set(type, button);
     el.appendChild(button);
@@ -1145,6 +1149,9 @@ function parkVisualKey() {
 function renderScene(force) {
   if (!state.renderer) return;
   const samples = getGeometrySamples();
+  const placing = placementActive();
+  const tile = cursorTile();
+  const tileState = placing ? tileStatusAt(tile.x, tile.z) : '';
   const key = [
     trackKey(),
     state.rideVersion,
@@ -1152,6 +1159,7 @@ function renderScene(force) {
     state.mode,
     state.selectedPartIndex ?? 'none',
     parkVisualKey(),
+    placing ? `${state.facilityType}|${tile.x},${tile.z}|${tileState}` : 'placement:idle',
   ].join('|');
   if (!force && ui.sceneKey === key) return;
   ui.sceneKey = key;
@@ -1164,6 +1172,7 @@ function renderScene(force) {
     selected: state.selectedPartIndex,
     crowd: state.crowd,
     stepCrowd: crowdMotionAllowed(),
+    placement: placing ? { x: tile.x, z: tile.z, occupied: tileState === 'occupied' } : null,
   });
 }
 
@@ -1317,6 +1326,54 @@ function scrubFromChartEvent(event) {
   scrubTo(index);
 }
 
+function placementActive() {
+  return state.mode === 'park' && !!state.facilityType;
+}
+
+function cursorTile() {
+  return { x: Math.round(state.hoverGrid.x), z: Math.round(state.hoverGrid.z) };
+}
+
+function tileStatusAt(x, z) {
+  if (Math.abs(x) > PARK_GRID_LIMIT || Math.abs(z) > PARK_GRID_LIMIT) return 'outside the park boundary';
+  return state.park.facilities.some((f) => f.x === x && f.z === z) ? 'occupied' : 'free';
+}
+
+function syncPlacementFeedback(announce = true) {
+  const canvas = state.canvas;
+  if (!placementActive()) {
+    if (canvas && canvas.getAttribute('aria-label') !== CANVAS_LABEL_IDLE) {
+      canvas.setAttribute('aria-label', CANVAS_LABEL_IDLE);
+    }
+    return;
+  }
+  const facility = FACILITIES[state.facilityType] || { label: state.facilityType, cost: 0 };
+  const { x, z } = cursorTile();
+  const tile = tileStatusAt(x, z);
+  const hint = 'Arrow keys or pointer move the tile, Enter or click places, Esc cancels';
+  const message = `Placing ${facility.label}: tile (${x}, ${z}) is ${tile}. ${hint}.`;
+  if (canvas) canvas.setAttribute('aria-label', `Isometric park model. ${message}`);
+  if (announce) status(message);
+}
+
+function moveCursorTile(dx, dz) {
+  const { x, z } = cursorTile();
+  state.hoverGrid = {
+    x: Math.max(-PARK_GRID_LIMIT, Math.min(PARK_GRID_LIMIT, x + dx)),
+    z: Math.max(-PARK_GRID_LIMIT, Math.min(PARK_GRID_LIMIT, z + dz)),
+  };
+  syncPlacementFeedback();
+  renderScene();
+}
+
+function cancelFacilityPlacement() {
+  if (!state.facilityType) return;
+  state.facilityType = null;
+  renderAll();
+  syncPlacementFeedback();
+  status('Facility placement cancelled.');
+}
+
 function onCanvasClick(event) {
   if (!state.renderer || state.mode !== 'park' || !state.facilityType) return;
   const point = state.renderer.pick(event.clientX, event.clientY);
@@ -1326,11 +1383,36 @@ function onCanvasClick(event) {
 function onCanvasMove(event) {
   if (!state.renderer) return;
   const point = state.renderer.pick(event.clientX, event.clientY);
-  if (point) state.hoverGrid = { x: point.x, z: point.z };
+  if (!point) return;
+  const before = `${Math.round(state.hoverGrid.x)},${Math.round(state.hoverGrid.z)}`;
+  state.hoverGrid = { x: point.x, z: point.z };
+  const after = `${Math.round(state.hoverGrid.x)},${Math.round(state.hoverGrid.z)}`;
+  if (before === after) return;
+  if (placementActive()) {
+    syncPlacementFeedback();
+    renderScene();
+  }
 }
 
 function onCanvasKey(event) {
-  if ((event.key === 'Enter' || event.key === ' ') && state.facilityType) {
+  if (!placementActive()) return;
+  const arrows = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  }[event.key];
+  if (arrows) {
+    event.preventDefault();
+    moveCursorTile(arrows[0], arrows[1]);
+    return;
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    cancelFacilityPlacement();
+    return;
+  }
+  if ((event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
     placeFacilityAt(Math.round(state.hoverGrid.x), Math.round(state.hoverGrid.z));
   }
@@ -1441,6 +1523,16 @@ function wireControls() {
       if (item) toggleSelectPart(Number(item.dataset.index));
     });
     timeline.addEventListener('keydown', onTimelineKey);
+  }
+
+  const facilityPalette = $('facility-palette');
+  if (facilityPalette) {
+    facilityPalette.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && state.facilityType) {
+        event.preventDefault();
+        cancelFacilityPlacement();
+      }
+    });
   }
 
   if (state.canvas) {

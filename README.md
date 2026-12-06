@@ -35,7 +35,7 @@ The simulation is a deterministic 2D/track-sample model for gameplay, not a full
 - **Tabs:** Build / Test / Park.
 - **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step.
 - **Test:** Run test, then scrub the telemetry chart by click/drag or with `Left/Right`, `PageUp/PageDown`, `Home/End`; `Space` toggles playback.
-- **Park:** choose a facility, click the park canvas to place it, or focus the canvas and press `Enter`/`Space` to place at the current grid hover. Camera buttons zoom in/out/reset.
+- **Park:** choose a facility, then move the selected tile with the arrow keys or pointer. Press `Enter`/`Space` or click to place it. Press `Escape` to cancel placement. Camera buttons zoom in, zoom out, or reset. [Keyboard placement](docs/screenshots/keyboard-park-placement.png) · [Mobile placement](docs/screenshots/mobile-park-placement.png).
 - **General:** all controls are keyboard reachable; the Help dialog explains the basics.
 
 ## Save and share
@@ -58,6 +58,10 @@ There are no runtime dependencies. Useful references: [technical contracts](docs
 ### Reference captures
 
 Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-pack --static-dir dist --port 0` with Chrome installed. The ten desktop and mobile screenshots and their manifest are written to `.night/reference-pack/`. The manifest verifies the built runtime against source, records the actual game state, and checks each screenshot's hash.
+
+### Startup timing
+
+Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. Across two seven-trial runs, the median click was 423–434 ms on Pages and 88–94 ms locally. The slowest Pages clicks were 964 ms and 1.11 seconds.
 
 ### Visitor stress test
 
