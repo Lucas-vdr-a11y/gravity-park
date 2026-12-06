@@ -464,7 +464,7 @@ function recoverTestedRide() {
     state.crowd = null;
     stopCrowdRaf();
   }
-  if (result.summary) {
+  if (result.summary && !state.sharedImport) {
     state.park = scenarioProgress(state.park, result.summary);
   }
 }
@@ -994,22 +994,48 @@ function renderParkDetails() {
 function renderScenario() {
   const el = document.querySelector('[data-scenario]');
   if (!el) return;
-  let scenario = state.park.scenario;
   const summary = testedSummary();
-  const scenarioInputKey = `${state.rideVersion}|${state.park.scenario?.id}|${state.park.scenario?.status}|${state.park.open}|${state.park.guests}|${state.park.cash}|${state.park.reputation}`;
+  const shared = !!state.sharedImport;
+  const scenarioInputKey = `${state.rideVersion}|${state.park.scenario?.id}|${state.park.scenario?.status}|${state.park.open}|${state.park.guests}|${state.park.cash}|${state.park.reputation}|${shared ? 'preview' : 'paid'}`;
   if (ui.scenarioKey === scenarioInputKey) return;
   ui.scenarioKey = scenarioInputKey;
+  let scenario = state.park.scenario;
   try {
-    const progress = scenarioProgress(state.park, summary);
-    scenario = progress?.scenario || scenario;
+    if (!shared) {
+      const progress = scenarioProgress(state.park, summary);
+      scenario = progress?.scenario || scenario;
+    }
   } catch {}
   if (!scenario) {
     setText(el, 'Complete a tested ride to open your park.');
     return;
   }
-  const completed = Array.isArray(scenario.completed) ? scenario.completed.length : 0;
+  const completed = Array.isArray(state.park.scenario?.completed) ? state.park.scenario.completed.length : 0;
   const detail = scenario.status || scenario.description || 'Keep building your park.';
-  setText(el, `${scenario.name || 'Scenario'}: ${detail} Completed ${completed} of ${SCENARIOS.length} goals.`);
+  let text = `${scenario.name || 'Scenario'}: ${detail} Completed ${completed} of ${SCENARIOS.length} goals.`;
+  if (summary) {
+    const checkedAirtime = Number.isFinite(summary.airtimeCount) ? summary.airtimeCount : 0;
+    const checkedAirtimeSeconds = Number.isFinite(summary.airtime) ? summary.airtime : 0;
+    const checkedGridEnergy = Number.isFinite(summary.gridEnergyKWh) ? summary.gridEnergyKWh : (Number.isFinite(summary.energyKWh) ? summary.energyKWh : 0);
+    const checkedMinG = Number.isFinite(summary.minG) ? summary.minG : NaN;
+    const checkedMaxG = Number.isFinite(summary.maxG) ? summary.maxG : NaN;
+    const checkedLateralG = Number.isFinite(summary.maxLateralG) ? summary.maxLateralG : NaN;
+    const gText = Number.isFinite(checkedMinG) && Number.isFinite(checkedMaxG) && Number.isFinite(checkedLateralG)
+      ? ` G ${checkedMinG.toFixed(2)}..${checkedMaxG.toFixed(2)}, lateral ${checkedLateralG.toFixed(2)}.`
+      : ' G telemetry unavailable.';
+    const progressText = `Airtime Goal: ${checkedAirtime}/3 moments, ${checkedAirtimeSeconds.toFixed(2)}/2.50 s, ${checkedGridEnergy.toFixed(3)}/0.080 kWh.${gText}`;
+    const awarded = Array.isArray(state.park.scenario?.completed) && state.park.scenario.completed.includes('airtime-goal');
+    if (shared) {
+      text += ` ${progressText} Preview only: no award or milestone completion.`;
+    } else if (awarded) {
+      text += ` Airtime Goal complete.`;
+    } else {
+      text += ` ${progressText}`;
+    }
+  } else {
+    text += ' Airtime Goal: run a test to measure progress.';
+  }
+  setText(el, text);
 }
 
 function renderControls() {
