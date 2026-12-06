@@ -1,27 +1,11 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { REQUIRED_RUNTIME_FILES } from "./runtime-files.mjs";
 
 const ROOT = process.cwd();
 const DIST = path.join(ROOT, "dist");
 const MAX_TOTAL_BYTES = 1_000_000; // 1.0 decimal MB (10^6 bytes), not 1 MiB
-
-// The complete runtime: index.html, style.css and the named src modules
-// (app, chart, clearance, guests, park, physics, render, save, track). All
-// artifacts are verified before anything is removed from or copied into dist/.
-const REQUIRED_RUNTIME_FILES = [
-  "index.html",
-  "style.css",
-  "src/app.js",
-  "src/chart.js",
-  "src/clearance.js",
-  "src/guests.js",
-  "src/park.js",
-  "src/physics.js",
-  "src/render.js",
-  "src/save.js",
-  "src/track.js",
-];
 
 const missing = REQUIRED_RUNTIME_FILES.filter((rel) => {
   const from = path.join(ROOT, rel);

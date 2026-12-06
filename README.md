@@ -10,6 +10,10 @@ Gravity Park is a zero-dependency browser theme-park game: design a roller coast
 ![Test view: ride playback and G-force telemetry](docs/screenshots/test.png)
 ![Park view: isometric park with amenities and operations](docs/screenshots/park.png)
 
+[Mobile building](docs/screenshots/mobile-pieces.png) · [Mobile force chart](docs/screenshots/mobile-test-plot.png) · [Help](docs/screenshots/mobile-help.png)
+
+[Cleared draft](docs/screenshots/cleared-draft.png) · [Rollback](docs/screenshots/rollback-test.png) · [Shared design preview](docs/screenshots/shared-preview.png)
+
 ## How it plays
 
 - **Build.** Assemble a draft from stations, lifts, drops, hills, banked turns, loops, launches, brakes and straights. Every route starts at a station. Add a terminal station to finish a one-way route, or bring the track back on a level, straight approach aligned with the starting station to join a circuit. The builder displays the measured route length and return-station length. Select a timeline step to replace or remove it, or use Undo and Redo to compare designs. [Joined circuit example](https://lucas-vdr-a11y.github.io/gravity-park/?track=1snLLttttLLs).
@@ -50,6 +54,10 @@ npm run build  # copies the runtime to dist/ and enforces the 1 MB budget
 ```
 
 There are no runtime dependencies. Useful references: [technical contracts](docs/CONTRACT.md), [nightly log](NIGHTLY.md), [status](docs/NIGHT-STATUS.md).
+
+### Reference captures
+
+Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-pack --static-dir dist --port 0` with Chrome installed. The ten desktop and mobile screenshots and their manifest are written to `.night/reference-pack/`. The manifest verifies the built runtime against source, records the actual game state, and checks each screenshot's hash.
 
 ### Visitor stress test
 
