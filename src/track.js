@@ -22,6 +22,13 @@ const MAX_BANK = (65 * Math.PI) / 180;
 const MIN_DESIGN_SPEED = 8;     // m/s used for banking on low elements
 const MAX_DESIGN_SPEED = 19;    // m/s cap for banking calculations
 
+// Return-station derivation. A circuit may only extend its terminal station
+// between the 16 m platform minimum and 64 m, the longest documented return.
+const STATION_MIN_LENGTH = 16;  // m
+const STATION_MAX_LENGTH = 64;  // m
+const SEAM_POSITION_TOLERANCE = 1e-6; // m
+const SEAM_ANGLE_TOLERANCE = 1e-9;    // rad
+
 export const PARTS = Object.freeze({
   station: Object.freeze({
     label: 'Station',
@@ -173,8 +180,13 @@ function makeGeometry(id, state, context) {
   const baseHeading = state.heading;
 
   if (spec.kind === 'flat') {
+    // The terminal station may be lengthened to close a verified circuit;
+    // every other flat part keeps its catalogue length.
+    const length = Number.isFinite(context.lengthOverride)
+      ? context.lengthOverride
+      : spec.length;
     return {
-      length: spec.length,
+      length,
       pitchAt: () => basePitch,
       headingAt: () => baseHeading,
       kVerticalAt: () => 0,
@@ -315,6 +327,61 @@ function tangent(s, pitchAt, headingAt) {
   return [horizontal * Math.cos(heading), Math.sin(pitch), horizontal * Math.sin(heading)];
 }
 
+function sampleTangent(sample) {
+  const horizontal = Math.cos(sample.pitch);
+  return [
+    horizontal * Math.cos(sample.heading),
+    Math.sin(sample.pitch),
+    horizontal * Math.sin(sample.heading),
+  ];
+}
+
+// Shortest signed angle in (-pi, pi], so a full turn and its mirror both
+// compare equal to zero.
+function wrapAngle(angle) {
+  let wrapped = angle % TAU;
+  if (wrapped <= -Math.PI) wrapped += TAU;
+  else if (wrapped > Math.PI) wrapped -= TAU;
+  return wrapped;
+}
+
+/**
+ * Length of the terminal station that would close the route, or null.
+ *
+ * The return approach must be level, travelling forward towards the origin,
+ * collinear with it, and tangent-aligned with the origin. A match is a real
+ * straight of 16-64 m (platform minimum to longest documented return), never
+ * snapped or teleported: the station simply runs the measured distance.
+ */
+function deriveReturnStationLength(approach, origin) {
+  const dx = origin.x - approach.x;
+  const dy = origin.y - approach.y;
+  const dz = origin.z - approach.z;
+  const distance = Math.hypot(dx, dy, dz);
+  if (!(distance > 0) || !Number.isFinite(distance)) return null;
+
+  const [tx, ty, tz] = sampleTangent(approach);
+  const forward = dx * tx + dy * ty + dz * tz;
+  if (!(forward > 0)) return null; // the tangent points away from the origin
+  // Bounds are physical, tolerance only covers integration noise at the edge.
+  if (forward < STATION_MIN_LENGTH - SEAM_POSITION_TOLERANCE
+    || forward > STATION_MAX_LENGTH + SEAM_POSITION_TOLERANCE) return null;
+
+  // Collinear: the origin lies on the forward tangent line, not beside it.
+  const lateral = Math.hypot(
+    dx - forward * tx,
+    dy - forward * ty,
+    dz - forward * tz,
+  );
+  if (lateral > SEAM_POSITION_TOLERANCE) return null;
+
+  // Tangent aligned with the origin, modulo whole turns.
+  if (Math.abs(wrapAngle(approach.heading - origin.heading)) > SEAM_ANGLE_TOLERANCE) return null;
+  if (Math.abs(wrapAngle(approach.pitch - origin.pitch)) > SEAM_ANGLE_TOLERANCE) return null;
+
+  return forward;
+}
+
 export function validateTrack(ids) {
   if (!Array.isArray(ids)) return false;
   if (ids.length < 1 || ids.length > MAX_PARTS) return false;
@@ -357,6 +424,7 @@ export function buildTrack(ids) {
   }];
 
   let state = { x: 0, y: 0, z: 0, pitch: 0, heading: 0, s: 0 };
+  const origin = { x: 0, y: 0, z: 0, pitch: 0, heading: 0 };
   let curveCount = 0;
 
   for (let partIndex = 0; partIndex < ids.length; partIndex += 1) {
@@ -365,6 +433,13 @@ export function buildTrack(ids) {
       curveDirection: curveCount % 2 === 0 ? 1 : -1,
     };
     if (id === 'curve') curveCount += 1;
+
+    // Only the terminal station can be derived: the approach state is the
+    // end of the previous part, and the origin is the dispatch point.
+    if (id === 'station' && partIndex > 0 && partIndex === ids.length - 1) {
+      const derived = deriveReturnStationLength(state, origin);
+      if (derived !== null) context.lengthOverride = derived;
+    }
 
     const geometry = makeGeometry(id, state, context);
     const L = geometry.length;
@@ -448,4 +523,91 @@ export function buildTrack(ids) {
   }
 
   return samples;
+}
+
+function seamNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Measure the geometric seam between the first and last sample.
+ *
+ * Units: positions in metres, angles in radians, curvature in 1/m. `position`
+ * is the end relative to the start (end - start), so a closed circuit reports
+ * (0, 0, 0). `closed` requires the position gap, heading error and grade error
+ * to be within 1e-6 m and 1e-9 rad. Curvature is reported on both sides for
+ * comfort analysis but does not decide `closed`: a curvature step is a kink,
+ * not an open seam. Inputs shorter than two samples, or with non-finite seam
+ * values, report open with finite fallbacks instead of throwing.
+ *
+ * @param {Array<object>} samples
+ * @returns {{
+ *   closed: boolean,
+ *   position: {x: number, y: number, z: number, distance: number},
+ *   heading: {error: number},
+ *   grade: {error: number},
+ *   curvature: {
+ *     start: {vertical: number, horizontal: number},
+ *     end: {vertical: number, horizontal: number},
+ *     error: {vertical: number, horizontal: number},
+ *   },
+ * }}
+ */
+export function getCircuitStatus(samples) {
+  const empty = {
+    closed: false,
+    position: { x: 0, y: 0, z: 0, distance: 0 },
+    heading: { error: 0 },
+    grade: { error: 0 },
+    curvature: {
+      start: { vertical: 0, horizontal: 0 },
+      end: { vertical: 0, horizontal: 0 },
+      error: { vertical: 0, horizontal: 0 },
+    },
+  };
+  if (!Array.isArray(samples) || samples.length < 2) return empty;
+
+  const start = samples[0] && typeof samples[0] === 'object' ? samples[0] : {};
+  const end = samples[samples.length - 1] && typeof samples[samples.length - 1] === 'object'
+    ? samples[samples.length - 1]
+    : {};
+  const keys = ['x', 'y', 'z', 'pitch', 'heading', 'kVertical', 'kHorizontal'];
+  let finite = true;
+  for (const source of [start, end]) {
+    for (const key of keys) {
+      if (!(typeof source[key] === 'number' && Number.isFinite(source[key]))) finite = false;
+    }
+  }
+
+  const x = seamNumber(end.x) - seamNumber(start.x);
+  const y = seamNumber(end.y) - seamNumber(start.y);
+  const z = seamNumber(end.z) - seamNumber(start.z);
+  const distance = Math.hypot(x, y, z);
+  const headingError = wrapAngle(seamNumber(end.heading) - seamNumber(start.heading));
+  const gradeError = wrapAngle(seamNumber(end.pitch) - seamNumber(start.pitch));
+  const curvatureStart = {
+    vertical: seamNumber(start.kVertical),
+    horizontal: seamNumber(start.kHorizontal),
+  };
+  const curvatureEnd = {
+    vertical: seamNumber(end.kVertical),
+    horizontal: seamNumber(end.kHorizontal),
+  };
+  const curvatureError = {
+    vertical: curvatureEnd.vertical - curvatureStart.vertical,
+    horizontal: curvatureEnd.horizontal - curvatureStart.horizontal,
+  };
+
+  const closed = finite
+    && distance <= SEAM_POSITION_TOLERANCE
+    && Math.abs(headingError) <= SEAM_ANGLE_TOLERANCE
+    && Math.abs(gradeError) <= SEAM_ANGLE_TOLERANCE;
+
+  return {
+    closed,
+    position: { x, y, z, distance },
+    heading: { error: headingError },
+    grade: { error: gradeError },
+    curvature: { start: curvatureStart, end: curvatureEnd, error: curvatureError },
+  };
 }
