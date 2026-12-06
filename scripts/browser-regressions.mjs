@@ -2468,6 +2468,29 @@ async function main() {
     );
     await shot('airtime-unpaid-preview');
 
+    const previewDayState = () => evFn(() => {
+      const { park, sharedImport } = window.__gravityPark;
+      return {
+        day: park.day,
+        cash: park.cash,
+        sharedImport,
+        completed: park.scenario.completed,
+        saved: localStorage.getItem('gravity-park.save'),
+        status: document.getElementById('status').textContent,
+      };
+    });
+    const beforePreviewDay = await previewDayState();
+    const clickedPreviewDay = await clickSelector('[data-action="next-day"]');
+    const afterPreviewDay = await previewDayState();
+    record(
+      'advancing an unpaid preview preserves the paid park and airtime milestone',
+      'Next day requests adoption and leaves day, cash, the milestone and the saved park alone',
+      `day ${beforePreviewDay.day}→${afterPreviewDay.day} cash ${beforePreviewDay.cash}→${afterPreviewDay.cash} completed=${JSON.stringify(afterPreviewDay.completed)} sameSave=${beforePreviewDay.saved === afterPreviewDay.saved} status="${afterPreviewDay.status}"`,
+      clickedPreviewDay.ok && afterPreviewDay.sharedImport && beforePreviewDay.day === afterPreviewDay.day &&
+        beforePreviewDay.cash === afterPreviewDay.cash && beforePreviewDay.saved === afterPreviewDay.saved &&
+        !afterPreviewDay.completed.includes('airtime-goal') && /Adopt the shared design/.test(afterPreviewDay.status)
+    );
+
     // --- terminal route gate: opening needs a safe arrival at a terminal station ---
     async function buildTrackFromParts(parts) {
       await resetApp(urlArg);

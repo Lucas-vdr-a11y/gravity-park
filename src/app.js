@@ -677,6 +677,10 @@ function doMaintain() {
 }
 
 function doAdvanceDay() {
+  if (state.sharedImport) {
+    status('Adopt the shared design before advancing the park day.');
+    return;
+  }
   const res = advanceDay(state.park, testedSummary());
   if (res) state.park = res;
   if (res?.message) status(res.message);
