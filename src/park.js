@@ -554,17 +554,7 @@ export function scenarioProgress(parkInput, summary) {
 
   const quality = rideQuality(summary);
   if (summary && quality.valid && next) {
-    let statusText = `${next.description} Last ride: excitement ${quality.excitement.toFixed(1)}, nausea ${quality.nausea.toFixed(1)}.`;
-    const checked = validSummary(summary);
-    if (checked && scenarioRequiresRideGoal(next.goal)) {
-      statusText += ` Airtime ${checked.airtime.toFixed(2)} s, ${checked.airtimeCount} moments, ${checked.gridEnergyKWh.toFixed(3)} kWh grid.`;
-    } else if (checked) {
-      const airtimeGoal = SCENARIOS.find((s) => s.id === 'airtime-goal');
-      if (airtimeGoal && !completed.has(airtimeGoal.id)) {
-        statusText += ` Airtime Goal progress: ${checked.airtimeCount}/3 moments, ${checked.airtime.toFixed(2)} s, ${checked.gridEnergyKWh.toFixed(3)} kWh grid.`;
-      }
-    }
-    scenario.status = statusText;
+    scenario.status = `${next.description} Last ride: excitement ${quality.excitement.toFixed(1)}, nausea ${quality.nausea.toFixed(1)}.`;
   } else if (summary && quality.valid && !next) {
     scenario.status = `All scenarios completed. Last ride excitement ${quality.excitement.toFixed(1)}.`;
   }

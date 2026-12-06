@@ -2058,6 +2058,23 @@ async function main() {
     // --- airtime challenge route: build, test, reload, and unpaid shared preview ---
     await resetApp(urlArg);
     await setViewport(1366, 900);
+    const airtimeGuide = await evFn(() => {
+      const guide = document.querySelector('[data-airtime-goal]') || document.querySelector('[data-scenario]');
+      const rect = guide.getBoundingClientRect();
+      const panel = guide.closest('.panel__body');
+      return {
+        text: guide.textContent,
+        visible: rect.top >= 0 && rect.bottom <= innerHeight &&
+          (!panel || rect.bottom <= panel.getBoundingClientRect().bottom),
+      };
+    });
+    record(
+      'the airtime requirements are visible before testing',
+      'the full airtime, energy, and force requirements are in view without scrolling the park panel',
+      `visible=${airtimeGuide.visible} text="${airtimeGuide.text}"`,
+      airtimeGuide.visible && /3 moments/.test(airtimeGuide.text) && /2\.5 s/.test(airtimeGuide.text) &&
+        /0\.08 kWh/.test(airtimeGuide.text) && /G limits/.test(airtimeGuide.text)
+    );
     await clickSelector('[data-action="clear"]');
     await sleep(400);
     for (const part of ['lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']) {
@@ -2078,7 +2095,7 @@ async function main() {
         rideStatus: s.rideStatus ?? null,
         samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
         summary: s.rideSummary || null,
-        scenarioText: (document.querySelector('[data-scenario]')?.textContent || '').trim(),
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
         completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
         open: p.open ?? null,
         sharedImport: !!s.sharedImport,
@@ -2096,10 +2113,10 @@ async function main() {
     );
     record(
       'airtime goal is awarded for the paid test',
-      'the paid test awards and exposes the airtime milestone in the Park Goal card',
-      `completed=${JSON.stringify(airTest.completed)} scenario="${airTest.scenarioText.slice(0, 160)}"`,
+      'the paid test awards and exposes the airtime milestone alongside the ride summary',
+      `completed=${JSON.stringify(airTest.completed)} scenario="${airTest.airtimeText.slice(0, 160)}"`,
       Array.isArray(airTest.completed) && airTest.completed.includes('airtime-goal') &&
-        /Airtime Goal/i.test(airTest.scenarioText)
+        /Airtime Goal complete/i.test(airTest.airtimeText)
     );
     await shot('airtime-paid-test');
 
@@ -2113,14 +2130,14 @@ async function main() {
         track: (s.track || []).slice(),
         completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
         open: p.open ?? null,
-        scenarioText: (document.querySelector('[data-scenario]')?.textContent || '').trim(),
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
       };
     });
     record(
       'airtime goal persists after reload',
       'reloading keeps the awarded airtime milestone in the saved park',
       `track=${JSON.stringify(airReload.track)} completed=${JSON.stringify(airReload.completed)} open=${airReload.open}`,
-      Array.isArray(airReload.completed) && airReload.completed.includes('airtime-goal')
+      airReload.open === false && airReload.completed.includes('airtime-goal') && /Airtime Goal complete/i.test(airReload.airtimeText)
     );
     await shot('airtime-paid-reload');
 
@@ -2140,7 +2157,7 @@ async function main() {
         sharedImport: !!s.sharedImport,
         cash: p.cash ?? null,
         completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
-        scenarioText: (document.querySelector('[data-scenario]')?.textContent || '').trim(),
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
       };
     });
     await clickSelector('[data-action="test"]');
@@ -2155,7 +2172,7 @@ async function main() {
         sharedImport: !!s.sharedImport,
         cash: p.cash ?? null,
         completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
-        scenarioText: (document.querySelector('[data-scenario]')?.textContent || '').trim(),
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
       };
     });
     const pvSummary = airPreviewTest.summary || {};
@@ -2163,13 +2180,14 @@ async function main() {
     record(
       'unpaid shared preview shows measurements without award',
       'the same route can be tested for free in preview mode, displaying finite G and measurements, but without awarding or showing the milestone completed',
-      `sharedImport=${airPreviewTest.sharedImport} status=${airPreviewTest.rideStatus} samples=${airPreviewTest.samples} moments=${pvSummary.airtimeCount} airtime=${Number(pvSummary.airtime).toFixed(3)} gridKWh=${Number(pvSummary.gridEnergyKWh).toFixed(4)} minG=${pvSummary.minG} maxG=${pvSummary.maxG} lateral=${pvSummary.maxLateralG} completed=${JSON.stringify(airPreviewTest.completed)} scenario="${airPreviewTest.scenarioText.slice(0, 180)}"`,
+      `sharedImport=${airPreviewTest.sharedImport} status=${airPreviewTest.rideStatus} samples=${airPreviewTest.samples} moments=${pvSummary.airtimeCount} airtime=${Number(pvSummary.airtime).toFixed(3)} gridKWh=${Number(pvSummary.gridEnergyKWh).toFixed(4)} minG=${pvSummary.minG} maxG=${pvSummary.maxG} lateral=${pvSummary.maxLateralG} completed=${JSON.stringify(airPreviewTest.completed)} scenario="${airPreviewTest.airtimeText.slice(0, 180)}"`,
       airPreviewTest.sharedImport === true && airPreviewTest.rideStatus === 'complete' &&
         airPreviewTest.samples > 0 && Number(pvSummary.airtimeCount) >= 3 &&
         Number(pvSummary.airtime) >= 2.5 && Number(pvSummary.gridEnergyKWh) <= 0.08 && pvGFinite &&
         !airPreviewTest.completed.includes('airtime-goal') &&
-        !/milestone completed/i.test(airPreviewTest.scenarioText) &&
-        !/Airtime Goal complete/i.test(airPreviewTest.scenarioText)
+        airPreview.cash === airPreviewTest.cash && /Preview only/.test(airPreviewTest.airtimeText) &&
+        /4 moments, 2\.96 s, 0\.076 kWh/.test(airPreviewTest.airtimeText) &&
+        !/Airtime Goal complete/i.test(airPreviewTest.airtimeText)
     );
     await shot('airtime-unpaid-preview');
 

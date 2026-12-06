@@ -11,6 +11,7 @@ const PLAYBACK_SPEED = 4;
 const MONEY_EPSILON = 0.000001;
 const TERMINAL_SPEED_LIMIT = 3;
 const TERMINAL_SPEED_TOLERANCE = 1e-6;
+const AIRTIME_SCENARIO = SCENARIOS.find(({ id }) => id === 'airtime-goal');
 
 const state = {
   track: [...STARTER_TRACK],
@@ -1022,50 +1023,28 @@ function renderParkDetails() {
 }
 
 function renderScenario() {
-  const el = document.querySelector('[data-scenario]');
-  if (!el) return;
+  const scenario = state.park.scenario;
+  const completed = scenario?.completed || [];
+  const key = [state.rideVersion, state.sharedImport, scenario?.id, scenario?.status, completed.join(',')].join('|');
+  if (ui.scenarioKey === key) return;
+  ui.scenarioKey = key;
+
+  const detail = scenario?.status || scenario?.description || 'Keep building your park.';
+  setText(document.querySelector('[data-scenario]'), `${scenario?.name || 'Scenario'} · ${detail} Completed ${completed.length} of ${SCENARIOS.length} goals.`);
+
+  const goal = AIRTIME_SCENARIO.goal;
   const summary = testedSummary();
-  const shared = !!state.sharedImport;
-  const scenarioInputKey = `${state.rideVersion}|${state.park.scenario?.id}|${state.park.scenario?.status}|${state.park.open}|${state.park.guests}|${state.park.cash}|${state.park.reputation}|${shared ? 'preview' : 'paid'}`;
-  if (ui.scenarioKey === scenarioInputKey) return;
-  ui.scenarioKey = scenarioInputKey;
-  let scenario = state.park.scenario;
-  try {
-    if (!shared) {
-      const progress = scenarioProgress(state.park, summary);
-      scenario = progress?.scenario || scenario;
-    }
-  } catch {}
-  if (!scenario) {
-    setText(el, 'Complete a tested ride to open your park.');
-    return;
+  const criteria = `${goal.airtimeCount} moments, ${goal.airtime} s airtime, ≤${goal.gridEnergyKWh} kWh within G limits`;
+  let text = `Airtime goal · Complete a test with ${criteria}.`;
+  if (summary && state.sharedImport) {
+    text = `Airtime goal · Preview only · ${summary.airtimeCount} moments, ${formatNumber(summary.airtime, 2)} s, ${formatNumber(summary.gridEnergyKWh, 3)} kWh.`;
+  } else if (completed.includes(AIRTIME_SCENARIO.id)) {
+    text = 'Airtime goal complete.';
+  } else if (summary?.status === goal.status) {
+    const forcesWithinLimits = summary.minG >= goal.minG && summary.maxG <= goal.maxG && summary.maxLateralG <= goal.maxLateralG;
+    text = `Airtime goal · ${summary.airtimeCount}/${goal.airtimeCount} moments, ${formatNumber(summary.airtime, 2)}/${goal.airtime} s, ${formatNumber(summary.gridEnergyKWh, 3)}/${goal.gridEnergyKWh} kWh · ${forcesWithinLimits ? 'Within G limits' : 'Outside G limits'}.`;
   }
-  const completed = Array.isArray(state.park.scenario?.completed) ? state.park.scenario.completed.length : 0;
-  const detail = scenario.status || scenario.description || 'Keep building your park.';
-  let text = `${scenario.name || 'Scenario'}: ${detail} Completed ${completed} of ${SCENARIOS.length} goals.`;
-  if (summary) {
-    const checkedAirtime = Number.isFinite(summary.airtimeCount) ? summary.airtimeCount : 0;
-    const checkedAirtimeSeconds = Number.isFinite(summary.airtime) ? summary.airtime : 0;
-    const checkedGridEnergy = Number.isFinite(summary.gridEnergyKWh) ? summary.gridEnergyKWh : (Number.isFinite(summary.energyKWh) ? summary.energyKWh : 0);
-    const checkedMinG = Number.isFinite(summary.minG) ? summary.minG : NaN;
-    const checkedMaxG = Number.isFinite(summary.maxG) ? summary.maxG : NaN;
-    const checkedLateralG = Number.isFinite(summary.maxLateralG) ? summary.maxLateralG : NaN;
-    const gText = Number.isFinite(checkedMinG) && Number.isFinite(checkedMaxG) && Number.isFinite(checkedLateralG)
-      ? ` G ${checkedMinG.toFixed(2)}..${checkedMaxG.toFixed(2)}, lateral ${checkedLateralG.toFixed(2)}.`
-      : ' G telemetry unavailable.';
-    const progressText = `Airtime Goal: ${checkedAirtime}/3 moments, ${checkedAirtimeSeconds.toFixed(2)}/2.50 s, ${checkedGridEnergy.toFixed(3)}/0.080 kWh.${gText}`;
-    const awarded = Array.isArray(state.park.scenario?.completed) && state.park.scenario.completed.includes('airtime-goal');
-    if (shared) {
-      text += ` ${progressText} Preview only: no award or milestone completion.`;
-    } else if (awarded) {
-      text += ` Airtime Goal complete.`;
-    } else {
-      text += ` ${progressText}`;
-    }
-  } else {
-    text += ' Airtime Goal: run a test to measure progress.';
-  }
-  setText(el, text);
+  setText(document.querySelector('[data-airtime-goal]'), text);
 }
 
 function renderControls() {
