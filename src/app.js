@@ -769,9 +769,7 @@ function renderTopbar() {
 }
 
 function renderBudget() {
-  const tested = state.testedTrackKey === trackKey();
-  const conflict = tested ? state.clearanceAudit?.detail : '';
-  const key = `${trackKey()}|${conflict || ''}`;
+  const key = trackKey();
   if (ui.budgetKey === key) return;
   ui.budgetKey = key;
   const used = state.track.length;
@@ -784,7 +782,7 @@ function renderBudget() {
   }
   setText($('track-cost'), formatMoney(trackCost(state.track)));
   document.querySelectorAll('[data-track-count]').forEach((el) => setText(el, String(used)));
-  renderRouteReadout(conflict);
+  renderRouteReadout();
 }
 
 function terminalStationSpan(samples, ids) {
@@ -802,7 +800,7 @@ function terminalStationSpan(samples, ids) {
   return Number.isFinite(span) ? span : null;
 }
 
-function renderRouteReadout(conflict = null) {
+function renderRouteReadout() {
   const el = $('route-readout');
   if (!el) return;
   const samples = getGeometrySamples();
@@ -822,7 +820,6 @@ function renderRouteReadout(conflict = null) {
   } else {
     text = `Open route · ${total.toFixed(0)} m · terminal station missing`;
   }
-  if (conflict) text += ` · ${conflict}`;
   setText(el, text);
 }
 
@@ -1026,12 +1023,14 @@ function renderSummary() {
       setText(el, metricValue(el.dataset.metric, summary));
     });
   }
+  const guidance = conflict ? 'Rail clearance warning' : 'Scrub by click, drag, or arrow keys.';
   const caption = state.rideSamples
-    ? `${formatNumber(state.playbackTime, 2)} s · Scrub by click, drag, or arrow keys.${conflict ? ` ${conflict}` : ''}`
+    ? `${formatNumber(state.playbackTime, 2)} s · ${guidance}`
     : 'Run a test to see vertical and lateral G along the track.';
   if (ui.chartCaption !== caption) {
     ui.chartCaption = caption;
     setText($('chart-caption'), caption);
+    $('chart-caption')?.setAttribute('title', conflict || '');
   }
 }
 

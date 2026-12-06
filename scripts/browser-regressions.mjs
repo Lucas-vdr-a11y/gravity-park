@@ -780,7 +780,10 @@ async function main() {
     await clickSelector('[data-action="test"]');
     await sleep(900);
     const conflictTested = await snap();
-    const conflictReadout = await evFn(() => (document.getElementById('route-readout')?.textContent || '').trim());
+    const clearanceChart = await evFn(() => {
+      const caption = document.getElementById('chart-caption');
+      return { caption: caption?.textContent || '', detail: caption?.title || '' };
+    });
     const conflictCashBeforeOpen = conflictTested.cash;
     await clickSelector('[data-action="open"]');
     await sleep(300);
@@ -789,13 +792,13 @@ async function main() {
     record(
       'conflicting catalog route shows actionable clearance feedback and refuses opening',
       'a real catalog route with under-2.5 m nonlocal rail proximity still tests for telemetry but reports implicated piece numbers and blocks opening without charging cash',
-      `track=${JSON.stringify(conflictTested.track)} rideStatus=${conflictTested.rideStatus} samples=${conflictTested.rideSamples} metrics=${conflictTested.metricsPopulated}/10 readout="${conflictReadout}" status="${conflictTested.statusText}" open=${conflictOpen.open} cash=${conflictCashBeforeOpen}->${conflictOpen.cash} savedTrack=${JSON.stringify(conflictSave?.track || null)}`,
+      `track=${JSON.stringify(conflictTested.track)} rideStatus=${conflictTested.rideStatus} samples=${conflictTested.rideSamples} metrics=${conflictTested.metricsPopulated}/10 chart=${JSON.stringify(clearanceChart)} status="${conflictTested.statusText}" open=${conflictOpen.open} cash=${conflictCashBeforeOpen}->${conflictOpen.cash} savedTrack=${JSON.stringify(conflictSave?.track || null)}`,
       conflictPreview.sharedImport === true &&
         conflictTested.track.join() === conflictRouteIds.join() &&
         conflictTested.rideStatus === 'complete' && conflictTested.rideSamples > 10 && conflictTested.metricsPopulated === 10 &&
         /clearance conflict/i.test(conflictTested.statusText) &&
         /#3/.test(conflictTested.statusText) && /#4/.test(conflictTested.statusText) && /#9/.test(conflictTested.statusText) && /#10/.test(conflictTested.statusText) &&
-        /clearance conflict/i.test(conflictReadout) && /#3/.test(conflictReadout) &&
+        /clearance warning/i.test(clearanceChart.caption) && /#3/.test(clearanceChart.detail) &&
         conflictOpen.open === false && conflictOpen.cash === conflictCashBeforeOpen &&
         conflictSave?.track?.join() !== conflictRouteIds.join()
     );
