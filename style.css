@@ -1383,14 +1383,12 @@ button[disabled] {
 
 .metric dt {
   margin: 0 0 2px;
-  overflow: hidden;
   color: var(--ink-muted);
   font-size: 0.61rem;
   font-weight: 760;
   letter-spacing: 0.04em;
-  line-height: 1.1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.15;
+  overflow-wrap: normal;
 }
 
 .metric dd {
@@ -1400,6 +1398,7 @@ button[disabled] {
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   line-height: 1.05;
+  white-space: nowrap;
 }
 
 /* Live status */
@@ -1809,7 +1808,17 @@ button[disabled] {
   }
 
   .summary__grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .metric {
+    padding: 5px 6px;
+  }
+
+  .metric dt {
+    font-size: 0.58rem;
+    letter-spacing: 0.02em;
   }
 }
 
