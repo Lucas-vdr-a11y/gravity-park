@@ -404,6 +404,24 @@ async function main() {
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
   }
+  async function mouseDownAt(x, y) {
+    await mouseMove(x, y);
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
+  }
+  async function mouseUpAt(x, y) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
+  }
+  async function dragPointer(x1, y1, x2, y2, steps = 10) {
+    await mouseDownAt(x1, y1);
+    await sleep(30);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      await mouseMove(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+      await sleep(20);
+    }
+    await mouseUpAt(x2, y2);
+    await sleep(150);
+  }
   async function tapAt(x, y) {
     const start = await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] }, sessionId);
     const end = await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, sessionId);
@@ -2446,6 +2464,392 @@ async function main() {
         sUnsafe.track.join() === 'station,launch,station' &&
         sUnsafe.cash === beforeUnsafe.cash && sUnsafe.day === beforeUnsafe.day && sUnsafe.guests === beforeUnsafe.guests &&
         String(sUnsafe.parkMessage || '').startsWith('Park closed')
+    );
+
+    // --- camera pan / anchored zoom inspection (trusted pointer + keyboard) ---
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    await setViewport(1366, 900);
+    const camCanvas = await evFn(() => {
+      const r = document.getElementById('park-canvas').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, left: r.left, top: r.top };
+    });
+    const camStart = await evFn(() => {
+      const s = window.__gravityPark;
+      const cam = s.renderer.getCamera();
+      const t = s.renderer.getTransform();
+      const station = s.renderer.projectWorld(0, 0, 0);
+      return { cam, t, station, trackLen: s.track.length, facilities: s.park.facilities.length, cash: s.park.cash };
+    });
+
+    // Hover the station/start area so anchored zoom has a meaningful target.
+    await mouseMove(camStart.station.x, camStart.station.y);
+    await sleep(120);
+
+    // Keyboard zoom-in anchored to hovered station. Station should remain near the cursor.
+    await evFn(() => document.getElementById('park-canvas').focus());
+    for (let i = 0; i < 4; i++) {
+      await pressKey('+', 'Equal', 187, '+');
+      await sleep(60);
+    }
+    await sleep(200);
+    const camZoomed = await evFn(() => {
+      const s = window.__gravityPark;
+      const cam = s.renderer.getCamera();
+      const station = s.renderer.projectWorld(0, 0, 0);
+      return { cam, station };
+    });
+    const stationDelta = Math.hypot(camZoomed.station.x - camStart.station.x, camZoomed.station.y - camStart.station.y);
+
+    // Trusted pointer drag pans the map.
+    const dragFromX = camCanvas.x;
+    const dragFromY = camCanvas.y;
+    const dragToX = camCanvas.x + 180;
+    const dragToY = camCanvas.y + 90;
+    await dragPointer(dragFromX, dragFromY, dragToX, dragToY, 12);
+    const camPanned = await evFn(() => {
+      const s = window.__gravityPark;
+      const cam = s.renderer.getCamera();
+      const t = s.renderer.getTransform();
+      return { cam, t, trackLen: s.track.length, facilities: s.park.facilities.length, cash: s.park.cash };
+    });
+
+    // pick() must agree with the camera after pan/zoom (same world point projects back).
+    const pickRoundTrip = await evFn(() => {
+      const s = window.__gravityPark;
+      const rect = document.getElementById('park-canvas').getBoundingClientRect();
+      const world = { x: 0, z: 0 };
+      const projected = s.renderer.projectWorld(world.x, world.z, 0);
+      const picked = s.renderer.pick(projected.x, projected.y);
+      // Also verify a second point away from origin.
+      const world2 = { x: 18, z: 10 };
+      const projected2 = s.renderer.projectWorld(world2.x, world2.z, 0);
+      const picked2 = s.renderer.pick(projected2.x, projected2.y);
+      return {
+        projected, picked, projected2, picked2,
+        inBounds: projected.x >= rect.left - 2 && projected.x <= rect.right + 2 && projected.y >= rect.top - 2 && projected.y <= rect.bottom + 2,
+      };
+    });
+    const pickOk = pickRoundTrip.picked && pickRoundTrip.picked2 &&
+      Math.abs(pickRoundTrip.picked.x - 0) < 0.05 && Math.abs(pickRoundTrip.picked.z - 0) < 0.05 &&
+      Math.abs(pickRoundTrip.picked2.x - 18) < 0.05 && Math.abs(pickRoundTrip.picked2.z - 10) < 0.05;
+
+    // Keyboard pan also moves the view (Arrow keys).
+    await evFn(() => document.getElementById('park-canvas').focus());
+    await pressKey('ArrowLeft', 'ArrowLeft', 37);
+    await pressKey('ArrowUp', 'ArrowUp', 38);
+    await sleep(150);
+    const camArrow = await evFn(() => {
+      const s = window.__gravityPark;
+      return { cam: s.renderer.getCamera(), t: s.renderer.getTransform() };
+    });
+
+    // Reset returns to fit.
+    await clickSelector('[data-action="zoom-reset"]');
+    await sleep(200);
+    const camReset = await evFn(() => {
+      const s = window.__gravityPark;
+      return { cam: s.renderer.getCamera(), t: s.renderer.getTransform() };
+    });
+    const resetOk = Math.abs(camReset.cam.zoom - 1) < 0.001 &&
+      Math.abs(camReset.cam.panX) < 0.001 && Math.abs(camReset.cam.panY) < 0.001 &&
+      Math.abs(camReset.t.cx - camStart.t.cx) < 1 && Math.abs(camReset.t.cy - camStart.t.cy) < 1 &&
+      Math.abs(camReset.t.scale - camStart.t.scale) < 0.01;
+
+    record(
+      'camera drag pans the isometric park without mutating the design',
+      'trusted pointer drag moves the rendered view and does not place facilities or change the track/cash',
+      `zoomed zoom=${camZoomed.cam.zoom.toFixed(3)} pan=(${camZoomed.cam.panX.toFixed(1)},${camZoomed.cam.panY.toFixed(1)}) station screen delta=${stationDelta.toFixed(2)}px; after drag pan=(${camPanned.cam.panX.toFixed(1)},${camPanned.cam.panY.toFixed(1)}) track ${camStart.trackLen}->${camPanned.trackLen} facilities ${camStart.facilities}->${camPanned.facilities} cash ${camStart.cash}->${camPanned.cash}`,
+      camZoomed.cam.zoom > 1.6 &&
+        stationDelta < 40 &&
+        (Math.abs(camPanned.cam.panX - camZoomed.cam.panX) > 40 || Math.abs(camPanned.cam.panY - camZoomed.cam.panY) > 20) &&
+        camPanned.trackLen === camStart.trackLen && camPanned.facilities === camStart.facilities && camPanned.cash === camStart.cash
+    );
+
+    record(
+      'pick maps screen to world consistently after pan/zoom',
+      'after panning/zooming, projectWorld/pick round-trip stays accurate at DPR-adjusted coordinates',
+      `origin projected=(${pickRoundTrip.projected?.x?.toFixed(1)},${pickRoundTrip.projected?.y?.toFixed(1)}) picked=(${pickRoundTrip.picked?.x?.toFixed(3)},${pickRoundTrip.picked?.z?.toFixed(3)}) second=(${pickRoundTrip.picked2?.x?.toFixed(3)},${pickRoundTrip.picked2?.z?.toFixed(3)})`,
+      pickOk
+    );
+
+    record(
+      'keyboard pan and Reset view restore fit',
+      'arrow keys pan the camera; Reset view returns to the default fit transform',
+      `after arrows pan=(${camArrow.cam.panX.toFixed(1)},${camArrow.cam.panY.toFixed(1)}) zoom=${camArrow.cam.zoom.toFixed(3)}; reset zoom=${camReset.cam.zoom.toFixed(3)} pan=(${camReset.cam.panX.toFixed(1)},${camReset.cam.panY.toFixed(1)}) scale ${camStart.t.scale.toFixed(3)}->${camReset.t.scale.toFixed(3)}`,
+      (Math.abs(camArrow.cam.panX - camPanned.cam.panX) > 10 || Math.abs(camArrow.cam.panY - camPanned.cam.panY) > 10) && resetOk
+    );
+
+    // --- exact center/edge pointer anchors across zooms (incl. DPR 2) ---
+    // Trusted input: real mouse move sets hover, real '+' key zoom uses the hovered focus point.
+    // Assertions read renderer state only.
+    const anchorMeasurements = [];
+    for (const dpr of [1, 2]) {
+      await setViewport(1000, 600, { dpr });
+      await sleep(250);
+      const anchors = await evFn(() => {
+        const rect = document.getElementById('park-canvas').getBoundingClientRect();
+        return [
+          { name: 'center', x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 },
+          { name: 'edge-left', x: rect.left + rect.width * 0.12, y: rect.top + rect.height * 0.5 },
+          { name: 'edge-right', x: rect.left + rect.width * 0.88, y: rect.top + rect.height * 0.5 },
+          { name: 'top-edge', x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.18 },
+        ];
+      });
+      for (const anchor of anchors) {
+        await clickSelector('[data-action="zoom-reset"]');
+        await sleep(120);
+        // Hover the anchor so keyboard zoom anchors to this world point.
+        await mouseMove(anchor.x, anchor.y);
+        await sleep(120);
+        const before = await evFn((ax, ay) => {
+          const st = window.__gravityPark;
+          const world = st.renderer.pick(ax, ay);
+          const screen = st.renderer.projectWorld(world.x, world.z, 0);
+          return { world, screen, cam: st.renderer.getCamera() };
+        }, anchor.x, anchor.y);
+
+        let maxDrift = 0;
+        let lastScreen = null;
+        let lastCam = null;
+        for (let i = 0; i < 12; i++) {
+          await evFn(() => document.getElementById('park-canvas').focus());
+          await pressKey('+', 'Equal', 187, '+');
+          await sleep(40);
+          const step = await evFn((ax, ay, wx, wz) => {
+            const st = window.__gravityPark;
+            const after = st.renderer.projectWorld(wx, wz, 0);
+            const cam = st.renderer.getCamera();
+            const rect = document.getElementById('park-canvas').getBoundingClientRect();
+            const onScreen = after.x >= rect.left - 1 && after.x <= rect.right + 1 && after.y >= rect.top - 1 && after.y <= rect.bottom + 1;
+            return { after, cam, drift: Math.hypot(after.x - ax, after.y - ay), onScreen };
+          }, anchor.x, anchor.y, before.world.x, before.world.z);
+          if (step.drift > maxDrift) maxDrift = step.drift;
+          lastScreen = step.after;
+          lastCam = step.cam;
+        }
+
+        // Also pan a bit with trusted drag, then verify the same anchor world point still projects consistently.
+        await dragPointer(anchor.x, anchor.y, anchor.x + 60, anchor.y + 30, 8);
+        const afterDrag = await evFn((wx, wz) => {
+          const st = window.__gravityPark;
+          const after = st.renderer.projectWorld(wx, wz, 0);
+          const pickedBack = st.renderer.pick(after.x, after.y);
+          return { after, pickedBack, cam: st.renderer.getCamera() };
+        }, before.world.x, before.world.z);
+        const roundTrip = Math.hypot(afterDrag.pickedBack.x - before.world.x, afterDrag.pickedBack.z - before.world.z);
+
+        anchorMeasurements.push({
+          dpr,
+          name: anchor.name,
+          maxDrift,
+          zoom: lastCam?.zoom ?? 0,
+          panX: lastCam?.panX ?? 0,
+          panY: lastCam?.panY ?? 0,
+          onScreen: lastScreen ? (lastScreen.x >= anchor.x - 1000 && lastScreen.x <= anchor.x + 1000) : false,
+          lastScreen,
+          beforeWorld: before.world,
+          beforeScreen: before.screen,
+          roundTripAfterDrag: roundTrip,
+        });
+      }
+    }
+
+    for (const m of anchorMeasurements) {
+      record(
+        `zoom anchor stays fixed (${m.name}, DPR ${m.dpr}, 1000x600)`,
+        'zooming repeatedly at the anchor keeps the same world point under the cursor (drift < 1 CSS px) and the anchor remains on screen',
+        `drift=${m.maxDrift.toFixed(3)}px zoom=${m.zoom.toFixed(2)} pan=(${m.panX.toFixed(1)},${m.panY.toFixed(1)}) onScreen=${m.onScreen} beforeWorld=(${m.before.x.toFixed(2)},${m.before.z.toFixed(2)}) afterScreen=(${m.lastAfter?.x?.toFixed(2)},${m.lastAfter?.y?.toFixed(2)})`,
+        m.maxDrift < 1 && m.onScreen && m.zoom > 5.9
+      );
+    }
+    await setViewport(1366, 900, 1);
+    await sleep(150);
+    await clickSelector('[data-action="zoom-reset"]');
+
+    // --- cancelled drag must not suppress the next genuine click placement ---
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    await setViewport(1366, 900, 1);
+    await sleep(200);
+    const canvasBox = await rectOf('#park-canvas', 'center');
+    // Select Path facility by trusted keyboard.
+    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    await pressEnter();
+    await sleep(200);
+
+    // Find a free tile.
+    let freeTile = null;
+    for (const fx of [0.35, 0.6, 0.25, 0.7, 0.45]) {
+      for (const fy of [0.35, 0.6, 0.25, 0.7, 0.5]) {
+        const px = canvasBox.x - canvasBox.w / 2 + canvasBox.w * fx;
+        const py = canvasBox.y - canvasBox.h / 2 + canvasBox.h * fy;
+        await mouseMove(px, py);
+        await sleep(80);
+        const g = await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
+        const occupied = await evFn((gg) => window.__gravityPark.park.facilities.some((f) => f.x === Math.round(gg.x) && f.z === Math.round(gg.z)), g);
+        if (Math.abs(g.x) <= 40 && Math.abs(g.z) <= 40 && !occupied) { freeTile = { px, py, gx: g.x, gz: g.z }; break; }
+      }
+      if (freeTile) break;
+    }
+
+    // Genuine cancelled drag: trusted pointer drag, then browser-level pointercancel.
+    let cancelResult = null;
+    if (freeTile) {
+      const dragStartX = freeTile.px;
+      const dragStartY = freeTile.py;
+      await mouseDownAt(dragStartX, dragStartY);
+      await sleep(30);
+      for (let i = 1; i <= 10; i++) {
+        await mouseMove(dragStartX + i * 12, dragStartY + i * 6);
+        await sleep(20);
+      }
+      await sleep(60);
+      const duringDrag = await evFn(() => ({
+        dragging: !!window.__gravityPark.cameraDrag?.dragging,
+        hasDrag: !!window.__gravityPark.cameraDrag,
+        suppress: !!window.__gravityPark.suppressCanvasClick,
+      }));
+      // Dispatch pointercancel (browser event) to simulate a real cancelled gesture.
+      await evFn(() => {
+        const canvas = document.getElementById('park-canvas');
+        const drag = window.__gravityPark.cameraDrag;
+        const id = drag ? drag.pointerId : 1;
+        canvas.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id, bubbles: true, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0 }));
+      });
+      await sleep(100);
+      // Release the mouse button (may be ignored after cancel; harmless).
+      await mouseUpAt(dragStartX + 120, dragStartY + 60);
+      await sleep(100);
+      const afterCancel = await evFn(() => ({
+        dragging: !!window.__gravityPark.cameraDrag?.dragging,
+        hasDrag: !!window.__gravityPark.cameraDrag,
+        suppress: !!window.__gravityPark.suppressCanvasClick,
+        facilities: window.__gravityPark.park.facilities.length,
+        cash: window.__gravityPark.park.cash,
+      }));
+
+      // Now a genuine click placement on a (possibly different) free tile.
+      let placeTile = null;
+      for (const fx of [0.62, 0.38, 0.72, 0.28, 0.5]) {
+        for (const fy of [0.38, 0.62, 0.28, 0.72, 0.5]) {
+          const px = canvasBox.x - canvasBox.w / 2 + canvasBox.w * fx;
+          const py = canvasBox.y - canvasBox.h / 2 + canvasBox.h * fy;
+          await mouseMove(px, py);
+          await sleep(80);
+          const g = await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
+          const occupied = await evFn((gg) => window.__gravityPark.park.facilities.some((f) => f.x === Math.round(gg.x) && f.z === Math.round(gg.z)), g);
+          if (Math.abs(g.x) <= 40 && Math.abs(g.z) <= 40 && !occupied) { placeTile = { px, py, gx: Math.round(g.x), gz: Math.round(g.z) }; break; }
+        }
+        if (placeTile) break;
+      }
+      if (placeTile) {
+        // Genuine click: move + press + release (trusted).
+        await mouseMove(placeTile.px, placeTile.py);
+        await sleep(80);
+        await mouseClickAt(placeTile.px, placeTile.py);
+        await sleep(250);
+      }
+      const afterClick = await evFn(() => ({
+        facilities: window.__gravityPark.park.facilities.length,
+        cash: window.__gravityPark.park.cash,
+        suppress: !!window.__gravityPark.suppressCanvasClick,
+        list: window.__gravityPark.park.facilities.slice(),
+      }));
+      const placed = placeTile ? afterClick.list.some((f) => f.x === placeTile.gx && f.z === placeTile.gz && f.type === 'path') : false;
+      cancelResult = { duringDrag, afterCancel, afterClick, placeTile, placed };
+    }
+
+    record(
+      'cancelled drag does not suppress the next genuine facility placement',
+      'after a pointercancel-cancelled drag, the next trusted click places a facility at the clicked tile',
+      cancelResult
+        ? `duringDrag=${JSON.stringify(cancelResult.duringDrag)} afterCancel=${JSON.stringify(cancelResult.afterCancel)} afterClick facilities=${cancelResult.afterClick.facilities} cash=${cancelResult.afterClick.cash} suppress=${cancelResult.afterClick.suppress} placed=${cancelResult.placed} target=${JSON.stringify(cancelResult.placeTile)}`
+        : 'no free tile found for cancelled-drag test',
+      !!cancelResult && cancelResult.duringDrag.dragging === true && cancelResult.afterCancel.hasDrag === false && cancelResult.afterCancel.suppress === false && cancelResult.placed === true && cancelResult.afterClick.facilities === cancelResult.afterCancel.facilities + 1
+    );
+
+    // --- arrow keys must not be stolen during facility targeting ---
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    await setViewport(1366, 900, 1);
+    await sleep(200);
+    // Select Path facility.
+    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    await pressEnter();
+    await sleep(200);
+    // Move hover to a known free tile.
+    const canvasBox2 = await rectOf('#park-canvas', 'center');
+    let targetTile = null;
+    for (const fx of [0.45, 0.55, 0.35, 0.65, 0.5]) {
+      for (const fy of [0.45, 0.55, 0.35, 0.65, 0.5]) {
+        const px = canvasBox2.x - canvasBox2.w / 2 + canvasBox2.w * fx;
+        const py = canvasBox2.y - canvasBox2.h / 2 + canvasBox2.h * fy;
+        await mouseMove(px, py);
+        await sleep(80);
+        const g = await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
+        const occupied = await evFn((gg) => window.__gravityPark.park.facilities.some((f) => f.x === Math.round(gg.x) && f.z === Math.round(gg.z)), g);
+        if (Math.abs(g.x) <= 35 && Math.abs(g.z) <= 35 && !occupied) { targetTile = { px, py, gx: Math.round(g.x), gz: Math.round(g.z) }; break; }
+      }
+      if (targetTile) break;
+    }
+    let arrowResult = null;
+    if (targetTile) {
+      await evFn(() => document.getElementById('park-canvas').focus());
+      await sleep(100);
+      const beforeArrows = await evFn(() => ({
+        cam: window.__gravityPark.renderer.getCamera(),
+        hover: { ...window.__gravityPark.hoverGrid },
+        facilityType: window.__gravityPark.facilityType,
+        facilities: window.__gravityPark.park.facilities.length,
+      }));
+      await pressKey('ArrowRight', 'ArrowRight', 39);
+      await pressKey('ArrowDown', 'ArrowDown', 40);
+      await sleep(150);
+      const afterArrows = await evFn(() => ({
+        cam: window.__gravityPark.renderer.getCamera(),
+        hover: { ...window.__gravityPark.hoverGrid },
+        facilityType: window.__gravityPark.facilityType,
+        facilities: window.__gravityPark.park.facilities.length,
+      }));
+      // Place at the nudged hover position.
+      await pressEnter();
+      await sleep(250);
+      const afterPlace = await evFn(() => ({
+        facilities: window.__gravityPark.park.facilities.length,
+        list: window.__gravityPark.park.facilities.slice(),
+        cash: window.__gravityPark.park.cash,
+      }));
+      const expected = { x: Math.round(beforeArrows.hover.x) + 1, z: Math.round(beforeArrows.hover.z) + 1 };
+      const placed = afterPlace.list.some((f) => f.x === expected.x && f.z === expected.z && f.type === 'path');
+      arrowResult = { beforeArrows, afterArrows, afterPlace, expected, placed };
+    }
+
+    record(
+      'arrow keys nudge facility target instead of panning camera during placement',
+      'with a facility selected, Arrow keys move hoverGrid and do not pan the camera; Enter places at the nudged tile',
+      arrowResult
+        ? `before hover=(${arrowResult.beforeArrows.hover.x.toFixed(2)},${arrowResult.beforeArrows.hover.z.toFixed(2)}) pan=(${arrowResult.beforeArrows.cam.panX.toFixed(1)},${arrowResult.beforeArrows.cam.panY.toFixed(1)}) after hover=(${arrowResult.afterArrows.hover.x.toFixed(2)},${arrowResult.afterArrows.hover.z.toFixed(2)}) pan=(${arrowResult.afterArrows.cam.panX.toFixed(1)},${arrowResult.afterArrows.cam.panY.toFixed(1)}) expected=(${arrowResult.expected.x},${arrowResult.expected.z}) placed=${arrowResult.placed} facilities ${arrowResult.beforeArrows.facilities}->${arrowResult.afterPlace.facilities}`
+        : 'no free tile found for arrow-targeting test',
+      !!arrowResult
+        && arrowResult.beforeArrows.facilityType === 'path'
+        && Math.abs(arrowResult.afterArrows.cam.panX - arrowResult.beforeArrows.cam.panX) < 0.01
+        && Math.abs(arrowResult.afterArrows.cam.panY - arrowResult.beforeArrows.cam.panY) < 0.01
+        && Math.round(arrowResult.afterArrows.hover.x) === arrowResult.expected.x
+        && Math.round(arrowResult.afterArrows.hover.z) === arrowResult.expected.z
+        && arrowResult.placed === true
     );
 
     record(

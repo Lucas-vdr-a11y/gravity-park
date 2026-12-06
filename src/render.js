@@ -135,8 +135,9 @@ function placePond(bounds, baseRx, baseRz, obstacles) {
 export function createRenderer(canvas) {
   let ctx = typeof canvas?.getContext === 'function' ? canvas.getContext('2d') : null;
   let renderCtx = ctx;
-  let zoomLevel = 1;
+  const cam = { zoom: 1, panX: 0, panY: 0 };
   let transform = { cx: 0, cy: 0, scale: 8 };
+  let base = { cx: 0, cy: 0, scale: 8, minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
   let lastView = null;
   let lastSize = '';
   let staticKey = '';
@@ -209,13 +210,47 @@ export function createRenderer(canvas) {
     const scale = Math.min(
       width / (Math.max(10, (pxMax - pxMin) * pad)),
       height / (Math.max(8, (pyMax - pyMin) * pad)),
-    ) * zoomLevel;
-    transform = {
+    );
+    const nextBase = {
       cx: width / 2 - ((pxMin + pxMax) / 2) * scale,
       cy: height / 2 - ((pyMin + pyMax) / 2) * scale + Math.max(10, height * 0.035),
       scale,
+      minX, maxX, minZ, maxZ, width, height,
     };
+    const baseChanged = !base
+      || Math.abs(nextBase.cx - base.cx) > 0.01
+      || Math.abs(nextBase.cy - base.cy) > 0.01
+      || Math.abs(nextBase.scale - base.scale) > 0.0001
+      || nextBase.minX !== base.minX || nextBase.maxX !== base.maxX
+      || nextBase.minZ !== base.minZ || nextBase.maxZ !== base.maxZ;
+    const hadCamera = cam.zoom !== 1 || cam.panX !== 0 || cam.panY !== 0;
+    if (baseChanged && hadCamera) {
+      // Preserve the world point currently at the viewport center across content-bounds
+      // changes (e.g. adding/removing track parts) so the camera target stays coherent.
+      const point = screenToWorld(base.width / 2, base.height / 2);
+      base = nextBase;
+      applyCamera();
+      keepPointAt(point, width / 2, height / 2);
+    } else {
+      base = nextBase;
+      applyCamera();
+      if (hadCamera) clampPan();
+    }
     return { minX, maxX, minZ, maxZ, midX: (minX + maxX) / 2, midZ: (minZ + maxZ) / 2, maxY, contentSpan };
+  }
+
+  function applyCamera() {
+    transform = {
+      cx: base.cx + cam.panX,
+      cy: base.cy + cam.panY,
+      scale: base.scale * cam.zoom,
+    };
+  }
+
+  function screenToWorld(sx, sy) {
+    const dx = (sx - transform.cx) / (ISO_X * transform.scale);
+    const dz = (sy - transform.cy) / (ISO_Y * transform.scale);
+    return { x: (dx + dz) / 2, z: (dz - dx) / 2 };
   }
 
   function poly(coords, fill, stroke, lineWidth) {
@@ -866,6 +901,43 @@ export function createRenderer(canvas) {
   }) : null;
   ro?.observe(canvas);
 
+  function clampPan() {
+    const width = canvas.width || 1;
+    const height = canvas.height || 1;
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const margin = Math.min(120 * dpr, width * 0.2, height * 0.2);
+    const { minX, maxX, minZ, maxZ, cx, cy } = base;
+    const scale = transform.scale;
+    const minScreenX = cx + (minX - maxZ) * ISO_X * scale;
+    const maxScreenX = cx + (maxX - minZ) * ISO_X * scale;
+    const minScreenY = cy + (minX + minZ) * ISO_Y * scale;
+    const maxScreenY = cy + (maxX + maxZ) * ISO_Y * scale;
+    cam.panX = Math.min(width - margin - minScreenX, Math.max(margin - maxScreenX, cam.panX));
+    cam.panY = Math.min(height - margin - minScreenY, Math.max(margin - maxScreenY, cam.panY));
+    applyCamera();
+  }
+
+  function keepPointAt(point, sx, sy) {
+    const shifted = project(point.x, point.z);
+    cam.panX += sx - shifted.x;
+    cam.panY += sy - shifted.y;
+    clampPan();
+  }
+
+  function zoomAt(delta, clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const sx = (clientX - rect.left) * dpr;
+    const sy = (clientY - rect.top) * dpr;
+    const point = screenToWorld(sx, sy);
+    const next = Math.max(0.45, Math.min(6, cam.zoom * (delta > 0 ? 1.2 : 1 / 1.2)));
+    if (next === cam.zoom) return false;
+    cam.zoom = next;
+    applyCamera();
+    keepPointAt(point, sx, sy);
+    return true;
+  }
+
   const renderer = {
     renderedAgents: 0,
     projectedAgents: 0,
@@ -877,16 +949,29 @@ export function createRenderer(canvas) {
     occupiedCells: 0,
     heroAgents: 0,
     draw,
-    zoom(delta) { zoomLevel = Math.max(0.45, Math.min(3.5, zoomLevel * (delta > 0 ? 1.2 : 1 / 1.2))); },
-    reset() { zoomLevel = 1; },
+    zoom(delta) { return zoomAt(delta, canvas.getBoundingClientRect().left + canvas.getBoundingClientRect().width / 2, canvas.getBoundingClientRect().top + canvas.getBoundingClientRect().height / 2); },
+    zoomAt,
+    panBy(dx, dy) {
+      cam.panX += dx;
+      cam.panY += dy;
+      clampPan();
+      return true;
+    },
+    reset() { cam.zoom = 1; cam.panX = 0; cam.panY = 0; applyCamera(); return true; },
+    getCamera() { return { zoom: cam.zoom, panX: cam.panX, panY: cam.panY, baseScale: base.scale, scale: transform.scale }; },
+    getTransform() { return { ...transform }; },
+    projectWorld(x, z, y = 0) {
+      const p = project(x, z, y);
+      const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+      const rect = canvas.getBoundingClientRect();
+      return { x: rect.left + p.x / dpr, y: rect.top + p.y / dpr, px: p.x, py: p.y };
+    },
     pick(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
       const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
       const sx = (clientX - rect.left) * dpr;
       const sy = (clientY - rect.top) * dpr;
-      const dx = (sx - transform.cx) / (ISO_X * transform.scale);
-      const dz = (sy - transform.cy) / (ISO_Y * transform.scale);
-      return { x: (dx + dz) / 2, z: (dz - dx) / 2 };
+      return screenToWorld(sx, sy);
     },
     get bounds() { return lastBounds; },
     get scenery() { return lastScenery; },

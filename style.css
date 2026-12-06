@@ -1031,6 +1031,10 @@ button[disabled] {
   outline-color: var(--cream);
 }
 
+.viewport__canvas.is-panning {
+  cursor: grabbing;
+}
+
 .viewport__overlay {
   position: absolute;
   z-index: 2;
