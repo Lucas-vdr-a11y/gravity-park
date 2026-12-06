@@ -592,8 +592,18 @@ async function main() {
       if (!point) fail(`${label}: no chart coordinate maps to the highest absolute vertical G sample`);
       await mouseClickAt(point.x, point.y);
       const { progress } = await snap();
-      if (progress !== point.index) fail(`${label}: chart click selected sample ${progress}, expected ${point.index}`);
-      return `Selected sample ${point.index} at ${point.verticalG.toFixed(3)} vertical G.`;
+      const offset = point.index - progress;
+      if (!Number.isInteger(progress) || Math.abs(offset) > 6) {
+        fail(`${label}: chart click selected sample ${progress}, outside the target area of sample ${point.index}`);
+      }
+      // A CSS pixel can cover several samples on the phone. Use the chart's
+      // single-sample arrow controls to reach the exact point after clicking.
+      for (let i = 0; i < Math.abs(offset); i += 1) {
+        if (offset > 0) await pressKey('ArrowRight', 'ArrowRight', 39);
+        else await pressKey('ArrowLeft', 'ArrowLeft', 37);
+      }
+      if ((await snap()).progress !== point.index) fail(`${label}: chart arrow keys did not reach sample ${point.index}`);
+      return `Selected sample ${point.index} at ${point.verticalG.toFixed(3)} vertical G by click and ${Math.abs(offset)} arrow steps.`;
     };
 
     // Write a red/pending manifest before any desktop work so an old green manifest
