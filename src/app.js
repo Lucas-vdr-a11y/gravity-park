@@ -1,4 +1,5 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
+import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
 import { FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, SCENARIOS } from './park.js';
 import { createCrowd } from './guests.js';
@@ -40,6 +41,7 @@ const state = {
   canvas: null,
   telemetryCanvas: null,
   testedTrackKey: null,
+  clearanceAudit: null,
   rideVersion: 0,
   sharedImport: false,
   paidTrack: [...STARTER_TRACK],
@@ -259,6 +261,7 @@ function invalidateRide() {
   state.progress = null;
   state.playbackTime = 0;
   state.testedTrackKey = null;
+  state.clearanceAudit = null;
   state.rideVersion += 1;
 }
 
@@ -427,6 +430,29 @@ function testedSummary() {
   return { ...state.rideSummary, status: state.rideStatus };
 }
 
+function auditTrackSamples(samples) {
+  let audit;
+  try {
+    audit = auditClearance(samples, { closed: getCircuitStatus(samples).closed, includeDetails: false });
+  } catch {
+    const detail = 'Rail clearance could not be checked.';
+    return { ok: false, detail, reason: detail };
+  }
+  if (audit.ok) return { ok: true };
+  const listedParts = audit.implicatedParts.slice(0, 6).map((part) => `#${part + 1}`);
+  const remaining = audit.implicatedParts.length - listedParts.length;
+  const parts = `${listedParts.join(', ')}${remaining ? ` +${remaining}` : ''}`;
+  const where = parts ? ` between parts ${parts}` : '';
+  const gap = `${audit.minDistance.toFixed(3)} m`;
+  const detail = `Rail clearance conflict${where}: ${gap} apart (need ${audit.clearance.toFixed(1)} m).`;
+  return {
+    ok: false,
+    parts,
+    reason: `${detail} Adjust nearby pieces before opening.`,
+    detail,
+  };
+}
+
 function runTest() {
   const checked = validateCandidate(state.track);
   if (!checked.ok) {
@@ -434,20 +460,22 @@ function runTest() {
     return;
   }
   const result = ride(checked.samples, {});
+  const clearance = auditTrackSamples(checked.samples);
   stopAnim();
   state.rideSamples = result.samples;
   state.rideStatus = result.status;
   state.rideSummary = result.summary;
   state.testedTrackKey = trackKey();
+  state.clearanceAudit = clearance;
   state.rideVersion += 1;
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  if (result.status !== 'complete' && state.park.open && !state.sharedImport) {
+  if ((result.status !== 'complete' || !clearance.ok) && state.park.open && !state.sharedImport) {
     state.park = {
       ...state.park,
       open: false,
-      message: 'Park closed because the latest test did not complete.',
+      message: clearance.ok ? 'Park closed because the latest test did not complete.' : clearance.reason,
     };
     state.crowd = null;
     stopCrowdRaf();
@@ -457,7 +485,8 @@ function runTest() {
   }
   setWorkspaceMode('test', { render: false });
   renderAll();
-  status(`Test ride: ${result.status}.`);
+  if (!clearance.ok) status(`Test ride: ${result.status}. ${clearance.detail}`);
+  else status(`Test ride: ${result.status}.`);
   if (!state.sharedImport) autosave();
 }
 
@@ -473,22 +502,26 @@ function recoverTestedRide() {
     return;
   }
   const result = ride(checked.samples, {});
+  const clearance = auditTrackSamples(checked.samples);
   state.rideSamples = result.samples;
   state.rideStatus = result.status;
   state.rideSummary = result.summary;
   state.testedTrackKey = trackKey();
+  state.clearanceAudit = clearance;
   state.rideVersion += 1;
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
   const terminalIssue = result.status === 'complete' ? terminalRouteIssue(result.samples) : null;
-  if (result.status !== 'complete' || terminalIssue) {
+  if (result.status !== 'complete' || terminalIssue || !clearance.ok) {
     state.park = {
       ...state.park,
       open: false,
       message: result.status !== 'complete'
         ? 'Park closed because the restored test did not complete.'
-        : `Park closed because the tested route cannot open the park: ${terminalIssue}.`,
+        : terminalIssue
+          ? `Park closed because the tested route cannot open the park: ${terminalIssue}.`
+          : `Park closed. ${clearance.reason}`,
     };
     state.crowd = null;
     stopCrowdRaf();
@@ -592,6 +625,14 @@ function operateRide() {
   const terminalIssue = terminalRouteIssue(state.rideSamples);
   if (terminalIssue) {
     status(`Cannot open: ${terminalIssue}.`);
+    return;
+  }
+  if (state.testedTrackKey !== trackKey() || !state.clearanceAudit) {
+    status('Run a test ride before opening. Clearance must be checked on the tested track.');
+    return;
+  }
+  if (!state.clearanceAudit.ok) {
+    status(state.clearanceAudit.reason);
     return;
   }
 
@@ -993,6 +1034,8 @@ function metricValue(key, summary) {
 
 function renderSummary() {
   const summary = state.rideSummary;
+  const tested = state.testedTrackKey === trackKey();
+  const conflict = tested && state.clearanceAudit?.ok === false ? state.clearanceAudit : null;
   const metricsKey = `${state.rideVersion}|${state.rideStatus || 'none'}`;
   if (ui.summaryMetricsKey !== metricsKey) {
     ui.summaryMetricsKey = metricsKey;
@@ -1000,12 +1043,16 @@ function renderSummary() {
       setText(el, metricValue(el.dataset.metric, summary));
     });
   }
+  const guidance = conflict
+    ? `Clearance warning${conflict.parts ? ` · ${conflict.parts}` : ''}`
+    : 'Scrub by click, drag, or arrow keys.';
   const caption = state.rideSamples
-    ? `${formatNumber(state.playbackTime, 2)} s · Scrub by click, drag, or arrow keys.`
+    ? `${formatNumber(state.playbackTime, 2)} s · ${guidance}`
     : 'Run a test to see vertical and lateral G along the track.';
   if (ui.chartCaption !== caption) {
     ui.chartCaption = caption;
     setText($('chart-caption'), caption);
+    $('chart-caption')?.setAttribute('title', conflict?.detail || '');
   }
 }
 

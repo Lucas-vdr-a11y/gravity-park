@@ -17,7 +17,7 @@ Gravity Park is a zero-dependency browser theme-park game: design a roller coast
 ## How it plays
 
 - **Build.** Assemble a draft from stations, lifts, drops, hills, banked turns, loops, launches, brakes and straights. Every route starts at a station. Add a terminal station to finish a one-way route, or bring the track back on a level, straight approach aligned with the starting station to join a circuit. The builder displays the measured route length and return-station length. Select a timeline step to replace or remove it, or use Undo and Redo to compare designs. [Joined circuit example](https://lucas-vdr-a11y.github.io/gravity-park/?track=1snLLttttLLs).
-- **Test.** Run the ride on the current design. The test records speed, G forces and energy along the track and reports `complete`, `rollback`, or `stalled`. To open the park, complete a test within the game's force limits and finish at a terminal station at 3 m/s or less. [Example of a launch that arrives too fast](docs/screenshots/test-terminal-refusal.png).
+- **Test.** Run the ride on the current design. The test records speed, G forces and energy along the track and reports `complete`, `rollback`, or `stalled`. To open the park, complete a test within the game's force limits and finish at a terminal station at 3 m/s or less. The test also identifies nonadjacent rail centerlines that are closer than 2.5 m. [Example of a launch that arrives too fast](docs/screenshots/test-terminal-refusal.png).
 - **Park.** Place connected amenities (`Path`, `Snack Stand`, `Thrill Ride`) on the grid. Non-path facilities must connect to a path that reaches the entrance. Set ticket price, maintain wear, open/close the park, and advance the day. Open days simulate guests by preference cohort, revenue, real ride energy cost, maintenance, wear, reputation, and scenario progress. Riders remember comfort and nausea across days, which changes future attendance and income. [Day four park finances](docs/screenshots/returning-visitors-park.png) · [Mobile finances](docs/screenshots/mobile-returning-visitors.png).
 
 ## Physics and energy model
@@ -26,6 +26,7 @@ Gravity Park is a zero-dependency browser theme-park game: design a roller coast
 - Defaults: mass `1000 kg`, rolling resistance `0.005`, drag `0.0005`, starting speed `0 m/s`, with tuned station/lift/launch/brake targets and `85%` propulsion efficiency (`ride()` accepts option overrides).
 - Forces: `forces(sample, speed)` reports point-sample vertical/lateral G (`longitudinalG = 0` there); `ride()` computes longitudinal G from actual tangent acceleration. Track geometry is sampled in metres with cumulative pitch/heading/bank.
 - Powered and controlled segments: the station targets 3 m/s and the lift targets 5 m/s. A launch accelerates toward 21 m/s at up to 0.8 G of propulsion before coasting. Brakes target 2.5 m/s with a default deceleration limit of 15 m/s².
+- **Grid costs.** Dispatched rides use €0.35 per kWh. A day with dispatches includes 60 kW of modeled traction capacity, then charges €0.10 per additional kW once for the day. The finance note shows the capacity portion of the energy bill. [Launch finances](docs/screenshots/electric-capacity-park.png) · [Mobile finances](docs/screenshots/mobile-electric-capacity.png).
 - Ratings and telemetry: duration, max speed, min/max vertical G, max lateral G, airtime, energy use (kWh), excitement, intensity, and nausea. The chart plots vertical/lateral G with a 1G baseline and supports scrubbing.
 
 The simulation is a deterministic 2D/track-sample model for gameplay, not a full engineering or safety certification tool.
@@ -34,7 +35,7 @@ The simulation is a deterministic 2D/track-sample model for gameplay, not a full
 
 - **Tabs:** Build / Test / Park.
 - **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step.
-- **Test:** Run test, then scrub the telemetry chart by click/drag or with `Left/Right`, `PageUp/PageDown`, `Home/End`; `Space` toggles playback.
+- **Test:** Run test, then click or drag the G chart to pause and pick a point. Use `Left/Right`, `PageUp/PageDown` or `Home/End` to move between samples. `Space` toggles playback. [Desktop chart](docs/screenshots/telemetry-scrub.png) · [Mobile chart](docs/screenshots/mobile-telemetry-scrub.png).
 - **Park:** choose a facility, then move the selected tile with the arrow keys or pointer. Press `Enter`/`Space` or click to place it. Press `Escape` to cancel placement. Camera buttons zoom in, zoom out, or reset. [Keyboard placement](docs/screenshots/keyboard-park-placement.png) · [Mobile placement](docs/screenshots/mobile-park-placement.png).
 - **General:** all controls are keyboard reachable; the Help dialog explains the basics.
 

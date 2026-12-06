@@ -1551,9 +1551,12 @@ async function main() {
     const openSharedUrl = new URL(urlArg);
     openSharedUrl.searchParams.set('track', encodeTrack(openSharedIds));
     await navigate(openSharedUrl.toString());
+    await sleep(800);
     await clickSelector('[data-action="test"]');
+    await sleep(900);
     const testedPreview = await snap();
     await clickSelector('[data-action="open"]');
+    await sleep(300);
     const adoptedOpen = await snap();
     const adoptedSave = await savedState();
     const expectedOpenCash = round2(paidBeforeOpen.cash + costOf(paidBeforeOpen.track) - costOf(openSharedIds));
@@ -1566,6 +1569,64 @@ async function main() {
         adoptedOpen.cash === expectedOpenCash && adoptedSave?.cash === expectedOpenCash &&
         adoptedSave?.track.join() === openSharedIds.join(),
       `status="${adoptedOpen.statusText}"`
+    );
+
+    // --- rail clearance: safe vs conflicting real catalog route ---
+    await resetApp(urlArg);
+    const safeRouteIds = ['station', 'lift', 'drop', 'curve-left', 'hill', 'curve-left', 'straight', 'straight', 'curve-left', 'hill', 'curve-left', 'station'];
+    const safeRouteUrl = new URL(urlArg);
+    safeRouteUrl.searchParams.set('track', encodeTrack(safeRouteIds));
+    await navigate(safeRouteUrl.toString());
+    await sleep(800);
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const safeClearance = await snap();
+    const safeReadout = await evFn(() => (document.getElementById('route-readout')?.textContent || '').trim());
+    const safeOpenCashBefore = safeClearance.cash;
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const safeOpened = await snap();
+    record(
+      'safe catalog route clears rail proximity and can open',
+      'a real catalog route with no rail-proximity conflict tests, keeps telemetry, and opens after the normal preview settlement',
+      `track=${JSON.stringify(safeClearance.track)} rideStatus=${safeClearance.rideStatus} samples=${safeClearance.rideSamples} metrics=${safeClearance.metricsPopulated}/10 open=${safeOpened.open} cash=${safeOpenCashBefore}->${safeOpened.cash} readout="${safeReadout}" status="${safeOpened.statusText}"`,
+      safeClearance.track.join() === safeRouteIds.join() &&
+        safeClearance.rideStatus === 'complete' && safeClearance.rideSamples > 10 && safeClearance.metricsPopulated === 10 &&
+        !/clearance conflict/i.test(safeClearance.statusText) && !/clearance conflict/i.test(safeReadout) &&
+        safeOpened.open === true && !safeOpened.sharedImport
+    );
+
+    await resetApp(urlArg);
+    const conflictRouteIds = ['station', 'lift', 'drop', 'curve-left', 'curve-left', 'straight', 'curve-left', 'curve-left', 'brake', 'station'];
+    const conflictRouteUrl = new URL(urlArg);
+    conflictRouteUrl.searchParams.set('track', encodeTrack(conflictRouteIds));
+    await navigate(conflictRouteUrl.toString());
+    await sleep(800);
+    const conflictPreview = await snap();
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const conflictTested = await snap();
+    const clearanceChart = await evFn(() => {
+      const caption = document.getElementById('chart-caption');
+      return { caption: caption?.textContent || '', detail: caption?.title || '' };
+    });
+    const conflictCashBeforeOpen = conflictTested.cash;
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const conflictOpen = await snap();
+    const conflictSave = await savedState();
+    record(
+      'conflicting catalog route shows actionable clearance feedback and refuses opening',
+      'a real catalog route with under-2.5 m nonlocal rail proximity still tests for telemetry but reports implicated piece numbers and blocks opening without charging cash',
+      `track=${JSON.stringify(conflictTested.track)} rideStatus=${conflictTested.rideStatus} samples=${conflictTested.rideSamples} metrics=${conflictTested.metricsPopulated}/10 chart=${JSON.stringify(clearanceChart)} status="${conflictTested.statusText}" open=${conflictOpen.open} cash=${conflictCashBeforeOpen}->${conflictOpen.cash} savedTrack=${JSON.stringify(conflictSave?.track || null)}`,
+      conflictPreview.sharedImport === true &&
+        conflictTested.track.join() === conflictRouteIds.join() &&
+        conflictTested.rideStatus === 'complete' && conflictTested.rideSamples > 10 && conflictTested.metricsPopulated === 10 &&
+        /clearance conflict/i.test(conflictTested.statusText) &&
+        /#3/.test(conflictTested.statusText) && /#4/.test(conflictTested.statusText) && /#9/.test(conflictTested.statusText) && /#10/.test(conflictTested.statusText) &&
+        /clearance warning/i.test(clearanceChart.caption) && /#3/.test(clearanceChart.detail) &&
+        conflictOpen.open === false && conflictOpen.cash === conflictCashBeforeOpen &&
+        conflictSave?.track?.join() !== conflictRouteIds.join()
     );
 
     // --- keyboard facility placement at a real coordinate ---
@@ -2724,6 +2785,20 @@ async function main() {
     await runTerminalAuditCase('launch into station finishing above 3 m/s tests but open is refused', ['launch', 'station'], false, ['12.11 m/s']);
     await runTerminalAuditCase('launch + brake + station finishes at 3 m/s and opens', ['launch', 'brake', 'station'], true, []);
     await runTerminalAuditCase('launch + hill + brake + station finishes at 3 m/s and opens', ['launch', 'hill', 'brake', 'station'], true, []);
+
+    const poweredPark = await snap();
+    await clickSelector('[data-action="next-day"]');
+    const poweredDay = await snap();
+    record(
+      'powered launch includes the measured capacity fee in the daily energy bill',
+      'an operated day bills 14.04 € of capacity in 14.21 € energy and balances the cash increase with 578.89 € profit',
+      `cash ${poweredPark.cash}→${poweredDay.cash} ledger=${JSON.stringify(poweredDay.ledger)} message="${poweredDay.parkMessage}"`,
+      poweredDay.open && poweredDay.day === poweredPark.day + 1 && poweredDay.ledger.energy === '14.21 €' &&
+        poweredDay.ledger.profit === '578.89 €' && Math.abs(poweredDay.cash - poweredPark.cash - Number.parseFloat(poweredDay.ledger.profit)) < 0.005 &&
+        /energy 14\.21 € \(capacity 14\.04 €\)/.test(poweredDay.parkMessage)
+    );
+    await shot('capacity-day-one');
+
 
     await resetApp(urlArg);
     await clickSelector('[data-action="test"]');
