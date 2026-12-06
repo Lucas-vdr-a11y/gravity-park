@@ -193,6 +193,16 @@ function controlEndIndices(samples) {
   return result;
 }
 
+// Speed target semantics (station/lift/launch cutoffs):
+// - station/lift: when below target, accelerate at the part acceleration
+//   toward the target (ascending bound = target speed); when above target,
+//   decelerate to the target using holdDeceleration (braking speed bound),
+//   clamped to holdDeceleration; at target, hold.
+// - launch: accelerate at launchAcceleration toward launchTargetSpeed; once
+//   speed reaches the target the motor cuts out (launchCoasting) and the
+//   train coasts, even downhill, so no re-engagement occurs.
+// Partial-step integration assumes the computed force is constant over ds;
+// peak uses that interval-average force times the maximum endpoint speed.
 function desiredSpeed(part, v0, ds, remaining, config) {
   const v0sq = v0 * v0;
   if (part === 'station' || part === 'lift') {
@@ -391,7 +401,7 @@ function airtimeAnalysis(rows) {
   return { airtime: total, moments };
 }
 
-function buildSummary(rows, status, airtimeSeconds, airtimeMoments, energyKWh, poweredWorkKWh) {
+function buildSummary(rows, status, airtimeSeconds, airtimeMoments, energyKWh, poweredWorkKWh, peakGridKW = 0) {
   const speeds = rows.map((row) => row.speed);
   const verticalGs = rows.map((row) => row.verticalG);
   const lateralGs = rows.map((row) => Math.abs(row.lateralG));
@@ -419,6 +429,12 @@ function buildSummary(rows, status, airtimeSeconds, airtimeMoments, energyKWh, p
     energyKWh: Math.max(0, finiteNumber(energyKWh, 0)),
     poweredWorkKWh: Math.max(0, finiteNumber(poweredWorkKWh, 0)),
     gridEnergyKWh: Math.max(0, finiteNumber(energyKWh, 0)),
+    // Peak grid power demand in kW. Modeled estimate (not metered utility
+    // demand): per positive powered interval, tractive force =
+    // deliveredWork / travelledDistance, and peak input =
+    // force * maxBoundarySpeed / (efficiency * 1000). Zero when no powered
+    // interval exists; no artificial floor is applied.
+    peakGridKW: Math.max(0, finiteNumber(peakGridKW, 0)),
     excitement,
     intensity,
     nausea,
@@ -446,6 +462,9 @@ export function ride(input, options = {}) {
   let braking = 0;
   let status = 'complete';
   let launchCoasting = false;
+  // Peak modeled grid demand (kW): max over positive powered intervals.
+  // Not metered utility demand; see buildSummary.
+  let peakGridKW = 0;
 
   rows.push(makeRow(samples[0], speed, time, 0, mass, work, braking));
 
@@ -481,7 +500,21 @@ export function ride(input, options = {}) {
       const scaledBraking = step.brakeWork * ratio;
       work = finiteEnergy(work + scaledPower);
       braking = finiteEnergy(braking + scaledBraking);
-      time += speed > 1e-9 ? (2 * distance) / speed : 0;
+      const stallDt = speed > 1e-9 ? (2 * distance) / speed : 0;
+      time += stallDt;
+      // Partial-step (stalled) powered interval: use the travelled partial
+      // distance and the initial boundary speed as the maximum boundary
+      // speed (final speed is zero). Only physically justifiable when the
+      // powered force is treated as constant over the partial distance.
+      if (
+        distance > 0 &&
+        speed > 0 &&
+        scaledPower > 0
+      ) {
+        const tractiveForce = scaledPower / distance;
+        const candidate = (tractiveForce * speed) / (config.efficiency * 1000);
+        if (Number.isFinite(candidate) && candidate > peakGridKW) peakGridKW = candidate;
+      }
 
       const scaledStep = {
         powerWork: scaledPower,
@@ -514,6 +547,21 @@ export function ride(input, options = {}) {
     time += dt;
     work = finiteEnergy(work + step.powerWork);
     braking = finiteEnergy(braking + step.brakeWork);
+    // Peak modeled input for this positive powered interval: interval-average
+    // tractive force (deliveredWork / travelledDistance) times the maximum
+    // boundary speed, divided by efficiency and 1000. Max boundary speed is
+    // the larger of the two endpoint speeds (speed before / speed after).
+    if (
+      dt > 0 &&
+      Number.isFinite(dt) &&
+      ds > 0 &&
+      step.powerWork > 0
+    ) {
+      const tractiveForce = step.powerWork / ds;
+      const maxBoundarySpeed = Math.max(speed, nextSpeed);
+      const candidate = (tractiveForce * maxBoundarySpeed) / (config.efficiency * 1000);
+      if (Number.isFinite(candidate) && candidate > peakGridKW) peakGridKW = candidate;
+    }
     const longG = longitudinalProperG(step, ds, mass);
     speed = nextSpeed;
     rows.push(makeRow(after, speed, time, longG, mass, work, braking));
@@ -530,6 +578,7 @@ export function ride(input, options = {}) {
     airtime.moments,
     energyKWh,
     poweredWorkKWh,
+    peakGridKW,
   );
 
   return { status, samples: rows, summary };

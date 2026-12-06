@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet } from './park.js';
+import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -10,6 +10,8 @@ import { createChart } from './chart.js';
 const $ = (id) => document.getElementById(id);
 const PLAYBACK_SPEED = 4;
 const MONEY_EPSILON = 0.000001;
+const TERMINAL_SPEED_LIMIT = 3;
+const TERMINAL_SPEED_TOLERANCE = 1e-6;
 
 const state = {
   track: [...STARTER_TRACK],
@@ -155,6 +157,26 @@ function trackCost(track) {
 
 function isRouteClosed(track = state.track) {
   return track.length > 1 && track[track.length - 1] === 'station';
+}
+
+function terminalRouteIssue(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) {
+    return 'the tested route produced no ride samples';
+  }
+  if (!samples.some((sample) => sample.part !== 'station')) {
+    return 'the route needs at least one ride element besides stations';
+  }
+  const last = samples.at(-1);
+  if (last.part !== 'station') {
+    return 'the route must end at a station';
+  }
+  if (!Number.isFinite(last.speed)) {
+    return 'the test did not measure a terminal speed';
+  }
+  if (last.speed > TERMINAL_SPEED_LIMIT + TERMINAL_SPEED_TOLERANCE) {
+    return `the train must finish at ${TERMINAL_SPEED_LIMIT} m/s or less (measured ${last.speed.toFixed(2)} m/s)`;
+  }
+  return null;
 }
 
 function validateCandidate(ids) {
@@ -404,44 +426,23 @@ function testedSummary() {
   return { ...state.rideSummary, status: state.rideStatus };
 }
 
-function formatImpactedParts(parts) {
-  const list = Array.isArray(parts) ? [...new Set(parts.filter((part) => Number.isInteger(part) && part >= 0))].sort((a, b) => a - b) : [];
-  if (!list.length) return '';
-  return list.map((part) => `#${part + 1}`).join(', ');
-}
-
 function auditTrackSamples(samples) {
+  let audit;
   try {
-    const closed = getCircuitStatus(samples).closed;
-    return auditClearance(samples, { closed });
+    audit = auditClearance(samples, { closed: getCircuitStatus(samples).closed });
   } catch {
-    return {
-      ok: false,
-      error: true,
-      minDistance: NaN,
-      implicatedParts: [],
-      conflicts: [],
-      clearance: 2.5,
-    };
+    const detail = 'Rail clearance could not be checked.';
+    return { ok: false, detail, reason: detail };
   }
-}
-
-function clearanceIssue(audit) {
-  if (!audit) return null;
-  if (audit.error) {
-    return { ok: false, reason: 'Rail clearance check could not be completed for this track.' };
-  }
-  if (audit.ok) return null;
-  const minDistance = Number.isFinite(audit.minDistance) ? audit.minDistance : NaN;
-  const clearance = Number.isFinite(audit.clearance) ? audit.clearance : 2.5;
-  if (!(minDistance < clearance)) return null;
-  const parts = formatImpactedParts(audit.implicatedParts);
+  if (audit.ok) return { ok: true };
+  const parts = audit.implicatedParts.map((part) => `#${part + 1}`).join(', ');
   const where = parts ? ` between parts ${parts}` : '';
-  const gap = Number.isFinite(minDistance) ? `${minDistance.toFixed(2)} m` : 'under 2.5 m';
+  const gap = `${audit.minDistance.toFixed(3)} m`;
+  const detail = `Rail clearance conflict${where}: ${gap} apart (need ${audit.clearance.toFixed(1)} m).`;
   return {
     ok: false,
-    reason: `Rail clearance conflict${where}: ${gap} apart, needs at least ${clearance.toFixed(1)} m. Adjust nearby pieces before opening.`,
-    detail: `Clearance conflict${where}: ${gap} apart (need ${clearance.toFixed(1)} m).`,
+    reason: `${detail} Adjust nearby pieces before opening.`,
+    detail,
   };
 }
 
@@ -452,30 +453,29 @@ function runTest() {
     return;
   }
   const result = ride(checked.samples, {});
-  const clearanceAudit = auditTrackSamples(checked.samples);
-  const clearance = clearanceIssue(clearanceAudit);
+  const clearance = auditTrackSamples(checked.samples);
   stopAnim();
   state.rideSamples = result.samples;
   state.rideStatus = result.status;
   state.rideSummary = result.summary;
   state.testedTrackKey = trackKey();
-  state.clearanceAudit = clearanceAudit;
+  state.clearanceAudit = clearance;
   state.rideVersion += 1;
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  if ((result.status !== 'complete' || clearance) && state.park.open && !state.sharedImport) {
+  if ((result.status !== 'complete' || !clearance.ok) && state.park.open && !state.sharedImport) {
     state.park = {
       ...state.park,
       open: false,
-      message: clearance ? clearance.reason : 'Park closed because the latest test did not complete.',
+      message: clearance.ok ? 'Park closed because the latest test did not complete.' : clearance.reason,
     };
     state.crowd = null;
     stopCrowdRaf();
   }
   setWorkspaceMode('test', { render: false });
   renderAll();
-  if (clearance) status(`Test ride: ${result.status}. ${clearance.detail}`);
+  if (!clearance.ok) status(`Test ride: ${result.status}. ${clearance.detail}`);
   else status(`Test ride: ${result.status}.`);
   if (!state.sharedImport) autosave();
 }
@@ -492,22 +492,26 @@ function recoverTestedRide() {
     return;
   }
   const result = ride(checked.samples, {});
-  const clearanceAudit = auditTrackSamples(checked.samples);
-  const clearance = clearanceIssue(clearanceAudit);
+  const clearance = auditTrackSamples(checked.samples);
   state.rideSamples = result.samples;
   state.rideStatus = result.status;
   state.rideSummary = result.summary;
   state.testedTrackKey = trackKey();
-  state.clearanceAudit = clearanceAudit;
+  state.clearanceAudit = clearance;
   state.rideVersion += 1;
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  if (result.status !== 'complete' || clearance) {
+  const terminalIssue = result.status === 'complete' ? terminalRouteIssue(result.samples) : null;
+  if (result.status !== 'complete' || terminalIssue || !clearance.ok) {
     state.park = {
       ...state.park,
       open: false,
-      message: clearance ? clearance.reason : 'Park closed because the restored test did not complete.',
+      message: result.status !== 'complete'
+        ? 'Park closed because the restored test did not complete.'
+        : terminalIssue
+          ? `Park closed because the tested route cannot open the park: ${terminalIssue}.`
+          : `Park closed. ${clearance.reason}`,
     };
     state.crowd = null;
     stopCrowdRaf();
@@ -605,13 +609,17 @@ function operateRide() {
     status('Operate requires a valid tested design that completes its course.');
     return;
   }
+  const terminalIssue = terminalRouteIssue(state.rideSamples);
+  if (terminalIssue) {
+    status(`Cannot open: ${terminalIssue}.`);
+    return;
+  }
   if (state.testedTrackKey !== trackKey() || !state.clearanceAudit) {
     status('Run a test ride before opening. Clearance must be checked on the tested track.');
     return;
   }
-  const clearance = clearanceIssue(state.clearanceAudit);
-  if (clearance) {
-    status(clearance.reason);
+  if (!state.clearanceAudit.ok) {
+    status(state.clearanceAudit.reason);
     return;
   }
 
@@ -762,8 +770,8 @@ function renderTopbar() {
 
 function renderBudget() {
   const tested = state.testedTrackKey === trackKey();
-  const conflict = tested ? clearanceIssue(state.clearanceAudit) : null;
-  const key = `${trackKey()}|${tested ? 1 : 0}|${conflict ? conflict.detail : ''}`;
+  const conflict = tested ? state.clearanceAudit?.detail : '';
+  const key = `${trackKey()}|${conflict || ''}`;
   if (ui.budgetKey === key) return;
   ui.budgetKey = key;
   const used = state.track.length;
@@ -814,7 +822,7 @@ function renderRouteReadout(conflict = null) {
   } else {
     text = `Open route · ${total.toFixed(0)} m · terminal station missing`;
   }
-  if (conflict) text += ` · ${conflict.detail}`;
+  if (conflict) text += ` · ${conflict}`;
   setText(el, text);
 }
 
@@ -1010,8 +1018,8 @@ function metricValue(key, summary) {
 function renderSummary() {
   const summary = state.rideSummary;
   const tested = state.testedTrackKey === trackKey();
-  const conflict = tested ? clearanceIssue(state.clearanceAudit) : null;
-  const metricsKey = `${state.rideVersion}|${state.rideStatus || 'none'}|${conflict ? conflict.detail : ''}`;
+  const conflict = tested ? state.clearanceAudit?.detail : '';
+  const metricsKey = `${state.rideVersion}|${state.rideStatus || 'none'}`;
   if (ui.summaryMetricsKey !== metricsKey) {
     ui.summaryMetricsKey = metricsKey;
     document.querySelectorAll('[data-metric]').forEach((el) => {
@@ -1019,7 +1027,7 @@ function renderSummary() {
     });
   }
   const caption = state.rideSamples
-    ? `${formatNumber(state.playbackTime, 2)} s · Scrub by click, drag, or arrow keys.${conflict ? ` ${conflict.detail}` : ''}`
+    ? `${formatNumber(state.playbackTime, 2)} s · Scrub by click, drag, or arrow keys.${conflict ? ` ${conflict}` : ''}`
     : 'Run a test to see vertical and lateral G along the track.';
   if (ui.chartCaption !== caption) {
     ui.chartCaption = caption;
@@ -1457,7 +1465,7 @@ function wireControls() {
 function loadSavedState() {
   const saved = loadPark();
   if (!saved) return false;
-  if (saved.park && typeof saved.park === 'object') state.park = saved.park;
+  if (saved.park && typeof saved.park === 'object') state.park = normalizePark(saved.park);
   if (Array.isArray(saved.track) && saved.track.length) state.track = cloneTrack(saved.track);
   if (typeof saved.name === 'string' && saved.name) state.name = saved.name;
   state.paidTrack = cloneTrack(state.track);
