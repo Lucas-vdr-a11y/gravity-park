@@ -1261,6 +1261,76 @@ async function main() {
       priceEnd.model === 100 && Number(priceEnd.value) === 100 && priceEnd.saved === 100
     );
 
+    // --- malformed-but-structural v1 save: over-cap daily guests normalize on load ---
+    await resetApp(urlArg);
+    await evFn(() => {
+      const s = window.__gravityPark;
+      const park = JSON.parse(JSON.stringify(s.park));
+      park.guests = 5001;
+      park.open = true;
+      const payload = { version: 1, state: { park, track: s.track.slice(), name: s.name || 'Over-cap Fixture' } };
+      localStorage.setItem('gravity-park.save', JSON.stringify(payload));
+    });
+    await navigate(urlArg);
+    await sleep(1200);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    const overCapOpen = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s && s.crowd;
+      return {
+        open: !!(s && s.park && s.park.open),
+        guests: s && s.park ? s.park.guests : null,
+        hasCrowd: !!c,
+        crowdCount: c && typeof c.count === 'number' ? c.count : null,
+        savedGuests: (() => { try { return JSON.parse(localStorage.getItem('gravity-park.save'))?.state?.park?.guests ?? null; } catch { return null; } })(),
+      };
+    });
+    record(
+      'over-cap v1 open save normalizes attendance and crowd on reload',
+      'a trusted v1 save with 5001 daily guests reloads as an open park with attendance and visitor count capped at the real 450 model limit',
+      `open=${overCapOpen.open} guests=${overCapOpen.guests} crowd=${overCapOpen.crowdCount} saved=${overCapOpen.savedGuests}`,
+      overCapOpen.open === true && overCapOpen.guests <= 450 && overCapOpen.guests >= 0 &&
+        overCapOpen.hasCrowd && overCapOpen.crowdCount <= 450 && overCapOpen.crowdCount === overCapOpen.guests
+    );
+
+    // closed over-cap save preserves closed state and no crowd
+    await resetApp(urlArg);
+    await evFn(() => {
+      const s = window.__gravityPark;
+      const park = JSON.parse(JSON.stringify(s.park));
+      park.guests = 5001;
+      park.open = false;
+      const payload = { version: 1, state: { park, track: s.track.slice(), name: s.name || 'Closed Over-cap Fixture' } };
+      localStorage.setItem('gravity-park.save', JSON.stringify(payload));
+    });
+    await navigate(urlArg);
+    await sleep(1200);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    const overCapClosed = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s && s.crowd;
+      return {
+        open: !!(s && s.park && s.park.open),
+        guests: s && s.park ? s.park.guests : null,
+        hasCrowd: !!c,
+        crowdCount: c && typeof c.count === 'number' ? c.count : 0,
+      };
+    });
+    record(
+      'over-cap v1 closed save preserves closed state without crowd',
+      'a trusted v1 save with 5001 daily guests and closed park reloads closed, with normalized attendance and no crowd agents',
+      `open=${overCapClosed.open} guests=${overCapClosed.guests} crowd=${overCapClosed.crowdCount}`,
+      overCapClosed.open === false && overCapClosed.guests <= 450 && !overCapClosed.hasCrowd
+    );
+
     // --- circuit readout: shared joined circuit ---
     const baseUrl = urlArg.split('?')[0];
     await navigate(`${baseUrl}?track=1snLLttttLLs`);
