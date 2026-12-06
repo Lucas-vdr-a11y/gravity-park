@@ -24,19 +24,37 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { REQUIRED_RUNTIME_FILES as RUNTIME_FILES } from './runtime-files.mjs';
 
 const ROOT = process.cwd();
 const PROFILE = path.join(ROOT, '.night', 'chrome-profile-regressions');
 const SHOTS = path.join(ROOT, '.night');
 const args = process.argv.slice(2);
-const urlArg = (() => {
+
+function argValue(name) {
+  const i = args.indexOf(name);
+  if (i >= 0 && args[i + 1] && !args[i + 1].startsWith('--')) return args[i + 1];
+  const pref = `${name}=`;
+  const hit = args.find((a) => a.startsWith(pref));
+  return hit ? hit.slice(pref.length) : null;
+}
+const hasFlag = (name) => args.includes(name);
+
+const REFERENCE_PACK = hasFlag('--reference-pack');
+const REFERENCE_OUT = path.resolve(ROOT, argValue('--reference-out') || '.night/reference-pack');
+const CANDIDATE_OUT = argValue('--candidate-out') ? path.resolve(ROOT, argValue('--candidate-out')) : null;
+const STATIC_DIR = argValue('--static-dir') ? path.resolve(ROOT, argValue('--static-dir')) : null;
+const STATIC_PORT = Number(argValue('--port') || 0) || 0;
+
+let urlArg = (() => {
   const i = args.indexOf('--url');
-  if (i >= 0 && args[i + 1]) return args[i + 1];
+  if (i >= 0 && args[i + 1] && !args[i + 1].startsWith('--')) return args[i + 1];
   const u = args.find((a) => a.startsWith('http'));
   return u || process.env.BROWSER_CHECK_URL || process.env.URL || 'http://127.0.0.1:5174';
 })();
@@ -94,6 +112,81 @@ async function getFreePort() {
   });
 }
 
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8', '.map': 'application/json; charset=utf-8',
+};
+
+function createStaticServer(rootDir, preferredPort = 0) {
+  const root = path.resolve(rootDir);
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+    throw new Error(`static root does not exist or is not a directory: ${root}`);
+  }
+  const server = http.createServer((req, res) => {
+    try {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' }); res.end('method not allowed'); return;
+      }
+      const requestUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      let pathname;
+      try { pathname = decodeURIComponent(requestUrl.pathname); } catch { pathname = requestUrl.pathname; }
+      let filePath = path.resolve(root, `.${pathname}`);
+      if (filePath !== root && !filePath.startsWith(root + path.sep)) {
+        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); res.end('forbidden'); return;
+      }
+      let stat = null;
+      try { stat = fs.statSync(filePath); } catch {}
+      if (stat?.isDirectory()) {
+        filePath = path.join(filePath, 'index.html');
+        try { stat = fs.statSync(filePath); } catch { stat = null; }
+      }
+      if (!stat?.isFile()) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('not found'); return;
+      }
+      const body = fs.readFileSync(filePath);
+      res.writeHead(200, { 'content-type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream', 'content-length': body.length, 'cache-control': 'no-store' });
+      if (req.method === 'HEAD') res.end(); else res.end(body);
+    } catch (err) {
+      res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }); res.end(String(err?.message || err));
+    }
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(preferredPort, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolve({ server, port, url: `http://127.0.0.1:${port}` });
+    });
+  });
+}
+
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+function hashRuntimeTree(baseDir) {
+  const files = [];
+  for (const rel of RUNTIME_FILES) {
+    const abs = path.join(baseDir, rel);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      files.push({ path: rel, missing: true, bytes: null, sha256: null });
+      continue;
+    }
+    const buf = fs.readFileSync(abs);
+    files.push({ path: rel, missing: false, bytes: buf.length, sha256: sha256(buf) });
+  }
+  const treeSha256 = sha256(Buffer.from(files.map((f) => `${f.path}\t${f.sha256 || 'MISSING'}\t${f.bytes ?? ''}`).join('\n')));
+  return { dir: baseDir, files, treeSha256, missing: files.filter((f) => f.missing).map((f) => f.path) };
+}
+
+function writeManifestAtomic(manifestPath, manifest) {
+  fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+  const tmp = `${manifestPath}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2) + '\n');
+  fs.renameSync(tmp, manifestPath);
+}
+
 const results = [];
 function record(name, expected, actual, ok, detail = '') {
   results.push({ name, expected, actual, ok, detail });
@@ -107,16 +200,85 @@ async function main() {
   fs.mkdirSync(PROFILE, { recursive: true });
   fs.mkdirSync(SHOTS, { recursive: true });
 
-  const origin = new URL(urlArg).origin;
+  let staticServer = null;
   let devProc = null;
-  if (!(await waitForServer(urlArg, 2000))) {
-    log('starting dev server on', new URL(urlArg).port || '5173');
-    const port = new URL(urlArg).port || '5173';
-    devProc = spawn('npm', ['run', 'dev', '--', '--port', String(port)], { cwd: ROOT, stdio: 'ignore', detached: false });
-    if (!(await waitForServer(urlArg, 30000))) {
-      console.error('[browser-regressions] dev server not reachable at ' + urlArg);
-      if (devProc) devProc.kill();
+  if (REFERENCE_PACK) {
+    // Fail early before any desktop work if the served dist is missing/stale.
+    // Also pre-write a red pending manifest so an old green manifest cannot survive.
+    const outDir = REFERENCE_OUT;
+    const manifestPath = path.join(outDir, 'manifest.json');
+    const servedDist = STATIC_DIR ? hashRuntimeTree(STATIC_DIR) : { dir: null, files: [], treeSha256: null, missing: RUNTIME_FILES.slice() };
+    const sourceRuntime = hashRuntimeTree(ROOT);
+    const distMatchesSource = !!STATIC_DIR && servedDist.treeSha256 === sourceRuntime.treeSha256 && servedDist.missing.length === 0 && sourceRuntime.missing.length === 0;
+    const pending = {
+      schema: 1,
+      kind: 'gravity-park-reference-pack',
+      status: 'pending',
+      ok: false,
+      createdAt: new Date().toISOString(),
+      finishedAt: null,
+      url: urlArg,
+      staticDir: STATIC_DIR ? path.relative(ROOT, STATIC_DIR) || '.' : null,
+      staticDirAbs: STATIC_DIR || null,
+      servedDist,
+      sourceRuntime,
+      distMatchesSource,
+      git: (() => {
+        const g = { sha: null, dirty: null, dirtyCount: null, porcelainSample: [] };
+        try {
+          const rev = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
+          if (rev.status === 0) g.sha = rev.stdout.trim();
+          const st = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' });
+          if (st.status === 0) {
+            const lines = st.stdout.split('\n').map((line) => line.replace(/\n$/, '')).filter(Boolean);
+            g.dirty = lines.length > 0; g.dirtyCount = lines.length; g.porcelainSample = lines.slice(0, 20);
+          }
+        } catch {}
+        return g;
+      })(),
+      notes: [
+        'Static reference frames captured from the actual built dist via trusted CDP input events.',
+        'Not a capture of the live animation; runtime is animated (Canvas 2D ride + chart cursor).',
+        'Synthetic local saves/storage reset between cases.',
+      ],
+      limits: ['Static screenshots only; they do not prove animation smoothness or audio.'],
+      cases: [],
+      errors: [],
+    };
+    writeManifestAtomic(manifestPath, pending);
+    if (!STATIC_DIR) {
+      pending.status = 'failed';
+      pending.finishedAt = new Date().toISOString();
+      pending.errors.push({ message: '--static-dir is required in --reference-pack mode (serve the built dist to capture; do not rely on a dev server or implicit URL)' });
+      writeManifestAtomic(manifestPath, pending);
+      console.error(`[browser-regressions] ${pending.errors[0].message}`);
       process.exit(1);
+    }
+    if (!distMatchesSource) {
+      pending.status = 'failed';
+      pending.finishedAt = new Date().toISOString();
+      pending.errors.push({ message: `served dist does not match current source/runtime (served treeSha256=${servedDist.treeSha256} source treeSha256=${sourceRuntime.treeSha256} servedMissing=${JSON.stringify(servedDist.missing)} sourceMissing=${JSON.stringify(sourceRuntime.missing)})` });
+      writeManifestAtomic(manifestPath, pending);
+      console.error(`[browser-regressions] ${pending.errors[0].message}`);
+      process.exit(1);
+    }
+  }
+
+  if (STATIC_DIR) {
+    const served = await createStaticServer(STATIC_DIR, STATIC_PORT);
+    staticServer = served.server;
+    urlArg = `${served.url}/`;
+    log('serving static dir', STATIC_DIR, 'at', urlArg);
+  } else {
+    if (!(await waitForServer(urlArg, 2000))) {
+      log('starting dev server on', new URL(urlArg).port || '5173');
+      const port = new URL(urlArg).port || '5173';
+      devProc = spawn('npm', ['run', 'dev', '--', '--port', String(port)], { cwd: ROOT, stdio: 'ignore', detached: false });
+      if (!(await waitForServer(urlArg, 30000))) {
+        console.error('[browser-regressions] dev server not reachable at ' + urlArg);
+        if (devProc) devProc.kill();
+        process.exit(1);
+      }
     }
   }
 
@@ -267,13 +429,20 @@ async function main() {
     await sleep(120);
   }
   const pressEnter = () => pressKey('Enter', 'Enter', 13, '\r');
-  async function setViewport(w, h) {
-    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 }, sessionId);
+  async function setViewport(w, h, opts = {}) {
+    const dpr = opts.dpr ?? 1;
+    const mobile = opts.mobile ?? (w < 600);
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile }, sessionId);
     await sleep(350);
   }
-  async function shot(name) {
+  async function shot(name, dir = SHOTS) {
     const r = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
-    if (r.result?.data) fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
+    if (!r.result?.data) return null;
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${name}.png`);
+    const buf = Buffer.from(r.result.data, 'base64');
+    fs.writeFileSync(file, buf);
+    return { file, bytes: buf.length, sha256: sha256(buf) };
   }
 
   const snap = () => evFn(() => {
@@ -303,6 +472,7 @@ async function main() {
       wearText: (document.querySelector('[data-wear]')?.textContent || '').trim(),
       scenarioText: (document.querySelector('[data-scenario]')?.textContent || '').trim(),
       statusText: (document.getElementById('status')?.textContent || '').trim(),
+      parkMessage: p.message ?? null,
     };
   });
 
@@ -320,7 +490,460 @@ async function main() {
     return { scrollWidth: de.scrollWidth, clientWidth: de.clientWidth, overflow: de.scrollWidth > de.clientWidth + 1 };
   });
 
+  async function runReferencePack() {
+    const outDir = REFERENCE_OUT;
+    fs.mkdirSync(outDir, { recursive: true });
+    const manifestPath = path.join(outDir, 'manifest.json');
+
+    const servedDist = hashRuntimeTree(STATIC_DIR);
+    const sourceRuntime = hashRuntimeTree(ROOT);
+    const distMatchesSource = servedDist.treeSha256 === sourceRuntime.treeSha256 && servedDist.missing.length === 0 && sourceRuntime.missing.length === 0;
+
+    const manifest = {
+      schema: 1,
+      kind: 'gravity-park-reference-pack',
+      status: 'pending',
+      ok: false,
+      createdAt: new Date().toISOString(),
+      finishedAt: null,
+      url: urlArg,
+      staticDir: STATIC_DIR ? path.relative(ROOT, STATIC_DIR) || '.' : null,
+      staticDirAbs: STATIC_DIR || null,
+      servedDist,
+      sourceRuntime,
+      distMatchesSource,
+      git: { sha: null, dirty: null, dirtyCount: null, porcelainSample: [] },
+      provenance: {
+        note: 'candidate/runtime provenance: git.sha is HEAD; servedDist hashes are the actual files served by --static-dir; sourceRuntime hashes are the current working-tree runtime files. distMatchesSource=false means the served dist is stale/mismatched relative to current source/runtime.',
+      },
+      notes: [
+        'Static reference frames captured from the actual built dist via trusted CDP input events.',
+        'Not a capture of the live animation; runtime is animated (Canvas 2D ride + chart cursor).',
+        'Synthetic local saves/storage reset between cases.',
+      ],
+      limits: [
+        'Static screenshots only; they do not prove animation smoothness or audio.',
+      ],
+      cases: [],
+      errors: [],
+    };
+    try {
+      const rev = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
+      if (rev.status === 0) manifest.git.sha = rev.stdout.trim();
+      const st = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' });
+      if (st.status === 0) {
+        const lines = st.stdout.split('\n').map((line) => line.replace(/\n$/, '')).filter(Boolean);
+        manifest.git.dirty = lines.length > 0;
+        manifest.git.dirtyCount = lines.length;
+        manifest.git.porcelainSample = lines.slice(0, 20);
+      } else {
+        manifest.git.dirty = null;
+        manifest.git.dirtyCount = null;
+      }
+    } catch {}
+
+    const caseErrors = [];
+    const pushCase = async (entry) => {
+      manifest.cases.push(entry);
+      log('captured', entry.name, '->', entry.file || '(no file)');
+    };
+
+    const fail = (msg) => { const e = new Error(msg); e._referencePack = true; throw e; };
+    const mustClick = async (sel) => {
+      const r = await clickSelector(sel);
+      if (!r.ok) fail(`required click failed for ${sel}: ${r.reason || 'unknown'}`);
+      return r;
+    };
+    const mustCompleteRide = async (label) => {
+      let last = null;
+      for (let i = 0; i < 60; i++) {
+        last = await snap();
+        if (last.rideStatus === 'complete' && last.rideSamples > 10) return last;
+        await sleep(250);
+      }
+      fail(`${label}: expected rideStatus=complete with samples>10, got status=${last?.rideStatus} samples=${last?.rideSamples} statusText="${last?.statusText || ''}"`);
+    };
+    const assertReady = async (label) => {
+      const ready = await evFn(() => {
+        const s = window.__gravityPark || {};
+        return { hasState: !!window.__gravityPark, ready: !!(s.renderer && s.chart), trackLen: Array.isArray(s.track) ? s.track.length : null };
+      });
+      if (!ready.hasState || !ready.ready || !(ready.trackLen > 0)) fail(`${label}: app not ready (${JSON.stringify(ready)})`);
+      return ready;
+    };
+    const scrubPeak = async (label) => {
+      const point = await evFn(() => {
+        const { chart, rideSamples } = window.__gravityPark;
+        const canvas = document.getElementById('telemetry-canvas');
+        canvas.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        const rect = canvas.getBoundingClientRect();
+        const index = rideSamples.reduce((peak, row, i) =>
+          Math.abs(row.verticalG) > Math.abs(rideSamples[peak].verticalG) ? i : peak, 0);
+        let left = rect.left;
+        let right = rect.right;
+        for (let i = 0; i < 32; i += 1) {
+          const x = (left + right) / 2;
+          const picked = chart.pick(x);
+          if (picked === index) return { index, x, y: rect.top + rect.height / 2, verticalG: rideSamples[index].verticalG };
+          if (picked == null ? x < (rect.left + rect.right) / 2 : picked < index) left = x;
+          else right = x;
+        }
+        return null;
+      });
+      if (!point) fail(`${label}: no chart coordinate maps to the highest absolute vertical G sample`);
+      await mouseClickAt(point.x, point.y);
+      const { progress } = await snap();
+      const offset = point.index - progress;
+      if (!Number.isInteger(progress) || Math.abs(offset) > 6) {
+        fail(`${label}: chart click selected sample ${progress}, outside the target area of sample ${point.index}`);
+      }
+      // A CSS pixel can cover several samples on the phone. Use the chart's
+      // single-sample arrow controls to reach the exact point after clicking.
+      for (let i = 0; i < Math.abs(offset); i += 1) {
+        if (offset > 0) await pressKey('ArrowRight', 'ArrowRight', 39);
+        else await pressKey('ArrowLeft', 'ArrowLeft', 37);
+      }
+      if ((await snap()).progress !== point.index) fail(`${label}: chart arrow keys did not reach sample ${point.index}`);
+      return `Selected sample ${point.index} at ${point.verticalG.toFixed(3)} vertical G by click and ${Math.abs(offset)} arrow steps.`;
+    };
+
+    // Write a red/pending manifest before any desktop work so an old green manifest
+    // cannot survive a failed or partial capture.
+    writeManifestAtomic(manifestPath, manifest);
+
+    let fatalError = null;
+    try {
+      if (!distMatchesSource) {
+        fail(`served dist does not match current source/runtime (served treeSha256=${servedDist.treeSha256} source treeSha256=${sourceRuntime.treeSha256} servedMissing=${JSON.stringify(servedDist.missing)} sourceMissing=${JSON.stringify(sourceRuntime.missing)})`);
+      }
+
+      async function captureCase(name, opts, fn) {
+        pageErrors.length = 0; // scope console errors per case
+        await resetApp(urlArg);
+        await sleep(300);
+        await assertReady(`${name}: after reset`);
+        if (opts.viewport) await setViewport(opts.viewport.width, opts.viewport.height, { dpr: opts.viewport.dpr ?? 2, mobile: opts.viewport.mobile ?? opts.viewport.width < 600 });
+        await sleep(250);
+        const meta = await fn();
+        await sleep(opts.settleMs ?? 250);
+        const snapData = await snap();
+        const stateMeta = await evFn(() => {
+          const s = window.__gravityPark || {};
+          return {
+            version: (window.__APP_VERSION__ || null),
+            ready: !!(s.renderer && s.chart),
+            trackLen: Array.isArray(s.track) ? s.track.length : null,
+            track: Array.isArray(s.track) ? s.track.slice() : null,
+            rideStatus: s.rideStatus ?? null,
+            rideSamples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+            progress: s.progress ?? null,
+            open: s.park?.open ?? null,
+            day: s.park?.day ?? null,
+            guests: s.park?.guests ?? null,
+            cash: s.park?.cash ?? null,
+            sharedImport: !!s.sharedImport,
+            tab: document.querySelector('#tab-bar [role="tab"][aria-selected="true"]')?.dataset?.tab || null,
+            helpOpen: !!document.getElementById('help-dialog')?.open,
+          };
+        });
+        if (!stateMeta.ready) fail(`${name}: renderer/chart not ready after capture`);
+        if (!Array.isArray(stateMeta.track) || stateMeta.track.length < 1) fail(`${name}: missing track after capture`);
+        const fileBase = name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
+        const shotRes = await shot(fileBase, outDir);
+        if (!shotRes || !shotRes.file) fail(`${name}: screenshot capture returned no data`);
+        const consoleErrors = pageErrors.slice();
+        if (consoleErrors.length) caseErrors.push({ name, errors: consoleErrors.slice(0, 5) });
+        await pushCase({
+          name,
+          file: shotRes.file,
+          candidateFile: null,
+          bytes: shotRes.bytes,
+          sha256: shotRes.sha256,
+          viewport: opts.viewport,
+          url: urlArg,
+          appState: stateMeta,
+          metrics: {
+            metricsPopulated: snapData.metricsPopulated,
+            statusText: snapData.statusText,
+            scenarioText: snapData.scenarioText,
+            ledger: snapData.ledger,
+            wearText: snapData.wearText,
+          },
+          consoleErrors,
+          context: meta?.context || null,
+          note: meta?.note || null,
+        });
+        // Keep the on-disk manifest red/pending during the run; it becomes green only at finalization.
+        writeManifestAtomic(manifestPath, { ...manifest, status: 'capturing', ok: false, finishedAt: null, caseErrorCount: caseErrors.length, consoleErrorsTotal: caseErrors.reduce((n, c) => n + c.errors.length, 0) });
+        return { shotRes, stateMeta, consoleErrors };
+      }
+
+      // 1) Clean build (desktop)
+      await captureCase('clean-build-desktop', {
+        viewport: { width: 1440, height: 900, dpr: 2, mobile: false },
+      }, async () => {
+        await mustClick('[data-tab="build"]');
+        await sleep(200);
+        const state = await snap();
+        if (!Array.isArray(state.track) || state.track.length < 2) fail('clean-build-desktop: expected default starter track');
+        return { context: 'clean-build', note: 'Fresh load with cleared local storage; default build tab.' };
+      });
+
+      // 2) Complete test with deterministic informative point on G chart (desktop)
+      await captureCase('test-complete-g-chart-desktop', {
+        viewport: { width: 1440, height: 900, dpr: 2, mobile: false },
+        settleMs: 400,
+      }, async () => {
+        await mustClick('[data-tab="test"]');
+        await sleep(150);
+        await mustClick('[data-action="test"]');
+        const completed = await mustCompleteRide('test-complete-g-chart-desktop');
+        if (completed.metricsPopulated !== 10) fail(`test-complete-g-chart-desktop: expected 10/10 metrics, got ${completed.metricsPopulated}/10`);
+        return { context: 'complete-test-g-chart', note: await scrubPeak('test-complete-g-chart-desktop') };
+      });
+
+      // 3) Normal operated Park day (desktop)
+      await captureCase('park-day-operated-desktop', {
+        viewport: { width: 1440, height: 900, dpr: 2, mobile: false },
+        settleMs: 400,
+      }, async () => {
+        await mustClick('[data-action="test"]');
+        await mustCompleteRide('park-day-operated-desktop: test');
+        await mustClick('[data-action="open"]');
+        await sleep(300);
+        const opened = await snap();
+        if (opened.open !== true) fail(`park-day-operated-desktop: park did not open (open=${opened.open}, status="${opened.statusText}")`);
+        await mustClick('[data-tab="park"]');
+        await sleep(150);
+        await mustClick('[data-action="next-day"]');
+        await sleep(400);
+        const afterDay = await snap();
+        if (!(afterDay.day > (opened.day ?? 0))) fail(`park-day-operated-desktop: day did not advance (${opened.day} -> ${afterDay.day})`);
+        if (!(afterDay.guests > 0)) fail(`park-day-operated-desktop: expected guests>0 after next day, got ${afterDay.guests}`);
+        return { context: 'park-day-operated', note: `Tested, opened, and advanced one normal operating day on starter track (day=${afterDay.day}, guests=${afterDay.guests}).` };
+      });
+
+      // 4) Mobile build
+      await captureCase('mobile-build', {
+        viewport: { width: 390, height: 844, dpr: 2, mobile: true },
+      }, async () => {
+        await mustClick('[data-tab="build"]');
+        await sleep(200);
+        const state = await snap();
+        if (!Array.isArray(state.track) || state.track.length < 2) fail('mobile-build: expected default starter track');
+        return { context: 'mobile-build', note: 'Mobile build tab at 390x844 @2x DPR.' };
+      });
+
+      // 5) Mobile pieces (ensure pieces palette visible)
+      await captureCase('mobile-pieces', {
+        viewport: { width: 390, height: 844, dpr: 2, mobile: true },
+      }, async () => {
+        await mustClick('[data-tab="build"]');
+        await sleep(150);
+        const scrolled = await evFn(() => {
+          const el = document.getElementById('pieces') || document.querySelector('[data-part]');
+          if (!el) return { ok: false, reason: 'missing pieces palette' };
+          el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+          const r = el.getBoundingClientRect();
+          return { ok: r.width > 0 && r.height > 0, top: r.top, bottom: r.bottom, height: r.height };
+        });
+        if (!scrolled?.ok) fail(`mobile-pieces: pieces palette not visible (${JSON.stringify(scrolled)})`);
+        await sleep(200);
+        return { context: 'mobile-pieces', note: 'Mobile build tab scrolled to pieces palette.' };
+      });
+
+      // 6) Mobile test plot
+      await captureCase('mobile-test-plot', {
+        viewport: { width: 390, height: 844, dpr: 2, mobile: true },
+        settleMs: 400,
+      }, async () => {
+        await mustClick('[data-tab="test"]');
+        await sleep(150);
+        await mustClick('[data-action="test"]');
+        const completed = await mustCompleteRide('mobile-test-plot');
+        if (completed.metricsPopulated !== 10) fail(`mobile-test-plot: expected 10/10 metrics, got ${completed.metricsPopulated}/10`);
+        // pick same deterministic point for consistency
+        return { context: 'mobile-test-plot', note: await scrubPeak('mobile-test-plot') };
+      });
+
+      // 7) Mobile help
+      await captureCase('mobile-help', {
+        viewport: { width: 390, height: 844, dpr: 2, mobile: true },
+      }, async () => {
+        await mustClick('[data-tab="build"]');
+        await sleep(100);
+        await mustClick('[data-action="help"]');
+        await sleep(300);
+        const open = await evFn(() => !!document.getElementById('help-dialog')?.open);
+        if (!open) fail('mobile-help: help dialog did not open after trusted click');
+        return { context: 'mobile-help', note: 'Mobile help dialog opened via trusted click.' };
+      });
+
+      // 8) Cleared/empty draft using trusted Clear control (only station remains)
+      await captureCase('cleared-empty-draft-clear', {
+        viewport: { width: 1440, height: 900, dpr: 2, mobile: false },
+      }, async () => {
+        const before = await snap();
+        if (!Array.isArray(before.track) || before.track.length < 2) fail('cleared-empty-draft-clear: expected starter track before clear');
+        await mustClick('[data-action="clear"]');
+        await sleep(300);
+        const after = await snap();
+        const onlyStation = Array.isArray(after.track) && after.track.length === 1 && after.track[0] === 'station';
+        if (!onlyStation) fail(`Expected cleared draft to be only station, got ${JSON.stringify(after.track)}`);
+        return { context: 'cleared-empty-draft', note: `Trusted Clear clicked; track before=${JSON.stringify(before.track)} after=${JSON.stringify(after.track)} (asserted only station remains).` };
+      });
+
+      // 9) Rollback by trusted Test on shared example ?track=1shs
+      await captureCase('rollback-track-1shs', {
+        viewport: { width: 1440, height: 900, dpr: 2, mobile: false },
+        settleMs: 400,
+      }, async () => {
+        const u = new URL(urlArg);
+        u.searchParams.set('track', '1shs');
+        await navigate(u.toString());
+        await sleep(600);
+        await assertReady('rollback-track-1shs: after shared load');
+        const loaded = await snap();
+        if (!loaded.sharedImport) fail(`rollback-track-1shs: expected sharedImport=true after loading ?track=1shs, got ${loaded.sharedImport}`);
+        await mustClick('[data-action="test"]');
+        // wait for terminal state (rollback/complete/stalled) — rollback expected
+        let finalSnap = null;
+        for (let i = 0; i < 80; i++) { // up to ~20s
+          const s = await snap();
+          if (s.rideStatus === 'rollback' || s.rideStatus === 'complete' || s.rideStatus === 'stalled') {
+            finalSnap = s;
+            if (s.rideStatus === 'rollback') break;
+          }
+          await sleep(250);
+        }
+        if (!finalSnap) finalSnap = await snap();
+        if (finalSnap.rideStatus !== 'rollback') {
+          fail(`Expected rideStatus rollback for track 1shs, got ${JSON.stringify(finalSnap.rideStatus)} (statusText="${finalSnap.statusText}")`);
+        }
+        return { context: 'rollback-1shs', note: `Loaded ?track=1shs (sharedImport=${loaded.sharedImport}, track=${JSON.stringify(loaded.track)}). Ran Test; observed rideStatus=${finalSnap.rideStatus} after wait (expected rollback behavior).` };
+      });
+
+      // 10) Shared preview against an existing paid save
+      await captureCase('shared-preview-against-paid-save', {
+        viewport: { width: 1440, height: 900, dpr: 2, mobile: false },
+        settleMs: 400,
+      }, async () => {
+        // Create an existing paid save: remove closing station, add a paid piece.
+        const s0 = await snap();
+        const lastIdx = s0.track.length - 1;
+        await mustClick(`#timeline button[data-action="remove"][data-index="${lastIdx}"]`);
+        await sleep(250);
+        await mustClick('[data-part="hill"]'); // costs 600
+        await sleep(300);
+        const paidSaveSnap = await snap();
+        const paidSaved = await savedState();
+        if (!paidSaved || !Array.isArray(paidSaved.track)) fail('Expected paid save to be persisted in localStorage');
+        if (JSON.stringify(paidSaved.track) === JSON.stringify(s0.track)) fail(`shared-preview-against-paid-save: paid save track did not change (${JSON.stringify(paidSaved.track)})`);
+        // Now navigate to share preview URL
+        const u = new URL(urlArg);
+        u.searchParams.set('track', '1shs');
+        await navigate(u.toString());
+        await sleep(800);
+        await assertReady('shared-preview-against-paid-save: after preview load');
+        const previewSnap = await snap();
+        const savedAfterPreview = await savedState();
+        // Assert: preview shows shared track, sharedImport true, and saved track unchanged (still paid save)
+        const { decodeTrack } = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
+        const decodedShared = decodeTrack('1shs');
+        if (!decodedShared) fail('Failed to decode shared track 1shs');
+        if (!previewSnap.sharedImport) fail('Expected sharedImport true during share preview');
+        if (JSON.stringify(previewSnap.track) !== JSON.stringify(decodedShared)) {
+          fail(`Expected preview track ${JSON.stringify(decodedShared)}, got ${JSON.stringify(previewSnap.track)}`);
+        }
+        if (!savedAfterPreview || JSON.stringify(savedAfterPreview.track) !== JSON.stringify(paidSaved.track)) {
+          fail(`Expected saved track to remain paid save ${JSON.stringify(paidSaved.track)}, got ${JSON.stringify(savedAfterPreview?.track)}`);
+        }
+        return {
+          context: 'shared-preview-paid-save',
+          note: `Created paid save (track=${JSON.stringify(paidSaved.track)}, cash=${paidSaved.cash}) then opened ?track=1shs preview; asserted sharedImport and that local save unchanged.`,
+        };
+      });
+
+    } catch (err) {
+      fatalError = err;
+      manifest.errors.push({ message: err?.message || String(err), stack: String(err?.stack || '').split('\n').slice(0, 6) });
+    } finally {
+      // Manifest integrity / finalization: always write a final red/green manifest (atomic).
+      manifest.consoleErrorsTotal = caseErrors.reduce((n, c) => n + c.errors.length, 0);
+      manifest.caseErrorCount = caseErrors.length;
+      manifest.cases = manifest.cases.map((c) => ({ ...c, file: path.relative(ROOT, c.file), candidateFile: c.candidateFile ? path.relative(ROOT, c.candidateFile) : null }));
+      manifest.finishedAt = new Date().toISOString();
+
+      // Verify the captured files and the served runtime again before exporting.
+      const missingFiles = [];
+      for (const c of manifest.cases) {
+        const abs = path.join(ROOT, c.file);
+        if (!fs.existsSync(abs)) missingFiles.push(c.file);
+        else {
+          const png = fs.readFileSync(abs);
+          if (png.length < 1000 || png.length !== c.bytes || sha256(png) !== c.sha256) {
+            missingFiles.push(`${c.file} (file differs from capture)`);
+          }
+        }
+      }
+      manifest.missingFiles = missingFiles;
+
+      manifest.runtimeUnchanged = hashRuntimeTree(STATIC_DIR).treeSha256 === manifest.servedDist.treeSha256
+        && hashRuntimeTree(ROOT).treeSha256 === manifest.sourceRuntime.treeSha256;
+      if (!manifest.runtimeUnchanged && !fatalError) {
+        fatalError = new Error('source or served runtime changed during reference capture');
+        manifest.errors.push({ message: fatalError.message });
+      }
+      let ok = !fatalError && missingFiles.length === 0 && manifest.consoleErrorsTotal === 0 && manifest.distMatchesSource && manifest.cases.length === 10;
+      if (ok && CANDIDATE_OUT && CANDIDATE_OUT !== outDir) {
+        try {
+          fs.mkdirSync(CANDIDATE_OUT, { recursive: true });
+          for (const c of manifest.cases) {
+            const destination = path.join(CANDIDATE_OUT, path.basename(c.file));
+            fs.copyFileSync(path.join(ROOT, c.file), destination);
+            c.candidateFile = path.relative(ROOT, destination);
+          }
+        } catch (error) {
+          fatalError = error;
+          manifest.errors.push({ message: error.message });
+          ok = false;
+        }
+      }
+      manifest.ok = ok;
+      manifest.status = ok ? 'ok' : 'failed';
+      writeManifestAtomic(manifestPath, manifest);
+
+      const manifestRel = path.relative(ROOT, manifestPath);
+      const summary = {
+        ok,
+        status: manifest.status,
+        outDir: path.relative(ROOT, outDir),
+        manifest: manifestRel,
+        cases: manifest.cases.length,
+        consoleErrorsTotal: manifest.consoleErrorsTotal,
+        missingFiles,
+        distMatchesSource: manifest.distMatchesSource,
+        servedDistTreeSha256: manifest.servedDist.treeSha256,
+        sourceRuntimeTreeSha256: manifest.sourceRuntime.treeSha256,
+        files: manifest.cases.map((c) => ({ name: c.name, file: c.file, bytes: c.bytes, sha256: c.sha256 })),
+        limits: manifest.limits,
+        error: fatalError ? (fatalError.message || String(fatalError)) : null,
+      };
+      console.log('REFERENCE_PACK_JSON=' + JSON.stringify(summary));
+      console.log('\n=== REFERENCE PACK SUMMARY ===');
+      console.log(`status: ${summary.status}  cases: ${summary.cases}  consoleErrors: ${summary.consoleErrorsTotal}  missing: ${missingFiles.length}  distMatchesSource=${summary.distMatchesSource}`);
+      for (const f of summary.files) console.log(` - ${f.name}: ${f.file} (${f.bytes} bytes, sha256=${f.sha256.slice(0, 12)}…)`);
+      if (summary.error) console.log(`error: ${summary.error}`);
+      if (summary.limits.length) { console.log('limits:'); for (const l of summary.limits) console.log(` - ${l}`); }
+      if (!summary.ok) process.exitCode = 1;
+    }
+  }
+
   try {
+    if (REFERENCE_PACK) {
+      await runReferencePack();
+      return;
+    }
     await resetApp(urlArg);
 
     // --- boot ---
@@ -1550,6 +2173,122 @@ async function main() {
     );
     await shot('airtime-unpaid-preview');
 
+    // --- terminal route gate: opening needs a safe arrival at a terminal station ---
+    async function buildTrackFromParts(parts) {
+      await resetApp(urlArg);
+      await clickSelector('[data-action="clear"]');
+      await sleep(250);
+      for (const part of parts) {
+        await clickSelector(`[data-part="${part}"]`);
+        await sleep(120);
+      }
+      await sleep(250);
+    }
+
+    async function runTerminalAuditCase(name, parts, expectOpen, fragments) {
+      await buildTrackFromParts(parts);
+      await clickSelector('[data-action="test"]');
+      await sleep(700);
+      let s = await snap();
+      const tested = s.rideStatus === 'complete' && s.rideSamples > 0;
+      const finalSpeed = await evFn(() => {
+        const rows = window.__gravityPark && window.__gravityPark.rideSamples;
+        return Array.isArray(rows) && rows.length ? rows[rows.length - 1].speed : null;
+      });
+      await clickSelector('[data-action="open"]');
+      await sleep(300);
+      s = await snap();
+      const openOk = expectOpen ? s.open === true : s.open === false;
+      const missing = (fragments || []).filter((f) => !(s.statusText || '').includes(f));
+      record(
+        name,
+        expectOpen
+          ? 'the draft tests and the park opens'
+          : `the draft still tests but opening is refused with status showing: ${(fragments || []).join(' / ')}`,
+        `track=${JSON.stringify(s.track)} tested=${tested} finalSpeed=${finalSpeed} open=${s.open} status="${s.statusText}"`,
+        tested && openOk && missing.length === 0,
+        `missing=${JSON.stringify(missing)} parkMessage="${s.parkMessage}"`
+      );
+    }
+
+    await runTerminalAuditCase('station-only draft tests but open is refused', [], false, ['ride element']);
+    await runTerminalAuditCase('launch draft without terminal station tests but open is refused', ['launch'], false, ['end at a station']);
+    await runTerminalAuditCase('launch into station finishing above 3 m/s tests but open is refused', ['launch', 'station'], false, ['12.11 m/s']);
+    await runTerminalAuditCase('launch + brake + station finishes at 3 m/s and opens', ['launch', 'brake', 'station'], true, []);
+    await runTerminalAuditCase('launch + hill + brake + station finishes at 3 m/s and opens', ['launch', 'hill', 'brake', 'station'], true, []);
+
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    const paidTerminalSave = await savedState();
+    const unsafePreviewUrl = new URL(urlArg);
+    unsafePreviewUrl.searchParams.set('track', encodeTrack(['station', 'launch', 'station']));
+    await navigate(unsafePreviewUrl.toString());
+    await clickSelector('[data-action="test"]');
+    await clickSelector('[data-action="open"]');
+    const refusedPreview = await snap();
+    const saveAfterRefusal = await savedState();
+    record(
+      'unsafe shared terminal cannot adopt the design or change the paid park',
+      'the test completes but refused opening leaves the previews, balance and autosave intact',
+      `status="${refusedPreview.statusText}" open=${refusedPreview.open} preview=${refusedPreview.sharedImport} cash=${paidTerminalSave?.cash}->${refusedPreview.cash}`,
+      refusedPreview.rideStatus === 'complete' && refusedPreview.open === false &&
+        refusedPreview.sharedImport === true && refusedPreview.statusText.includes('12.11 m/s') &&
+        paidTerminalSave != null && refusedPreview.cash === paidTerminalSave.cash &&
+        JSON.stringify(saveAfterRefusal) === JSON.stringify(paidTerminalSave)
+    );
+
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const sStarterGate = await snap();
+    record(
+      'starter route still tests and opens under the terminal gate',
+      'the default starter route completes its test and the park opens',
+      `rideStatus=${sStarterGate.rideStatus} open=${sStarterGate.open} status="${sStarterGate.statusText}"`,
+      sStarterGate.rideStatus === 'complete' && sStarterGate.open === true
+    );
+
+    await resetApp(urlArg);
+    await clickSelector('[data-action="next-day"]');
+    await sleep(400);
+    const sClosedDay = await snap();
+    record(
+      'closed park next day still just advances the day',
+      'with the park closed, Next day increments the day without guests and keeps the park closed',
+      `day=${sClosedDay.day} guests=${sClosedDay.guests} open=${sClosedDay.open} status="${sClosedDay.statusText}"`,
+      sClosedDay.open === false && sClosedDay.day === 2 && sClosedDay.guests === 0
+    );
+
+    // legacy save marked open whose tested route ends above the terminal speed
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const beforeUnsafe = await snap();
+    await evFn(() => {
+      const raw = localStorage.getItem('gravity-park.save');
+      const j = JSON.parse(raw);
+      j.state.track = ['station', 'launch', 'station'];
+      j.state.park = { ...j.state.park, open: true };
+      localStorage.setItem('gravity-park.save', JSON.stringify(j));
+      return true;
+    });
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const sUnsafe = await snap();
+    record(
+      'legacy open save with unsafe terminal closes on recovery',
+      'a saved open park whose tested route finishes above 3 m/s is closed on load while track, cash, day and guests are preserved',
+      `open=${sUnsafe.open} parkMessage="${sUnsafe.parkMessage}" track=${JSON.stringify(sUnsafe.track)} cash ${beforeUnsafe.cash}->${sUnsafe.cash} day ${beforeUnsafe.day}->${sUnsafe.day} guests ${beforeUnsafe.guests}->${sUnsafe.guests}`,
+      sUnsafe.open === false &&
+        sUnsafe.track.join() === 'station,launch,station' &&
+        sUnsafe.cash === beforeUnsafe.cash && sUnsafe.day === beforeUnsafe.day && sUnsafe.guests === beforeUnsafe.guests &&
+        String(sUnsafe.parkMessage || '').startsWith('Park closed')
+    );
+
     record(
       'page console/runtime errors',
       'no exceptions or console errors during the regression run',
@@ -1557,15 +2296,18 @@ async function main() {
       pageErrors.length === 0
     );
   } finally {
-    const pass = results.filter((r) => r.ok).length;
-    const failCount = results.length - pass;
-    console.log('\n=== BROWSER REGRESSION SUMMARY ===');
-    console.log(`total: ${results.length}  pass: ${pass}  fail: ${failCount}`);
-    console.log('RESULTS_JSON=' + JSON.stringify(results));
-    if (failCount > 0) process.exitCode = 1;
+    if (!REFERENCE_PACK) {
+      const pass = results.filter((r) => r.ok).length;
+      const failCount = results.length - pass;
+      console.log('\n=== BROWSER REGRESSION SUMMARY ===');
+      console.log(`total: ${results.length}  pass: ${pass}  fail: ${failCount}`);
+      console.log('RESULTS_JSON=' + JSON.stringify(results));
+      if (failCount > 0) process.exitCode = 1;
+    }
     try { ws.close(); } catch {}
     chromeProc.kill();
     if (devProc) devProc.kill();
+    if (staticServer) try { staticServer.close(); } catch {}
   }
 }
 

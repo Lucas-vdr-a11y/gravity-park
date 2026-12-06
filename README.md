@@ -10,18 +10,22 @@ Gravity Park is a zero-dependency browser theme-park game: design a roller coast
 ![Test view: ride playback and G-force telemetry](docs/screenshots/test.png)
 ![Park view: isometric park with amenities and operations](docs/screenshots/park.png)
 
+[Mobile building](docs/screenshots/mobile-pieces.png) · [Mobile force chart](docs/screenshots/mobile-test-plot.png) · [Help](docs/screenshots/mobile-help.png)
+
+[Cleared draft](docs/screenshots/cleared-draft.png) · [Rollback](docs/screenshots/rollback-test.png) · [Shared design preview](docs/screenshots/shared-preview.png)
+
 ## How it plays
 
 - **Build.** Assemble a draft from stations, lifts, drops, hills, banked turns, loops, launches, brakes and straights. Every route starts at a station. Add a terminal station to finish a one-way route, or bring the track back on a level, straight approach aligned with the starting station to join a circuit. The builder displays the measured route length and return-station length. Select a timeline step to replace or remove it, or use Undo and Redo to compare designs. [Joined circuit example](https://lucas-vdr-a11y.github.io/gravity-park/?track=1snLLttttLLs).
-- **Test.** Run the ride on the current design. The test records a full sample trace (speed, time, vertical/lateral/longitudinal G, energy, powered work, braking) and ends as `complete`, `rollback`, or `stalled`. A design must pass a completed test before the park can be opened.
-- **Park.** Place connected amenities (`Path`, `Snack Stand`, `Thrill Ride`) on the grid. Non-path facilities must connect to a path that reaches the entrance. Set ticket price, maintain wear, open/close the park, and advance the day. Open days simulate guests by preference cohort, revenue, real ride energy cost, maintenance, wear, reputation, and scenario progress.
+- **Test.** Run the ride on the current design. The test records speed, G forces and energy along the track and reports `complete`, `rollback`, or `stalled`. To open the park, complete a test within the game's force limits and finish at a terminal station at 3 m/s or less. [Example of a launch that arrives too fast](docs/screenshots/test-terminal-refusal.png).
+- **Park.** Place connected amenities (`Path`, `Snack Stand`, `Thrill Ride`) on the grid. Non-path facilities must connect to a path that reaches the entrance. Set ticket price, maintain wear, open/close the park, and advance the day. Open days simulate guests by preference cohort, revenue, real ride energy cost, maintenance, wear, reputation, and scenario progress. Riders remember comfort and nausea across days, which changes future attendance and income. [Day four park finances](docs/screenshots/returning-visitors-park.png) · [Mobile finances](docs/screenshots/mobile-returning-visitors.png).
 
 ## Physics and energy model
 
 - Gravity budget: `g = 9.81 m/s²`. Speed comes from height, rolling resistance, drag, and powered segments; mechanical energy does not increase except through powered work.
 - Defaults: mass `1000 kg`, rolling resistance `0.005`, drag `0.0005`, starting speed `0 m/s`, with tuned station/lift/launch/brake targets and `85%` propulsion efficiency (`ride()` accepts option overrides).
 - Forces: `forces(sample, speed)` reports point-sample vertical/lateral G (`longitudinalG = 0` there); `ride()` computes longitudinal G from actual tangent acceleration. Track geometry is sampled in metres with cumulative pitch/heading/bank.
-- Powered/controlled segments: station and lift drive toward target speeds, launch accelerates at `3g`, and brake/run control decelerates toward a safe target (default brake deceleration `15 m/s²`).
+- Powered and controlled segments: the station targets 3 m/s and the lift targets 5 m/s. A launch accelerates toward 21 m/s at up to 0.8 G of propulsion before coasting. Brakes target 2.5 m/s with a default deceleration limit of 15 m/s².
 - Ratings and telemetry: duration, max speed, min/max vertical G, max lateral G, airtime, energy use (kWh), excitement, intensity, and nausea. The chart plots vertical/lateral G with a 1G baseline and supports scrubbing.
 
 The simulation is a deterministic 2D/track-sample model for gameplay, not a full engineering or safety certification tool.
@@ -37,7 +41,7 @@ The simulation is a deterministic 2D/track-sample model for gameplay, not a full
 ## Save and share
 
 - Park state is autosaved locally in browser `localStorage` (versioned save). Corrupt or unsupported saves are ignored safely.
-- Share creates a URL with an encoded track only (`?track=...`). Opening a shared link imports the track but keeps your saved park state on this device until you edit/save locally; share links do not contain park money, guests, or day state.
+- Share creates a URL with the track design only. Test a preview for free. Editing it or opening the park adopts the design at the net construction cost.
 
 ## Development
 
@@ -50,6 +54,16 @@ npm run build  # copies the runtime to dist/ and enforces the 1 MB budget
 ```
 
 There are no runtime dependencies. Useful references: [technical contracts](docs/CONTRACT.md), [nightly log](NIGHTLY.md), [status](docs/NIGHT-STATUS.md).
+
+### Reference captures
+
+Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-pack --static-dir dist --port 0` with Chrome installed. The ten desktop and mobile screenshots and their manifest are written to `.night/reference-pack/`. The manifest verifies the built runtime against source, records the actual game state, and checks each screenshot's hash.
+
+### Visitor stress test
+
+Run `npm run build`, then run `node scripts/guest-benchmark.mjs --build dist --fixture wide --duration 12000 --out .night/guest-benchmark/wide.json` with Chrome installed. The benchmark loads the built game and measures its normal Park animation loop with 5,000 synthetic visitors on a connected 158-tile path network. The report records movement, render counts, frame timings, and hashes of the served files.
+
+On an Apple M3 Pro with headless Chrome 158, 12-second runs advanced all 5,000 visitors per frame at about 60 fps. They contributed to 44–45 on-screen density cells, with a 0.50–0.80 ms p95 draw time and zero dropped frames or long tasks during the measured intervals. Normal park days simulate up to 450 visitors.
 
 ## Overnight AI build
 
