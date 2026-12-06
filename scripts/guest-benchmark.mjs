@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -9,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NIGHT = path.join(ROOT, '.night');
 const BENCH_DIR = path.join(NIGHT, 'guest-benchmark');
-const DEFAULT_PROFILE = path.join(BENCH_DIR, 'chrome-profile');
+const DEFAULT_PROFILE = path.join(BENCH_DIR, `chrome-profile-${Date.now()}`);
 const DEFAULT_OUT = path.join(BENCH_DIR, 'latest.json');
 
 const MIME = {
@@ -55,6 +56,7 @@ function parseArgs(argv) {
     out: DEFAULT_OUT,
     viewport: '1366x900',
     guests: 5000,
+    fixture: 'wide',
     warmupMs: 3000,
     measureMs: 12000,
     readyTimeoutMs: 15000,
@@ -81,6 +83,7 @@ function parseArgs(argv) {
         ? `${next()}x${current.height}`
         : `${current.width}x${next()}`;
     } else if (arg === '--guests') opts.guests = Number(next());
+    else if (arg === '--fixture') opts.fixture = next();
     else if (arg === '--warmup') opts.warmupMs = Number(next());
     else if (arg === '--duration' || arg === '--measure') opts.measureMs = Number(next());
     else if (arg === '--ready-timeout') opts.readyTimeoutMs = Number(next());
@@ -90,6 +93,7 @@ function parseArgs(argv) {
     else if (arg.startsWith('--root=')) opts.root = arg.slice(7);
     else if (arg.startsWith('--viewport=')) opts.viewport = arg.slice(11);
     else if (arg.startsWith('--guests=')) opts.guests = Number(arg.slice(9));
+    else if (arg.startsWith('--fixture=')) opts.fixture = arg.slice(9);
     else if (arg.startsWith('--warmup=')) opts.warmupMs = Number(arg.slice(9));
     else if (arg.startsWith('--duration=')) opts.measureMs = Number(arg.slice(11));
     else if (arg.startsWith('--profile=')) opts.profile = arg.slice(10);
@@ -111,6 +115,7 @@ Options:
   --port <port>            Static server port (default: ephemeral)
   --viewport <WxH>         Pin viewport (default: 1366x900)
   --guests <n>             Configured park guests (default: 5000)
+  --fixture <compact|wide> Park benchmark fixture (default: wide)
   --warmup <ms>            Warmup before measurement (default: 3000)
   --duration <ms>          Measured RAF window, minimum 10000 (default: 12000)
   --ready-timeout <ms>     App/renderer readiness timeout (default: 15000)
@@ -120,6 +125,7 @@ Options:
   --help                   Show this help
 
 No CDN or npm dependency is used. The script owns only scripts/guest-benchmark.mjs.
+Exercises the candidate's normal Park-mode RAF (no direct synchronous draw in the measured path).
 `);
 }
 
@@ -518,10 +524,11 @@ async function pageBenchmark(config) {
     return result;
   }
 
-  const [trackModule, physicsModule, parkModule] = await Promise.all([
+  const [trackModule, physicsModule, parkModule, guestsModule] = await Promise.all([
     importAppModule('src/track.js'),
     importAppModule('src/physics.js'),
     importAppModule('src/park.js'),
+    importAppModule('src/guests.js'),
   ]);
   result.app.modules = {
     track: trackModule.ok,
@@ -615,29 +622,137 @@ async function pageBenchmark(config) {
   }
 
   const configuredGuests = config.guests;
-  let benchmarkPark = { ...clonePark(basePark), guests: configuredGuests };
-  let guestSource = 'state.park.guests override';
-  let openSource = benchmarkPark.open ? 'existing-open' : 'benchmark-open-override';
 
-  if (!benchmarkPark.open && parkModule.ok && typeof parkModule.module.operate === 'function' && rideSummary) {
+const PARK_GRID_LIMIT = 40;
+const MAX_FIXTURE_FACILITIES = 200;
+
+function buildCompactFixture() {
+  // Original small connected layout: a path corridor plus one snack and one
+  // thrill ride. Kept byte-for-byte so `--fixture compact` stays reproducible.
+  const fixtureFacilities = [];
+  for (let x = 0; x < 12; x += 1) {
+    for (let z = 0; z < 6; z += 1) {
+      if (z === 0 || x % 3 === 0) fixtureFacilities.push({ type: 'path', x, z });
+    }
+  }
+  fixtureFacilities.push({ type: 'snack', x: 11, z: 1 });
+  fixtureFacilities.push({ type: 'thrill', x: 0, z: 2 });
+  return fixtureFacilities;
+}
+
+function buildWideFixture() {
+  // Physically wider connected park: a rectangular loop that spans the
+  // park grid near its +/-40 boundary (x in [-20, 20], z from 0 to 39) with
+  // path nodes along the loop and amenities placed on the loop's edges.
+  // Path nodes cover a meaningful part of the actual grid and every
+  // facility stays inside the park boundary.
+  const fixtureFacilities = [];
+  const xMin = -20;
+  const xMax = 20;
+  const zBottom = 0;
+  const zTop = 39;
+  for (let x = xMin; x <= xMax; x += 1) {
+    fixtureFacilities.push({ type: 'path', x, z: zBottom });
+  }
+  for (let x = xMin; x <= xMax; x += 1) {
+    fixtureFacilities.push({ type: 'path', x, z: zTop });
+  }
+  for (let z = zBottom + 1; z < zTop; z += 1) {
+    fixtureFacilities.push({ type: 'path', x: xMin, z });
+    fixtureFacilities.push({ type: 'path', x: xMax, z });
+  }
+  fixtureFacilities.push({ type: 'snack', x: -10, z: zTop + 1 });
+  fixtureFacilities.push({ type: 'snack', x: 10, z: zTop + 1 });
+  fixtureFacilities.push({ type: 'thrill', x: 10, z: zBottom - 1 });
+  fixtureFacilities.push({ type: 'thrill', x: -10, z: zBottom - 1 });
+  return fixtureFacilities;
+}
+
+function buildFixtureFacilities(mode) {
+  if (mode === 'compact') return buildCompactFixture();
+  if (mode === 'wide') return buildWideFixture();
+  throw new Error(`unknown fixture mode "${mode}"; expected compact or wide`);
+}
+
+function validateFixtureFacilities(facilities) {
+  const errors = [];
+  let maxAbsCoord = 0;
+  if (!Array.isArray(facilities) || facilities.length === 0) {
+    return { ok: false, maxAbsCoord: 0, errors: ['fixture facilities must be a non-empty array'] };
+  }
+  for (const facility of facilities) {
+    if (!facility || typeof facility !== 'object'
+      || !Number.isInteger(facility.x) || !Number.isInteger(facility.z)
+      || Math.abs(facility.x) > PARK_GRID_LIMIT || Math.abs(facility.z) > PARK_GRID_LIMIT) {
+      errors.push(`facility outside park grid limit +/-${PARK_GRID_LIMIT}: ${JSON.stringify(facility)}`);
+      continue;
+    }
+    maxAbsCoord = Math.max(maxAbsCoord, Math.abs(facility.x), Math.abs(facility.z));
+  }
+  if (facilities.length > MAX_FIXTURE_FACILITIES) {
+    errors.push(`fixture has ${facilities.length} facilities; maximum is ${MAX_FIXTURE_FACILITIES}`);
+  }
+  return { ok: errors.length === 0, maxAbsCoord, errors };
+}
+
+function countFixtureTypes(facilities) {
+  const counts = { path: 0, snack: 0, thrill: 0 };
+  for (const facility of facilities || []) {
+    if (Object.hasOwn(counts, facility?.type)) counts[facility.type] += 1;
+  }
+  return counts;
+}
+
+  // Realistic connected park layout used as the benchmark fixture (not a tiny
+  // 3-tile path). Facilities are a connected corridor grid plus amenities, so
+  // createCrowd has a real walkable connected graph. `compact` reproduces the
+  // original small fixture; `wide` uses a physically wider connected layout.
+  const fixtureFacilities = buildFixtureFacilities(config.fixture);
+  const fixtureCheck = validateFixtureFacilities(fixtureFacilities);
+  if (!fixtureCheck.ok) {
+    pushWarning(`fixture invalid (${config.fixture}): ${fixtureCheck.errors.join('; ')}`);
+  }
+
+  let benchmarkPark = { ...clonePark(basePark), guests: configuredGuests, facilities: fixtureFacilities, open: true };
+  let guestSource = 'createCrowd fixture on realistic connected layout';
+  let openSource = 'benchmark-fixture-open';
+  if (parkModule.ok && typeof parkModule.module.operate === 'function' && rideSummary) {
     try {
-      const operated = parkModule.module.operate(clonePark(basePark), { ...rideSummary, status: rideStatus || rideSummary.status || 'complete' });
+      const operated = parkModule.module.operate(clonePark({ ...basePark, facilities: fixtureFacilities }), { ...rideSummary, status: rideStatus || rideSummary.status || 'complete' });
       if (operated && operated.open) {
-        benchmarkPark = { ...clonePark(operated), guests: configuredGuests };
-        openSource = 'park-api-operate';
+        benchmarkPark = { ...clonePark(operated), guests: configuredGuests, facilities: fixtureFacilities };
+        openSource = 'park-api-operate+fixture';
       }
     } catch (error) {
       pushWarning(`park operate probe failed: ${error && error.message ? error.message : error}`);
     }
   }
-  if (!benchmarkPark.open) {
-    benchmarkPark.open = true;
-    openSource = 'benchmark-open-override';
-    pushWarning('park API did not open the ride; benchmark park was opened manually so guest rendering is not suppressed by closed-park state.');
-  }
   benchmarkPark.guests = configuredGuests;
+  benchmarkPark.open = true;
+  benchmarkPark.facilities = fixtureFacilities;
+
+  // Inject the 5000-guest crowd using the real createCrowd module on the
+  // connected layout above (not a synthetic renderer-only loop).
+  let benchmarkCrowd = null;
+  if (guestsModule.ok && typeof guestsModule.module.createCrowd === 'function' && parkModule.ok && typeof parkModule.module.connectedPathSet === 'function') {
+    try {
+      const connectedPaths = parkModule.module.connectedPathSet(fixtureFacilities);
+      benchmarkCrowd = guestsModule.module.createCrowd({
+        count: configuredGuests,
+        connectedPaths,
+        facilities: fixtureFacilities,
+        seed: benchmarkPark.day || 1,
+      });
+    } catch (error) {
+      pushWarning(`createCrowd fixture failed: ${error && error.message ? error.message : error}`);
+    }
+  } else {
+    pushWarning('createCrowd or connectedPathSet unavailable; crowd fixture could not be built.');
+  }
 
   try { state.park = benchmarkPark; } catch {}
+  try { state.crowd = benchmarkCrowd; } catch {}
+  try { state.mode = 'park'; } catch {}
 
   try {
     document.querySelector('[data-action="close-help"]')?.click();
@@ -682,7 +797,15 @@ async function pageBenchmark(config) {
       day: benchmarkPark.day ?? null,
       cash: benchmarkPark.cash ?? null,
       facilityCount: Array.isArray(benchmarkPark.facilities) ? benchmarkPark.facilities.length : null,
-      note: 'park.guests is a scalar in the current park API; advanceDay caps daily guests well below 5000, so the benchmark configures the represented count directly.',
+      note: '5000 is injected as a benchmark fixture via createCrowd on a realistic connected layout (see guestSource); advanceDay caps daily guests well below 5000, so the represented count is configured directly rather than through a simulated day.',
+    },
+    fixture: {
+      mode: config.fixture,
+      facilityCount: Array.isArray(benchmarkPark.facilities) ? benchmarkPark.facilities.length : null,
+      typeCounts: countFixtureTypes(benchmarkPark.facilities),
+      maxAbsCoord: fixtureCheck.ok ? fixtureCheck.maxAbsCoord : null,
+      valid: fixtureCheck.ok,
+      compactBaselineOccupiedCells: 6,
     },
     renderer: {
       source: rendererSource,
@@ -748,43 +871,40 @@ async function pageBenchmark(config) {
   }
   result.app.device = device;
 
-  const OP_METHODS = [
-    'clearRect', 'fillRect', 'strokeRect', 'fill', 'stroke', 'clip',
-    'save', 'restore', 'translate', 'rotate', 'scale', 'transform', 'setTransform', 'resetTransform',
-    'beginPath', 'closePath', 'moveTo', 'lineTo', 'bezierCurveTo', 'quadraticCurveTo', 'arc', 'arcTo', 'ellipse', 'rect',
-    'fillText', 'strokeText', 'measureText', 'drawImage', 'putImageData',
-    'createLinearGradient', 'createRadialGradient', 'createPattern', 'setLineDash', 'getImageData',
-  ];
-  const opCounts = {};
-  const opErrors = [];
-  let ctx = null;
-  try { ctx = canvas.getContext('2d'); } catch (error) {
-    opErrors.push(`getContext failed: ${error && error.message ? error.message : error}`);
-  }
-  if (ctx) {
-    for (const name of OP_METHODS) {
-      const original = ctx[name];
-      if (typeof original !== 'function') continue;
-      try {
-        ctx[name] = function instrumented(...args) {
-          opCounts[name] = (opCounts[name] || 0) + 1;
-          return original.apply(this, args);
-        };
-      } catch (error) {
-        opErrors.push(`could not instrument ${name}: ${error && error.message ? error.message : error}`);
+  const RENDERER_ALIASES = {
+    agentsAdvanced: ['agentsAdvanced', 'advancedAgents', 'advanced', 'agentsAdvancedCount', 'advancedCount', 'advancedAgentCount'],
+    processedAgents: ['processedAgents', 'processed', 'processedAgentCount', 'agentsProcessed', 'processedCount'],
+    renderedAgents: ['renderedAgents', 'visibleAgents', 'visible', 'onScreenAgents', 'onscreenAgents', 'shownAgents', 'drawnAgents', 'visibleCount', 'renderedCount', 'onScreenCount', 'onScreen'],
+    occupiedCells: ['occupiedCells', 'occupied', 'cells', 'cellCount', 'occupiedCellCount', 'densityCells', 'occupiedCell'],
+  };
+  const rendererAliasValue = (rendererObj, kind) => {
+    if (!rendererObj || typeof rendererObj !== 'object') return null;
+    const names = RENDERER_ALIASES[kind] || [];
+    for (const name of names) {
+      const value = rendererObj[name];
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+    }
+    return null;
+  };
+  const crowdPositionChecksum = (crowdObj) => {
+    if (!crowdObj || typeof crowdObj !== 'object') return null;
+    const arrays = [];
+    if (crowdObj.x && typeof crowdObj.x.length === 'number') arrays.push(crowdObj.x);
+    if (crowdObj.z && typeof crowdObj.z.length === 'number') arrays.push(crowdObj.z);
+    if (crowdObj.s && typeof crowdObj.s.length === 'number') arrays.push(crowdObj.s);
+    if (!arrays.length) return null;
+    let hash = 2166136261;
+    for (const arr of arrays) {
+      for (let i = 0; i < arr.length; i += 1) {
+        const v = Number(arr[i]);
+        if (!Number.isFinite(v)) continue;
+        const bits = Math.round(v * 1000) | 0;
+        hash ^= bits;
+        hash = Math.imul(hash, 16777619);
       }
     }
-  }
-  const snapshotOps = () => ({ ...opCounts });
-  const diffOps = (before, after) => {
-    const delta = {};
-    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-      const value = (after[key] || 0) - (before[key] || 0);
-      if (value) delta[key] = value;
-    }
-    return delta;
+    return (hash >>> 0);
   };
-  const totalOps = (delta) => Object.values(delta).reduce((sum, value) => sum + value, 0);
 
   const drawTap = {
     installed: false,
@@ -844,6 +964,31 @@ async function pageBenchmark(config) {
         if (drawTap.records.length < 80) {
           drawTap.records.push(drawTap.lastRecord);
         }
+        // App-driven frame capture (production callbacks), no direct draw.
+        if (window.__gpBenchmarkPhase === 'measure') {
+          window.__gpBenchmarkFrames = window.__gpBenchmarkFrames || [];
+          if (window.__gpBenchmarkFrames.length < 100000) {
+            const __renderer = (typeof renderer !== 'undefined') ? renderer : null;
+            const __agentsAdvanced = rendererAliasValue(__renderer, 'agentsAdvanced');
+            const __processedAgents = rendererAliasValue(__renderer, 'processedAgents');
+            const __renderedAgents = rendererAliasValue(__renderer, 'renderedAgents');
+            const __occupiedCells = rendererAliasValue(__renderer, 'occupiedCells');
+            window.__gpBenchmarkFrames.push({
+              t: performance.now(),
+              ms: round(elapsed),
+              w: round(elapsed),
+              c: round(elapsed),
+              agentsAdvanced: __agentsAdvanced,
+              processedAgents: __processedAgents,
+              renderedAgents: __renderedAgents,
+              visibleAgents: __renderedAgents,
+              visible: __renderedAgents,
+              onScreenAgents: __renderedAgents,
+              occupiedCells: __occupiedCells,
+            });
+          }
+        }
+        if (window.__gpBenchmarkFirstDrawAt == null) window.__gpBenchmarkFirstDrawAt = performance.now();
       }
     };
     drawTap.installed = true;
@@ -951,8 +1096,9 @@ async function pageBenchmark(config) {
   };
 
   const frames = [];
-  const measureOpTotals = {};
-  let measureOpFrames = 0;
+  const appFrameTimes = [];
+  let crowdChecksumBefore = null;
+  let crowdChecksumAfter = null;
   let firstDrawAt = null;
   let firstDrawError = null;
   let phase = 'idle';
@@ -962,95 +1108,55 @@ async function pageBenchmark(config) {
   let previousTimestamp = null;
 
   window.__gpBenchmarkPhase = 'idle';
+  window.__gpBenchmarkFrames = [];
   window.__gpBenchmarkStore = window.__gpBenchmarkStore || {};
 
-  await new Promise((resolve, reject) => {
-    const finish = () => {
-      phase = 'done';
-      window.__gpBenchmarkPhase = 'done';
-      measureEnd = performance.now();
-      try {
-        const probeView = makeView(measureEnd, progressFor(measureEnd));
-        window.__gpBenchmarkPhase = 'probe';
-        renderer[drawMethod](probeView);
-      } catch (error) {
-        pushWarning(`post-measurement renderer probe failed: ${error && error.message ? error.message : error}`);
-      }
-      window.__gpBenchmarkPhase = 'done';
-      resolve();
+  // App-driven measurement: do NOT call renderer.draw directly. The candidate's
+  // normal Park-mode RAF (crowdRafActive -> startCrowdRaf -> renderScene) drives
+  // rendering. We only manage phase boundaries with timers and collect frames
+  // recorded by the instrumented renderer.draw (production callbacks).
+  crowdChecksumBefore = crowdPositionChecksum(state.crowd);
+  window.__gpBenchmarkPhase = 'warmup';
+  phase = 'warmup';
+  phaseStart = performance.now();
+  measureStart = null;
+  const warmupTimer = setTimeout(() => {
+    phase = 'measure';
+    window.__gpBenchmarkPhase = 'measure';
+    measureStart = performance.now();
+    window.__gpBenchmarkMeasureStart = measureStart;
+  }, config.warmupMs);
+  const measureTimer = setTimeout(() => {
+    phase = 'done';
+    window.__gpBenchmarkPhase = 'done';
+    measureEnd = performance.now();
+    window.__gpBenchmarkMeasureEnd = measureEnd;
+  }, config.warmupMs + config.measureMs);
+
+  // Wait for the measurement window to elapse, polling phase without drawing.
+  await new Promise((resolve) => {
+    const check = () => {
+      if (window.__gpBenchmarkPhase === 'done') { resolve(); return; }
+      setTimeout(check, 50);
     };
-
-    const frame = (timestamp) => {
-      const now = typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : performance.now();
-      const callbackStart = performance.now();
-      if (phase === 'idle') {
-        phase = 'warmup';
-        phaseStart = now;
-        previousTimestamp = now;
-        window.__gpBenchmarkPhase = 'warmup';
-      }
-
-      if (phase === 'warmup' && now - phaseStart >= config.warmupMs) {
-        phase = 'measure';
-        phaseStart = now;
-        measureStart = now;
-        previousTimestamp = now;
-        window.__gpBenchmarkPhase = 'measure';
-        requestAnimationFrame(frame);
-        return;
-      }
-
-      if (phase === 'measure' && now - measureStart >= config.measureMs) {
-        finish();
-        return;
-      }
-
-      const isMeasure = phase === 'measure';
-      const delta = previousTimestamp == null ? 0 : now - previousTimestamp;
-      previousTimestamp = now;
-      const opsBefore = snapshotOps();
-      const callsBefore = drawTap.calls;
-      let drawError = null;
-      try {
-        renderer[drawMethod](makeView(now, progressFor(now)));
-        if (firstDrawAt == null) firstDrawAt = performance.now();
-      } catch (error) {
-        drawError = error && error.message ? error.message : String(error);
-        if (firstDrawError == null) firstDrawError = drawError;
-        if (isMeasure && frames.length < 20) {
-          result.errors.push(`renderer.${drawMethod} failed during measurement: ${drawError}`);
-        }
-      }
-      const opsAfter = snapshotOps();
-      const opsDelta = diffOps(opsBefore, opsAfter);
-      const drawRecord = drawTap.calls === callsBefore + 1 ? drawTap.lastRecord : null;
-      const drawMs = drawRecord && typeof drawRecord.ms === 'number' ? drawRecord.ms : null;
-      const callbackMs = performance.now() - callbackStart;
-
-      if (phase === 'warmup') {
-        // Warmup draws are real renderer calls but are excluded from the distribution.
-      } else if (isMeasure) {
-        frames.push({
-          d: round(delta),
-          c: round(callbackMs),
-          w: drawMs,
-          ops: totalOps(opsDelta),
-        });
-        for (const [key, value] of Object.entries(opsDelta)) {
-          measureOpTotals[key] = (measureOpTotals[key] || 0) + value;
-        }
-        measureOpFrames += 1;
-      }
-
-      if (phase === 'warmup' || phase === 'measure') {
-        requestAnimationFrame(frame);
-      } else {
-        resolve();
-      }
-    };
-    frame.__gpBenchmarkFrame = true;
-    requestAnimationFrame(frame);
+    check();
   });
+  clearTimeout(warmupTimer);
+  clearTimeout(measureTimer);
+
+  // Collect frames recorded by the tapped renderer.draw during measure phase.
+  const recorded = Array.isArray(window.__gpBenchmarkFrames) ? window.__gpBenchmarkFrames : [];
+  for (const rec of recorded) frames.push(rec);
+  crowdChecksumAfter = crowdPositionChecksum(state.crowd);
+
+  firstDrawAt = (typeof window !== 'undefined' && window.__gpBenchmarkFirstDrawAt) ? window.__gpBenchmarkFirstDrawAt : firstDrawAt;
+  // compute deltas
+  let _prevT = null;
+  for (const f of frames) {
+    if (_prevT == null) f.d = 0;
+    else f.d = round(f.t - _prevT);
+    _prevT = f.t;
+  }
 
   const store = window.__gpBenchmark || {};
   const paints = Array.isArray(store.paints) ? store.paints : [];
@@ -1133,7 +1239,7 @@ async function pageBenchmark(config) {
       decodedBodySize: navigation.decodedBodySize ?? null,
     } : null,
     firstRendererDrawMs: firstDrawAt == null ? null : round(firstDrawAt),
-    firstRendererDrawScope: 'benchmark-requestAnimationFrame',
+    firstRendererDrawScope: 'app-park-mode-requestAnimationFrame',
     firstRendererDrawError: firstDrawError,
     measurementWindow: {
       warmupStart: phaseStart == null ? null : round(phaseStart),
@@ -1147,6 +1253,22 @@ async function pageBenchmark(config) {
     resources: resources.filter((entry) => entry.name.includes('/src/') || entry.name.endsWith('index.html')).slice(0, 40),
   };
 
+  const frameAgentsAdvanced = frames.map((f) => f.agentsAdvanced).filter((v) => typeof v === 'number');
+  const minAgentsAdvanced = frameAgentsAdvanced.length ? Math.min(...frameAgentsAdvanced) : null;
+  const meanAgentsAdvanced = frameAgentsAdvanced.length ? frameAgentsAdvanced.reduce((a, b) => a + b, 0) / frameAgentsAdvanced.length : null;
+  const frameProcessedAgents = frames.map((f) => f.processedAgents).filter((v) => typeof v === 'number');
+  const minProcessedAgents = frameProcessedAgents.length ? Math.min(...frameProcessedAgents) : null;
+  const meanProcessedAgents = frameProcessedAgents.length ? frameProcessedAgents.reduce((a, b) => a + b, 0) / frameProcessedAgents.length : null;
+  const frameVisibleAgents = frames.map((f) => f.visibleAgents ?? f.renderedAgents).filter((v) => typeof v === 'number');
+  const minVisibleAgents = frameVisibleAgents.length ? Math.min(...frameVisibleAgents) : null;
+  const meanVisibleAgents = frameVisibleAgents.length ? frameVisibleAgents.reduce((a, b) => a + b, 0) / frameVisibleAgents.length : null;
+  const frameOccupiedCells = frames.map((f) => f.occupiedCells).filter((v) => typeof v === 'number');
+  const minOccupiedCells = frameOccupiedCells.length ? Math.min(...frameOccupiedCells) : null;
+  const meanOccupiedCells = frameOccupiedCells.length ? frameOccupiedCells.reduce((a, b) => a + b, 0) / frameOccupiedCells.length : null;
+  if (config.fixture === 'wide' && (minOccupiedCells == null || minOccupiedCells <= 6)) {
+    pushWarning(`wide fixture did not materially increase occupied cells (min=${minOccupiedCells}); compact baseline was 6`);
+  }
+
   result.guest = {
     configuredGuests,
     parkGuests: benchmarkPark.guests,
@@ -1155,33 +1277,101 @@ async function pageBenchmark(config) {
     renderedGuests: renderedGuestChoice.actualRenderedGuests,
     renderedGuestsBasis: renderedGuestChoice.basis,
     renderedGuestsPath: renderedGuestChoice.chosenPath || null,
+    agentsAdvanced: {
+      min: minAgentsAdvanced == null ? null : round(minAgentsAdvanced),
+      mean: meanAgentsAdvanced == null ? null : round(meanAgentsAdvanced),
+      max: frameAgentsAdvanced.length ? round(Math.max(...frameAgentsAdvanced)) : null,
+      samples: frameAgentsAdvanced.length,
+      requested: configuredGuests,
+      gate: minAgentsAdvanced != null ? minAgentsAdvanced >= configuredGuests : false,
+    },
+    processedAgents: {
+      min: minProcessedAgents == null ? null : round(minProcessedAgents),
+      mean: meanProcessedAgents == null ? null : round(meanProcessedAgents),
+      max: frameProcessedAgents.length ? round(Math.max(...frameProcessedAgents)) : null,
+      samples: frameProcessedAgents.length,
+      requested: configuredGuests,
+      gate: minProcessedAgents != null ? minProcessedAgents >= configuredGuests : false,
+    },
+    visibleAgents: {
+      min: minVisibleAgents == null ? null : round(minVisibleAgents),
+      mean: meanVisibleAgents == null ? null : round(meanVisibleAgents),
+      max: frameVisibleAgents.length ? round(Math.max(...frameVisibleAgents)) : null,
+      samples: frameVisibleAgents.length,
+      requested: configuredGuests,
+      gate: minVisibleAgents != null ? minVisibleAgents >= configuredGuests : false,
+      source: 'renderer.renderedAgents or explicit visible field; no crowd.count fallback',
+    },
+    renderedAgentsPerFrame: frames.map((f) => f.renderedAgents).filter((v) => typeof v === 'number'),
+    visibleAgentsPerFrame: frames.map((f) => f.visibleAgents).filter((v) => typeof v === 'number'),
+    occupiedCells: {
+      min: minOccupiedCells == null ? null : round(minOccupiedCells),
+      mean: meanOccupiedCells == null ? null : round(meanOccupiedCells),
+      max: frameOccupiedCells.length ? round(Math.max(...frameOccupiedCells)) : null,
+      samples: frameOccupiedCells.length,
+    },
+    occupiedCellsPerFrame: frames.map((f) => f.occupiedCells).filter((v) => typeof v === 'number'),
     guestMetrics: guestMetricCandidates.slice(0, 80),
     domGuestCounts,
     domGuestSamples: domGuestSamples.slice(0, 40),
-    canvasOps: {
-      available: Boolean(ctx),
-      instrumentationErrors: opErrors,
-      perFrameTotals: measureOpTotals,
-      perFrameOpFrames: measureOpFrames,
-      note: 'Canvas2D method call counts are instrumentation overhead and an upper-bound workload signal, not a guest census.',
-    },
   };
 
+  const measuredSecondsForFps = measureStart && measureEnd ? (measureEnd - measureStart) / 1000 : 0;
+  const effectiveFpsValue = frames.length >= 2
+    ? ((frames.length - 1) * 1000) / (frames.at(-1).t - frames[0].t)
+    : null;
+  const intervalGaps = frames.slice(1).map((f) => (typeof f.d === 'number' ? f.d : null)).filter((v) => v != null);
+  const droppedFrameGaps = intervalGaps.filter((v) => v > 33.333).length;
+  const statisticalDroppedFrames = measuredSecondsForFps > 0
+    ? Math.max(0, Math.round(measuredSecondsForFps * 60) - frames.length)
+    : 0;
+  const intervalBins = {
+    le16_7ms: intervalGaps.filter((v) => v <= 16.7).length,
+    from16_7to33_3ms: intervalGaps.filter((v) => v > 16.7 && v <= 33.333).length,
+    from33_3to50ms: intervalGaps.filter((v) => v > 33.333 && v <= 50).length,
+    gt50ms: intervalGaps.filter((v) => v > 50).length,
+  };
+  const drawDistribution = distributionFor(frames, 'w');
+  const frameBudgetMs = 1000 / 60;
+  const minimumFps = 59.5; // Allows fractional 60 Hz scheduling and timestamp rounding.
+
   result.benchmark = {
-    drawDriver: 'benchmark-requestAnimationFrame',
+    drawDriver: 'app-park-mode-requestAnimationFrame',
+    measuredBy: 'production callbacks (no direct synchronous draw in measured path)',
     drawMethod,
     rendererSource,
     configuredGuests,
+    crowdPositionChecksum: {
+      before: crowdChecksumBefore,
+      after: crowdChecksumAfter,
+      changed: (crowdChecksumBefore != null && crowdChecksumAfter != null) ? crowdChecksumBefore !== crowdChecksumAfter : null,
+      proof: 'all x/z or s arrays (outside per-frame collector)',
+    },
     warmupMs: config.warmupMs,
     requestedMeasureMs: config.measureMs,
     frames: frames.length,
-    effectiveFps: measureStart && measureEnd
-      ? Math.round((frames.length / ((measureEnd - measureStart) / 1000)) * 100) / 100
-      : null,
-    frameIntervalMs: distributionFor(frames, 'd'),
+    effectiveFps: effectiveFpsValue,
+    minimumFps,
+    frameBudgetMs,
+    drawBudgetRemainingP95Ms: drawDistribution.p95 == null ? null : frameBudgetMs - drawDistribution.p95,
+    droppedFrames: droppedFrameGaps,
+    statisticalDroppedFrames,
+    intervalBins,
+    longtaskCount: measuredLongtasks.length,
+    longtasksFabricated: false,
+    attendanceMode: 'synthetic-stress',
+    syntheticSimultaneousBurst: true,
+    normalAttendance: false,
+    burstFrameCount: frames.length,
+    agentsAdvancedPerFrame: statsFor(frames.map((f) => f.agentsAdvanced).filter((v) => typeof v === 'number')),
+    processedAgentsPerFrame: statsFor(frames.map((f) => f.processedAgents).filter((v) => typeof v === 'number')),
+    visibleAgentsPerFrame: statsFor(frames.map((f) => f.visibleAgents).filter((v) => typeof v === 'number')),
+    occupiedCellsPerFrame: statsFor(frames.map((f) => f.occupiedCells).filter((v) => typeof v === 'number')),
+    frameIntervalMs: distributionFor(frames.slice(1), 'd'),
+    frameOccupiedCells: frames.map((f) => f.occupiedCells),
+    frameIntervalDeltas: frames.map((f) => f.d),
     callbackMs: distributionFor(frames, 'c'),
-    rendererDrawMs: distributionFor(frames, 'w'),
-    canvasOpsPerFrame: statsFor(frames.map((frame) => frame.ops)),
+    rendererDrawMs: drawDistribution,
     drawTap: {
       installed: drawTap.installed,
       calls: drawTap.calls,
@@ -1240,6 +1430,52 @@ async function pageBenchmark(config) {
   if (drawTap.errors > 0) {
     pushWarning(`renderer.${drawMethod} threw ${drawTap.errors} time(s); see drawTap.lastError.`);
   }
+  if (rafTap.appCallbacks === 0) {
+    pushError('no real production requestAnimationFrame callbacks were observed during measurement; the app Park-mode RAF did not run.');
+  }
+  if (frameAgentsAdvanced.length === 0 || frameAgentsAdvanced.every((v) => v == null)) {
+    pushError('production renderer did not expose an agentsAdvanced count; unavailable count fails the gate.');
+  }
+  if (minAgentsAdvanced != null && minAgentsAdvanced < configuredGuests) {
+    pushError(`fewer than requested advanced agents per frame at steady state: min=${minAgentsAdvanced} < ${configuredGuests}.`);
+  }
+  if (frameProcessedAgents.length === 0 || frameProcessedAgents.every((v) => v == null)) {
+    pushError('production renderer did not expose a processedAgents count; unavailable count fails the gate.');
+  }
+  if (minProcessedAgents != null && minProcessedAgents < configuredGuests) {
+    pushError(`fewer than requested processed agents per frame at steady state: min=${minProcessedAgents} < ${configuredGuests}.`);
+  }
+  if (frameVisibleAgents.length === 0 || frameVisibleAgents.every((v) => v == null)) {
+    pushError('production renderer did not expose a visible/on-screen agent count; unavailable count fails the gate.');
+  }
+  if (minVisibleAgents != null && minVisibleAgents < configuredGuests) {
+    pushError(`fewer than requested visible/on-screen agents per frame at steady state: min=${minVisibleAgents} < ${configuredGuests}.`);
+  }
+  if (frameOccupiedCells.length === 0 || frameOccupiedCells.every((v) => v == null)) {
+    pushError('production renderer did not expose an occupiedCells count; unavailable count fails the gate.');
+  }
+  // Count mismatches across recorded frames fail.
+  const mismatchedFrames = frames.filter((f) => (
+    f.agentsAdvanced !== configuredGuests ||
+    f.processedAgents !== configuredGuests ||
+    f.visibleAgents !== configuredGuests ||
+    !Number.isFinite(f.occupiedCells) || f.occupiedCells < 1
+  ));
+  if (mismatchedFrames.length > 0) {
+    pushError(`${mismatchedFrames.length} recorded frame(s) had agent count mismatches against ${configuredGuests}.`);
+  }
+  if (!result.benchmark.crowdPositionChecksum.changed) {
+    pushError('crowd positions were unavailable or did not change across the measurement window.');
+  }
+  if (!Number.isFinite(effectiveFpsValue) || effectiveFpsValue < minimumFps) {
+    pushError(`effective FPS ${effectiveFpsValue} was below the ${minimumFps} frame/s gate.`);
+  }
+  if (!Number.isFinite(drawDistribution.p95) || drawDistribution.p95 >= frameBudgetMs) {
+    pushError(`renderer draw p95 ${drawDistribution.p95} ms exceeded the 60 FPS draw budget.`);
+  }
+  if (measuredLongtasks.length > 0) {
+    pushError(`${measuredLongtasks.length} long task(s) during the measurement window.`);
+  }
   if (result.guest.renderedGuests == null) {
     pushWarning('renderer does not expose an actual rendered-guest count; configuredGuests is not proof that all 5000 guests are drawn.');
   }
@@ -1259,7 +1495,8 @@ function cdpSummary(result) {
   const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? String(value) : 'n/a');
   lines.push(`target=${result.target?.url || 'unknown'}`);
   lines.push(`viewport=${result.config?.viewport ? `${result.config.viewport.width}x${result.config.viewport.height}` : 'unknown'}`);
-  lines.push(`chrome=${result.environment?.chrome || 'unknown'}`);
+  lines.push(`chrome=${result.environment?.chrome || 'unknown'} ${result.environment?.chromeVersion || ''}`);
+  lines.push(`browser=${result.app?.device?.userAgent || 'unknown'}`);
   lines.push(`fcp=${ms(result.timing?.fcpMs)} appReady=${ms(result.timing?.appReady?.readyAt)} firstDraw=${ms(result.timing?.firstRendererDrawMs)}`);
   const bench = result.benchmark || {};
   lines.push(`frames=${num(bench.frames)} effectiveFps=${num(bench.effectiveFps)} drawP50=${ms(bench.rendererDrawMs?.p50)} drawP95=${ms(bench.rendererDrawMs?.p95)} drawP99=${ms(bench.rendererDrawMs?.p99)}`);
@@ -1267,6 +1504,21 @@ function cdpSummary(result) {
   if (result.warnings?.length) lines.push(`warnings=${result.warnings.length}`);
   if (result.errors?.length) lines.push(`errors=${result.errors.length}`);
   return lines.join('\n');
+}
+
+function hashFile(filePath) {
+  const bytes = fs.readFileSync(filePath);
+  return { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
+function runtimeFiles(root) {
+  const modules = fs.readdirSync(path.join(root, 'src'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => `src/${entry.name}`).sort();
+  return ['index.html', 'style.css', ...modules].map((file) => ({
+    file,
+    ...hashFile(path.join(root, file)),
+  }));
 }
 
 async function main() {
@@ -1277,6 +1529,7 @@ async function main() {
   }
 
   const viewport = parseViewport(opts.viewport);
+  if (opts.fixture !== 'compact' && opts.fixture !== 'wide') throw new Error(`--fixture must be compact or wide, got "${opts.fixture}"`);
   if (!Number.isInteger(opts.guests) || opts.guests <= 0) throw new Error('--guests must be a positive integer');
   if (!Number.isFinite(opts.warmupMs) || opts.warmupMs < 0) throw new Error('--warmup must be >= 0 ms');
   if (!Number.isFinite(opts.measureMs) || opts.measureMs < 10000) throw new Error('--duration must be >= 10000 ms');
@@ -1296,11 +1549,14 @@ async function main() {
 
   let staticServer = null;
   let targetUrl = opts.url;
+  let servedRoot = null;
+  let servedFiles = null;
   if (!targetUrl) {
-    const root = path.resolve(opts.root || ROOT);
-    staticServer = await createStaticServer(root, opts.port);
+    servedRoot = path.resolve(opts.root || ROOT);
+    servedFiles = runtimeFiles(servedRoot);
+    staticServer = await createStaticServer(servedRoot, opts.port);
     targetUrl = staticServer.url;
-    log('serving', root, 'at', targetUrl);
+    log('serving', servedRoot, 'at', targetUrl);
   }
   const targetProtocol = new URL(targetUrl).protocol;
   if (targetProtocol !== 'http:' && targetProtocol !== 'https:') {
@@ -1441,7 +1697,13 @@ async function main() {
       measureMs: opts.measureMs,
       readyTimeoutMs: opts.readyTimeoutMs,
       profile,
-      staticRoot: staticServer ? path.resolve(opts.root || ROOT) : null,
+      staticRoot: servedRoot,
+    },
+    provenance: {
+      gitSha: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout?.trim() || null,
+      script: hashFile(fileURLToPath(import.meta.url)),
+      servedFiles,
+      checkedAfterRun: false,
     },
     environment: {
       chrome: chromePath,
@@ -1495,6 +1757,7 @@ async function main() {
     const pageConfig = {
       runId,
       guests: opts.guests,
+      fixture: opts.fixture,
       warmupMs: opts.warmupMs,
       measureMs: opts.measureMs,
       readyInfo,
@@ -1525,8 +1788,22 @@ async function main() {
       ...(pageResult.timing?.pageErrors || []),
       ...(timingProbe?.pageErrors || []),
     ])).slice(0, 120);
+    report.limitations = [
+      'Headless Chrome requestAnimationFrame is capped near 60 fps; effectiveFps cannot exceed the browser frame cap.',
+      'Gate requires the candidate Park-mode RAF to run (visibilityState visible, not prefers-reduced-motion); hidden or throttled tabs fail the frame-count check.',
+      'Advanced, processed and visible counts come from the production renderer. Visible visitors contribute to density cells.',
+      'The fixture injects simultaneous visitors on a synthetic connected layout. It does not measure naturally generated daily attendance.',
+      'No direct synchronous renderer.draw call is made in the measured path; all draws are production callbacks.',
+    ];
     report.warnings = pageResult.warnings || [];
     report.errors = pageResult.errors || [];
+    if (report.pageErrors.length > 0) {
+      report.errors.push(`${report.pageErrors.length} browser error(s) recorded during the run.`);
+    }
+    if (servedRoot) {
+      report.provenance.checkedAfterRun = JSON.stringify(servedFiles) === JSON.stringify(runtimeFiles(servedRoot));
+      if (!report.provenance.checkedAfterRun) report.errors.push('Served runtime files changed during measurement.');
+    }
     report.ok = Boolean(pageResult.ok) && report.errors.length === 0;
   } catch (error) {
     report.errors.push(error && error.stack ? error.stack : String(error));
@@ -1536,9 +1813,39 @@ async function main() {
     cleanupLaunched();
   }
 
+  const baselinePath = path.join(BENCH_DIR, 'baseline.json');
+  let baseline = null;
+  try {
+    if (fs.existsSync(baselinePath)) baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+  } catch {}
+  if (baseline) {
+    report.comparison = {
+      baselinePath,
+      baselineGeneratedAt: baseline.generatedAt || null,
+      baselineEffectiveFps: baseline.benchmark?.effectiveFps ?? null,
+      currentEffectiveFps: report.benchmark?.effectiveFps ?? null,
+      deltaEffectiveFps: (typeof report.benchmark?.effectiveFps === 'number' && typeof baseline.benchmark?.effectiveFps === 'number')
+        ? report.benchmark.effectiveFps - baseline.benchmark.effectiveFps : null,
+      baselineMinAgentsAdvanced: baseline.guest?.agentsAdvanced?.min ?? null,
+      currentMinAgentsAdvanced: report.guest?.agentsAdvanced?.min ?? null,
+      baselineOk: baseline.ok ?? null,
+      currentOk: report.ok,
+    };
+  } else {
+    report.comparison = { baselinePath, status: 'no baseline present; current run will become baseline if successful' };
+  }
+
   fs.writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`);
   log(cdpSummary(report));
+  if (report.comparison?.deltaEffectiveFps != null) {
+    log('baseline fps delta:', report.comparison.deltaEffectiveFps);
+  }
   log('report', outPath);
+
+  if (report.ok && !fs.existsSync(baselinePath)) {
+    try { fs.writeFileSync(baselinePath, `${JSON.stringify(report, null, 2)}\n`); log('baseline written', baselinePath); } catch {}
+  }
+
   if (!report.ok) {
     fail('benchmark did not complete cleanly');
     process.exitCode = 1;
