@@ -14,7 +14,12 @@ const DEFAULTS = Object.freeze({
   brakeTargetSpeed: 2.5,
   stationAcceleration: 1.5,
   liftAcceleration: 1.1,
-  launchAcceleration: 3 * 9.81,
+  // Launch motors push toward a finite target speed at moderate thrust
+  // (~0.8 g), not a fixed 3 g for the whole element: the 40 m catalogue
+  // launch reaches 21 m/s from a station crawl in ~27.5 m, then coasts.
+  // Entering at or above target => zero motor work, downhill momentum kept.
+  launchTargetSpeed: 21,
+  launchAcceleration: 0.8 * G,
   brakeDeceleration: 15,
   holdDeceleration: 9,
   efficiency: 0.85,
@@ -54,6 +59,10 @@ function readOptions(options) {
     source.liftTargetSpeed ?? source.liftSpeed,
     DEFAULTS.liftTargetSpeed,
   );
+  const launchTargetSpeed = positiveOption(
+    source.launchTargetSpeed ?? source.launchSpeed,
+    DEFAULTS.launchTargetSpeed,
+  );
   const brakeTargetSpeed = nonnegativeOption(
     source.brakeTargetSpeed ?? source.brakeSpeed,
     DEFAULTS.brakeTargetSpeed,
@@ -69,6 +78,7 @@ function readOptions(options) {
     startingSpeed: nonnegativeOption(source.startingSpeed, DEFAULTS.startingSpeed),
     stationTargetSpeed,
     liftTargetSpeed,
+    launchTargetSpeed,
     brakeTargetSpeed,
     stationAcceleration: positiveOption(source.stationAcceleration, DEFAULTS.stationAcceleration),
     liftAcceleration: positiveOption(source.liftAcceleration, DEFAULTS.liftAcceleration),
@@ -201,7 +211,9 @@ function desiredSpeed(part, v0, ds, remaining, config) {
   }
 
   if (part === 'launch') {
-    return Math.sqrt(v0sq + 2 * config.launchAcceleration * ds);
+    return Math.sqrt(
+      Math.min(config.launchTargetSpeed * config.launchTargetSpeed, v0sq + 2 * config.launchAcceleration * ds),
+    );
   }
 
   if (part === 'brake') {
@@ -253,8 +265,8 @@ function computeInterval(before, after, v0, estimateV1, ds, desired, activePart,
   };
 }
 
-function integrateInterval(before, after, v0, ds, remaining, config) {
-  const desired = desiredSpeed(after.part, v0, ds, remaining, config);
+function integrateInterval(before, after, v0, ds, remaining, config, launchCoasting) {
+  const desired = launchCoasting ? null : desiredSpeed(after.part, v0, ds, remaining, config);
   const unpoweredGuess = Math.sqrt(Math.max(0, v0 * v0 - 2 * G * (after.y - before.y)));
   let estimate = desired ?? unpoweredGuess;
   if (!Number.isFinite(estimate)) estimate = v0;
@@ -433,12 +445,20 @@ export function ride(input, options = {}) {
   let work = 0;
   let braking = 0;
   let status = 'complete';
+  let launchCoasting = false;
 
   rows.push(makeRow(samples[0], speed, time, 0, mass, work, braking));
 
   for (let i = 0; i < samples.length - 1; i += 1) {
     const before = samples[i];
     const after = samples[i + 1];
+    if (before.part !== after.part || before.partIndex !== after.partIndex) {
+      launchCoasting = false;
+    }
+    if (after.part === 'launch' && speed >= config.launchTargetSpeed - 1e-9) {
+      // Once released, this launch does not re-engage as the train coasts.
+      launchCoasting = true;
+    }
     const ds = after.s - before.s;
     if (!(ds > 0)) {
       rows.push(makeRow(after, speed, time, 0, mass, work, braking));
@@ -447,7 +467,7 @@ export function ride(input, options = {}) {
 
     const endIndex = endIndices[i + 1] ?? i + 1;
     const remaining = Math.max(ds, samples[endIndex].s - before.s);
-    const step = integrateInterval(before, after, speed, ds, remaining, config);
+    const step = integrateInterval(before, after, speed, ds, remaining, config, launchCoasting);
     const hypotheticalSpeedSq = finiteNumber((2 * step.finalKinetic) / mass, -1);
 
     if (step.finalKinetic <= 1e-9) {
