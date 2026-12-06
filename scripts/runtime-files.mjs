@@ -3,6 +3,7 @@ export const REQUIRED_RUNTIME_FILES = Object.freeze([
   'style.css',
   'src/app.js',
   'src/chart.js',
+  'src/clearance.js',
   'src/guests.js',
   'src/park.js',
   'src/physics.js',

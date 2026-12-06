@@ -1569,9 +1569,12 @@ async function main() {
     const openSharedUrl = new URL(urlArg);
     openSharedUrl.searchParams.set('track', encodeTrack(openSharedIds));
     await navigate(openSharedUrl.toString());
+    await sleep(800);
     await clickSelector('[data-action="test"]');
+    await sleep(900);
     const testedPreview = await snap();
     await clickSelector('[data-action="open"]');
+    await sleep(300);
     const adoptedOpen = await snap();
     const adoptedSave = await savedState();
     const expectedOpenCash = round2(paidBeforeOpen.cash + costOf(paidBeforeOpen.track) - costOf(openSharedIds));
@@ -1584,6 +1587,64 @@ async function main() {
         adoptedOpen.cash === expectedOpenCash && adoptedSave?.cash === expectedOpenCash &&
         adoptedSave?.track.join() === openSharedIds.join(),
       `status="${adoptedOpen.statusText}"`
+    );
+
+    // --- rail clearance: safe vs conflicting real catalog route ---
+    await resetApp(urlArg);
+    const safeRouteIds = ['station', 'lift', 'drop', 'curve-left', 'hill', 'curve-left', 'straight', 'straight', 'curve-left', 'hill', 'curve-left', 'station'];
+    const safeRouteUrl = new URL(urlArg);
+    safeRouteUrl.searchParams.set('track', encodeTrack(safeRouteIds));
+    await navigate(safeRouteUrl.toString());
+    await sleep(800);
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const safeClearance = await snap();
+    const safeReadout = await evFn(() => (document.getElementById('route-readout')?.textContent || '').trim());
+    const safeOpenCashBefore = safeClearance.cash;
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const safeOpened = await snap();
+    record(
+      'safe catalog route clears rail proximity and can open',
+      'a real catalog route with no rail-proximity conflict tests, keeps telemetry, and opens after the normal preview settlement',
+      `track=${JSON.stringify(safeClearance.track)} rideStatus=${safeClearance.rideStatus} samples=${safeClearance.rideSamples} metrics=${safeClearance.metricsPopulated}/10 open=${safeOpened.open} cash=${safeOpenCashBefore}->${safeOpened.cash} readout="${safeReadout}" status="${safeOpened.statusText}"`,
+      safeClearance.track.join() === safeRouteIds.join() &&
+        safeClearance.rideStatus === 'complete' && safeClearance.rideSamples > 10 && safeClearance.metricsPopulated === 10 &&
+        !/clearance conflict/i.test(safeClearance.statusText) && !/clearance conflict/i.test(safeReadout) &&
+        safeOpened.open === true && !safeOpened.sharedImport
+    );
+
+    await resetApp(urlArg);
+    const conflictRouteIds = ['station', 'lift', 'drop', 'curve-left', 'curve-left', 'straight', 'curve-left', 'curve-left', 'brake', 'station'];
+    const conflictRouteUrl = new URL(urlArg);
+    conflictRouteUrl.searchParams.set('track', encodeTrack(conflictRouteIds));
+    await navigate(conflictRouteUrl.toString());
+    await sleep(800);
+    const conflictPreview = await snap();
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const conflictTested = await snap();
+    const clearanceChart = await evFn(() => {
+      const caption = document.getElementById('chart-caption');
+      return { caption: caption?.textContent || '', detail: caption?.title || '' };
+    });
+    const conflictCashBeforeOpen = conflictTested.cash;
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const conflictOpen = await snap();
+    const conflictSave = await savedState();
+    record(
+      'conflicting catalog route shows actionable clearance feedback and refuses opening',
+      'a real catalog route with under-2.5 m nonlocal rail proximity still tests for telemetry but reports implicated piece numbers and blocks opening without charging cash',
+      `track=${JSON.stringify(conflictTested.track)} rideStatus=${conflictTested.rideStatus} samples=${conflictTested.rideSamples} metrics=${conflictTested.metricsPopulated}/10 chart=${JSON.stringify(clearanceChart)} status="${conflictTested.statusText}" open=${conflictOpen.open} cash=${conflictCashBeforeOpen}->${conflictOpen.cash} savedTrack=${JSON.stringify(conflictSave?.track || null)}`,
+      conflictPreview.sharedImport === true &&
+        conflictTested.track.join() === conflictRouteIds.join() &&
+        conflictTested.rideStatus === 'complete' && conflictTested.rideSamples > 10 && conflictTested.metricsPopulated === 10 &&
+        /clearance conflict/i.test(conflictTested.statusText) &&
+        /#3/.test(conflictTested.statusText) && /#4/.test(conflictTested.statusText) && /#9/.test(conflictTested.statusText) && /#10/.test(conflictTested.statusText) &&
+        /clearance warning/i.test(clearanceChart.caption) && /#3/.test(clearanceChart.detail) &&
+        conflictOpen.open === false && conflictOpen.cash === conflictCashBeforeOpen &&
+        conflictSave?.track?.join() !== conflictRouteIds.join()
     );
 
     // --- keyboard facility placement at a real coordinate ---
@@ -2536,6 +2597,169 @@ async function main() {
       !ovDeskC.overflow && !ovMobC.overflow
     );
 
+    // --- airtime challenge route: build, test, reload, and unpaid shared preview ---
+    await resetApp(urlArg);
+    await setViewport(1366, 900);
+    const airtimeGuide = await evFn(() => {
+      const guide = document.querySelector('[data-airtime-goal]') || document.querySelector('[data-scenario]');
+      const rect = guide.getBoundingClientRect();
+      const panel = guide.closest('.panel__body');
+      return {
+        text: guide.textContent,
+        visible: rect.top >= 0 && rect.bottom <= innerHeight &&
+          (!panel || rect.bottom <= panel.getBoundingClientRect().bottom),
+      };
+    });
+    record(
+      'the airtime requirements are visible before testing',
+      'the full airtime, energy, and force requirements are in view without scrolling the park panel',
+      `visible=${airtimeGuide.visible} text="${airtimeGuide.text}"`,
+      airtimeGuide.visible && /3 moments/.test(airtimeGuide.text) && /2\.5 s/.test(airtimeGuide.text) &&
+        /0\.08 kWh/.test(airtimeGuide.text) && /G limits/.test(airtimeGuide.text)
+    );
+    await clickSelector('[data-action="clear"]');
+    await sleep(400);
+    for (const part of ['lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']) {
+      await clickSelector(`[data-part="${part}"]`);
+      await sleep(250);
+    }
+    await sleep(800);
+    const airBuilt = await evFn(() => {
+      const s = window.__gravityPark || {};
+      return { track: (s.track || []).slice(), cash: s.park?.cash ?? null, open: s.park?.open ?? null };
+    });
+    await clickSelector('[data-action="test"]');
+    await sleep(1200);
+    const airTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        rideStatus: s.rideStatus ?? null,
+        samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+        summary: s.rideSummary || null,
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        open: p.open ?? null,
+        sharedImport: !!s.sharedImport,
+      };
+    });
+    const airSummary = airTest.summary || {};
+    const airGFinite = Number.isFinite(airSummary.minG) && Number.isFinite(airSummary.maxG) && Number.isFinite(airSummary.maxLateralG);
+    record(
+      'airtime route builds and tests complete',
+      'station/lift/drop/hill/hill/straight/hill/hill/station runs a complete test with >=3 moments, >=2.5 s, <=0.08 kWh and finite G',
+      `track=${JSON.stringify(airBuilt.track)} status=${airTest.rideStatus} samples=${airTest.samples} moments=${airSummary.airtimeCount} airtime=${Number(airSummary.airtime).toFixed(3)} gridKWh=${Number(airSummary.gridEnergyKWh).toFixed(4)} minG=${airSummary.minG} maxG=${airSummary.maxG} lateral=${airSummary.maxLateralG}`,
+      airTest.rideStatus === 'complete' && airTest.samples > 0 &&
+        Number(airSummary.airtimeCount) >= 3 && Number(airSummary.airtime) >= 2.5 &&
+        Number(airSummary.gridEnergyKWh) <= 0.08 && airGFinite
+    );
+    record(
+      'airtime goal is awarded for the paid test',
+      'the paid test awards and exposes the airtime milestone alongside the ride summary',
+      `completed=${JSON.stringify(airTest.completed)} scenario="${airTest.airtimeText.slice(0, 160)}"`,
+      Array.isArray(airTest.completed) && airTest.completed.includes('airtime-goal') &&
+        /Airtime Goal complete/i.test(airTest.airtimeText)
+    );
+    await shot('airtime-paid-test');
+
+    // reload: award persists (even with closed park)
+    await navigate(urlArg);
+    await sleep(1000);
+    const airReload = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        track: (s.track || []).slice(),
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        open: p.open ?? null,
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    record(
+      'airtime goal persists after reload',
+      'reloading keeps the awarded airtime milestone in the saved park',
+      `track=${JSON.stringify(airReload.track)} completed=${JSON.stringify(airReload.completed)} open=${airReload.open}`,
+      airReload.open === false && airReload.completed.includes('airtime-goal') && /Airtime Goal complete/i.test(airReload.airtimeText)
+    );
+    await shot('airtime-paid-reload');
+
+    // unpaid shared preview of the same route: measurements visible, no award
+    const saveModule = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
+    const airEnc = saveModule.encodeTrack(['station', 'lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']);
+    await resetApp(urlArg);
+    const paidSetupRemoved = await clickSelector('[data-action="remove"][data-index="8"]');
+    const paidSetupRestored = await clickSelector('[data-part="station"]');
+    const paidBeforeAirtimePreview = await savedState();
+    const airShareUrl = new URL(urlArg);
+    airShareUrl.searchParams.set('track', airEnc);
+    await navigate(airShareUrl.toString());
+    await sleep(1000);
+    const airPreview = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        track: (s.track || []).slice(),
+        sharedImport: !!s.sharedImport,
+        cash: p.cash ?? null,
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    await clickSelector('[data-action="test"]');
+    await sleep(1200);
+    const airPreviewTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        rideStatus: s.rideStatus ?? null,
+        samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+        summary: s.rideSummary || null,
+        sharedImport: !!s.sharedImport,
+        cash: p.cash ?? null,
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    const pvSummary = airPreviewTest.summary || {};
+    const pvGFinite = Number.isFinite(pvSummary.minG) && Number.isFinite(pvSummary.maxG) && Number.isFinite(pvSummary.maxLateralG);
+    record(
+      'unpaid shared preview shows measurements without award',
+      'the same route can be tested for free in preview mode, displaying finite G and measurements, but without awarding or showing the milestone completed',
+      `sharedImport=${airPreviewTest.sharedImport} status=${airPreviewTest.rideStatus} samples=${airPreviewTest.samples} moments=${pvSummary.airtimeCount} airtime=${Number(pvSummary.airtime).toFixed(3)} gridKWh=${Number(pvSummary.gridEnergyKWh).toFixed(4)} minG=${pvSummary.minG} maxG=${pvSummary.maxG} lateral=${pvSummary.maxLateralG} completed=${JSON.stringify(airPreviewTest.completed)} scenario="${airPreviewTest.airtimeText.slice(0, 180)}"`,
+      airPreviewTest.sharedImport === true && airPreviewTest.rideStatus === 'complete' &&
+        airPreviewTest.samples > 0 && Number(pvSummary.airtimeCount) >= 3 &&
+        Number(pvSummary.airtime) >= 2.5 && Number(pvSummary.gridEnergyKWh) <= 0.08 && pvGFinite &&
+        !airPreviewTest.completed.includes('airtime-goal') &&
+        airPreview.cash === airPreviewTest.cash && /Preview only/.test(airPreviewTest.airtimeText) &&
+        /4 moments, 2\.96 s, 0\.076 kWh/.test(airPreviewTest.airtimeText) &&
+        !/Airtime Goal complete/i.test(airPreviewTest.airtimeText)
+    );
+    await shot('airtime-unpaid-preview');
+
+    const previewDayState = () => evFn(() => {
+      const { park, sharedImport } = window.__gravityPark;
+      return {
+        day: park.day,
+        cash: park.cash,
+        sharedImport,
+        completed: park.scenario.completed,
+        saved: localStorage.getItem('gravity-park.save'),
+        status: document.getElementById('status').textContent,
+      };
+    });
+    const beforePreviewDay = await previewDayState();
+    const clickedPreviewDay = await clickSelector('[data-action="next-day"]');
+    const afterPreviewDay = await previewDayState();
+    record(
+      'advancing an unpaid preview preserves the paid park and airtime milestone',
+      'Next day requests adoption and leaves day, cash, the milestone and the saved park alone',
+      `day ${beforePreviewDay.day}→${afterPreviewDay.day} cash ${beforePreviewDay.cash}→${afterPreviewDay.cash} completed=${JSON.stringify(afterPreviewDay.completed)} sameSave=${beforePreviewDay.saved === afterPreviewDay.saved} status="${afterPreviewDay.status}"`,
+      paidSetupRemoved.ok && paidSetupRestored.ok && paidBeforeAirtimePreview?.track.length === 9 &&
+        beforePreviewDay.saved !== null && clickedPreviewDay.ok && afterPreviewDay.sharedImport && beforePreviewDay.day === afterPreviewDay.day &&
+        beforePreviewDay.cash === afterPreviewDay.cash && beforePreviewDay.saved === afterPreviewDay.saved &&
+        !afterPreviewDay.completed.includes('airtime-goal') && /Adopt the shared design/.test(afterPreviewDay.status)
+    );
+
     // --- terminal route gate: opening needs a safe arrival at a terminal station ---
     async function buildTrackFromParts(parts) {
       await resetApp(urlArg);
@@ -2579,6 +2803,20 @@ async function main() {
     await runTerminalAuditCase('launch into station finishing above 3 m/s tests but open is refused', ['launch', 'station'], false, ['12.11 m/s']);
     await runTerminalAuditCase('launch + brake + station finishes at 3 m/s and opens', ['launch', 'brake', 'station'], true, []);
     await runTerminalAuditCase('launch + hill + brake + station finishes at 3 m/s and opens', ['launch', 'hill', 'brake', 'station'], true, []);
+
+    const poweredPark = await snap();
+    await clickSelector('[data-action="next-day"]');
+    const poweredDay = await snap();
+    record(
+      'powered launch includes the measured capacity fee in the daily energy bill',
+      'an operated day bills 14.04 € of capacity in 14.21 € energy and balances the cash increase with 578.89 € profit',
+      `cash ${poweredPark.cash}→${poweredDay.cash} ledger=${JSON.stringify(poweredDay.ledger)} message="${poweredDay.parkMessage}"`,
+      poweredDay.open && poweredDay.day === poweredPark.day + 1 && poweredDay.ledger.energy === '14.21 €' &&
+        poweredDay.ledger.profit === '578.89 €' && Math.abs(poweredDay.cash - poweredPark.cash - Number.parseFloat(poweredDay.ledger.profit)) < 0.005 &&
+        /energy 14\.21 € \(capacity 14\.04 €\)/.test(poweredDay.parkMessage)
+    );
+    await shot('capacity-day-one');
+
 
     await resetApp(urlArg);
     await clickSelector('[data-action="test"]');
