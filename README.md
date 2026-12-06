@@ -12,7 +12,7 @@ Gravity Park is a zero-dependency browser theme-park game: design a roller coast
 
 ## How it plays
 
-- **Build.** Assemble a one-way route from track pieces (`station`, `lift`, `drop`, `hill`, `curve`, `loop`, `launch`, `brake`, `straight`). The route always starts at a station; stations are only valid as the first and/or final piece, so a closed route is served by terminal stations. The timeline supports selecting a step to replace it, removing steps, undo/redo, clear, and live construction cost/cash updates.
+- **Build.** Assemble a draft from stations, lifts, drops, hills, banked turns, loops, launches, brakes and straights. Every route starts at a station. Add a terminal station to finish a one-way route, or bring the track back on a level, straight approach aligned with the starting station to join a circuit. The builder displays the measured route length and return-station length. Select a timeline step to replace or remove it, or use Undo and Redo to compare designs. [Joined circuit example](https://lucas-vdr-a11y.github.io/gravity-park/?track=1snLLttttLLs).
 - **Test.** Run the ride on the current design. The test records a full sample trace (speed, time, vertical/lateral/longitudinal G, energy, powered work, braking) and ends as `complete`, `rollback`, or `stalled`. A design must pass a completed test before the park can be opened.
 - **Park.** Place connected amenities (`Path`, `Snack Stand`, `Thrill Ride`) on the grid. Non-path facilities must connect to a path that reaches the entrance. Set ticket price, maintain wear, open/close the park, and advance the day. Open days simulate guests by preference cohort, revenue, real ride energy cost, maintenance, wear, reputation, and scenario progress.
 
