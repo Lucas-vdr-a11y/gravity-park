@@ -345,6 +345,20 @@ test('input samples are preserved and malformed geometry is rejected', () => {
   assert.throws(() => auditClearance(samples, { minArcGap: -1 }), RangeError);
 });
 
+test('summary audit reports dense crossing evidence without retaining segment details', () => {
+  const samples = buildTrack(['station', ...Array(12).fill('curve-left'), 'station']);
+  const full = auditClearance(samples);
+  const summary = auditClearance(samples, { includeDetails: false });
+
+  assert.ok(full.violationCount > 1000);
+  assert.equal(summary.ok, false);
+  assert.equal(summary.violationCount, full.violationCount);
+  assert.deepEqual(summary.implicatedParts, full.implicatedParts);
+  assert.deepEqual(summary.closest, full.closest);
+  assert.equal(summary.violations.length, 0);
+  assert.equal(summary.conflicts.length, 0);
+});
+
 test('bounded scale: a full 64-part route audits in near-linear pair work', () => {
   requireAudit();
   const cycle = ['lift', 'drop', 'hill', 'curve', 'loop', 'launch', 'brake', 'straight'];

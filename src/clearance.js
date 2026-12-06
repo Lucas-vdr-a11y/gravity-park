@@ -58,7 +58,9 @@ function readOptions(options) {
   if (typeof closed !== 'boolean') {
     throw new TypeError('closed must be a boolean');
   }
-  return { clearance, minArcGap, closed };
+  const includeDetails = source.includeDetails ?? true;
+  if (typeof includeDetails !== 'boolean') throw new TypeError('includeDetails must be a boolean');
+  return { clearance, minArcGap, closed, includeDetails };
 }
 
 function validateSamples(samples) {
@@ -249,7 +251,9 @@ function groupConflicts(violations) {
  * @param {Array<{s:number,x:number,y:number,z:number,partIndex:number}>} samples
  *   Track samples in route order; extra fields (part, pitch, heading, ...) are
  *   ignored. s must increase. The array and its objects are not modified.
- * @param {{clearance?:number,minArcGap?:number,closed?:boolean}} [options]
+ * @param {{clearance?:number,minArcGap?:number,closed?:boolean,includeDetails?:boolean}} [options]
+ *   Set includeDetails to false to keep counts, closest gap, and implicated
+ *   parts while leaving the per-encounter violations and conflicts empty.
  * @returns {{
  *   ok:boolean, clearance:number, minArcGap:number, closed:boolean,
  *   totalLength:number, sampleCount:number, segmentCount:number,
@@ -260,7 +264,7 @@ function groupConflicts(violations) {
  * }}
  */
 export function auditClearance(samples, options) {
-  const { clearance, minArcGap, closed: wrapSeam } = readOptions(options);
+  const { clearance, minArcGap, closed: wrapSeam, includeDetails } = readOptions(options);
   validateSamples(samples);
 
   const segments = makeSegments(samples);
@@ -300,9 +304,11 @@ export function auditClearance(samples, options) {
   let candidatePairs = 0;
   let localPairsSkipped = 0;
   let testedPairs = 0;
+  let violationCount = 0;
   let minDistance = Infinity;
   let closest = null;
   const violations = [];
+  const implicated = new Set();
 
   for (const segment of segments) {
     const ix0 = Math.floor(segment.minX / cellSize) - 1;
@@ -336,12 +342,18 @@ export function auditClearance(samples, options) {
               other.ax, other.ay, other.az, other.bx, other.by, other.bz,
             );
             const isClosest = hit.distance < minDistance;
+            const isViolation = hit.distance < clearance;
             if (isClosest) minDistance = hit.distance;
-            if (!isClosest && hit.distance >= clearance) continue;
+            if (isViolation) {
+              violationCount += 1;
+              implicated.add(segment.partIndex);
+              implicated.add(other.partIndex);
+            }
+            if (!isClosest && !(isViolation && includeDetails)) continue;
 
             const encounter = encounterFor(segment, other, hit, totalLength, closed);
             if (isClosest) closest = encounter;
-            if (hit.distance < clearance) violations.push(encounter);
+            if (isViolation && includeDetails) violations.push(encounter);
           }
         }
       }
@@ -355,11 +367,8 @@ export function auditClearance(samples, options) {
     || p.a.partIndex - q.a.partIndex
     || p.b.partIndex - q.b.partIndex);
 
-  const implicatedParts = [...new Set(violations.flatMap((v) => [v.a.partIndex, v.b.partIndex]))]
-    .sort((x, y) => x - y);
-
   return {
-    ok: violations.length === 0,
+    ok: violationCount === 0,
     clearance,
     minArcGap,
     closed,
@@ -369,9 +378,9 @@ export function auditClearance(samples, options) {
     stats: { candidatePairs, localPairsSkipped, testedPairs },
     minDistance,
     closest,
-    violationCount: violations.length,
+    violationCount,
     violations,
     conflicts: groupConflicts(violations),
-    implicatedParts,
+    implicatedParts: [...implicated].sort((x, y) => x - y),
   };
 }

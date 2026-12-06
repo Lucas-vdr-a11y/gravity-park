@@ -429,13 +429,15 @@ function testedSummary() {
 function auditTrackSamples(samples) {
   let audit;
   try {
-    audit = auditClearance(samples, { closed: getCircuitStatus(samples).closed });
+    audit = auditClearance(samples, { closed: getCircuitStatus(samples).closed, includeDetails: false });
   } catch {
     const detail = 'Rail clearance could not be checked.';
     return { ok: false, detail, reason: detail };
   }
   if (audit.ok) return { ok: true };
-  const parts = audit.implicatedParts.map((part) => `#${part + 1}`).join(', ');
+  const listedParts = audit.implicatedParts.slice(0, 6).map((part) => `#${part + 1}`);
+  const remaining = audit.implicatedParts.length - listedParts.length;
+  const parts = `${listedParts.join(', ')}${remaining ? ` +${remaining}` : ''}`;
   const where = parts ? ` between parts ${parts}` : '';
   const gap = `${audit.minDistance.toFixed(3)} m`;
   const detail = `Rail clearance conflict${where}: ${gap} apart (need ${audit.clearance.toFixed(1)} m).`;
