@@ -896,6 +896,12 @@ button[disabled] {
   scrollbar-gutter: stable;
 }
 
+@media (min-width: 1061px) {
+  .panel--builder > .timeline #timeline {
+    max-height: 68px;
+  }
+}
+
 #timeline li {
   display: flex;
   align-items: center;

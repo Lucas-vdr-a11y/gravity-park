@@ -386,8 +386,7 @@ test('energy accounting: powered work allows energy rise, losses do not create e
 
 test('random and extreme valid track drafts are deterministic, finite, and energy-safe (>=4096)', () => {
   const rng = mulberry32(0xB16B00B5);
-  const partIds = ['station', 'lift', 'drop', 'hill', 'curve', 'loop', 'launch', 'brake', 'straight'];
-  const nonStation = partIds.filter((id) => id !== 'station');
+  const nonStation = Object.keys(PARTS).filter((id) => id !== 'station');
   const drafts = [];
   const add = (ids) => {
     if (!drafts.some((existing) => existing.length === ids.length && existing.every((v, i) => v === ids[i]))) {
@@ -434,13 +433,15 @@ test('random and extreme valid track drafts are deterministic, finite, and energ
     add(ids);
   }
 
-  assert.ok(drafts.length >= 4096, `generated ${drafts.length} draft candidates`);
+  const totalCandidates = drafts.length;
+  assert.ok(totalCandidates >= 4096, `generated ${totalCandidates} draft candidates`);
 
   let validCount = 0;
   let simulatedCount = 0;
   let completeCount = 0;
   let rollbackCount = 0;
   let stalledCount = 0;
+  let checkedSamples = 0;
   const failures = [];
 
   for (const ids of drafts) {
@@ -454,6 +455,7 @@ test('random and extreme valid track drafts are deterministic, finite, and energ
       assertRideShape(a, `ride ${ids.join('>')}`);
       assertRidePhysics(a, `ride ${ids.join('>')}`);
       simulatedCount++;
+      checkedSamples += a.samples.length;
       if (a.status === 'complete') completeCount++;
       else if (a.status === 'rollback') rollbackCount++;
       else if (a.status === 'stalled') stalledCount++;
@@ -462,10 +464,17 @@ test('random and extreme valid track drafts are deterministic, finite, and energ
     }
   }
 
+  const invalidCount = totalCandidates - validCount;
+  const failedCount = validCount - simulatedCount;
   assert.ok(validCount >= 4096,
-    `expected at least 4096 valid drafts, got ${validCount} valid out of ${drafts.length} candidates`);
+    `expected at least 4096 valid drafts, got ${validCount} valid out of ${totalCandidates} candidates`);
   assert.deepEqual(failures.slice(0, 5), [], `valid drafts should simulate cleanly: ${JSON.stringify(failures.slice(0, 3))}`);
   assert.equal(simulatedCount, validCount, 'every valid draft should simulate');
   assert.ok(simulatedCount >= 4096,
-    `simulated ${simulatedCount} valid tracks (complete=${completeCount}, rollback=${rollbackCount}, stalled=${stalledCount}, candidates=${drafts.length})`);
+    `simulated ${simulatedCount} valid tracks (complete=${completeCount}, rollback=${rollbackCount}, stalled=${stalledCount}, candidates=${totalCandidates})`);
+  assert.equal(failedCount, failures.length, 'failed count should match collected failures');
+  assert.equal(completeCount + rollbackCount + stalledCount, simulatedCount,
+    'status counts should sum to simulated tracks');
+  // Report candidates/accepted, actual checked samples and all failure counts unconditionally.
+  console.log(`fuzz: candidates=${totalCandidates} accepted=${validCount} checkedSamples=${checkedSamples} complete=${completeCount} rollback=${rollbackCount} stalled=${stalledCount} invalid=${invalidCount} failed=${failedCount}`);
 });

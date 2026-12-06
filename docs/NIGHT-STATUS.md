@@ -1,17 +1,23 @@
 # Overnight handoff
 
-1. Two gameplay merges are live on `main` (`10a426e`, 2/50) with green CI and deployment. Keep independent improvements queued up to 07:00 CET. Prioritize closure geometry, the three-airtime challenge, real guest throughput and load profiling.
-2. Work on proven safe items from 07:00 until 08:00 CET, then finish the report. Count only actual merges that passed checks.
-3. Next candidate is the left and right banked turns. Verify that the entire palette fits on desktop and remains reachable on mobile. Capture current images and obtain independent review.
+1. Public `main` is `129007e` in `.night/publish` at 22:17 CET. Six verified merges of the target 50. GitHub CI and Pages deployments passed. Build 196,934 bytes, 78 tests and 17 production browser checks. [Current run](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47702683647).
+2. Finish integrating left and right banked turns after the single-renderer change. The combined turn/launch candidate ran 4,300 tracks, 14,751,636 samples and zero invariant failures. The exact desktop and mobile renders passed independent review. Use both direction controls and the share flow in the production browser regression.
+3. Keep ride commissioning and true circuit closure inside the existing editor. `.night/return-station-probe/REPORT.md` records a 460 m geometric circuit with matching seam and station speeds. Prioritize that and the measured three-airtime challenge.
+4. Re-run the synthetic 5,000-guest workload once the renderer exposes projected visitors, visitors inside the viewport and occupied cells. The old candidate failed the new evidence gate for missing counters. Test the ordinary park day, edits and reload separately in the real browser.
+5. The quality loop runs until 08:00 CET. At 07:00 CET freeze work on large changes. Keep the green build public and capture current references. At 08:00 CET close the report with actual results and limits.
 
 All runtime work stays within this directory. Existing provider accounts only. No signup, no paid tokens/credits. DeepSeek excluded from new jobs. GitHub Pages workflow source is enabled.
 
-## Live status · 21:55 CET
+## Working evidence
 
-- `main` clean at ~21:48 CET (other worktree `.night/publish`). First verified gameplay merge `c99701d` already pushed. GitHub Actions CI+deploy succeeded: https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47699552047. Published site actually played via T3 browser: https://lucas-vdr-a11y.github.io/gravity-park/ — Run test complete 41.68 s; Park Open/Next day: 71 guests, EUR 791.65 rev, 0.17 energy, 30.63 maintenance, 760.85 profit; no console errors.
+- The latest launch is live at the [public game](https://lucas-vdr-a11y.github.io/gravity-park/). Enter `?track=1snhbs` and run the test to reproduce 20.06 s, 21.0 m/s, −1.17/+2.55 G and 0.075 kWh.
+- The four Command Code routes and both Devin standard routes passed real free-model probes. Three OpenCode Go routes passed, ten OpenCode routes hit quota and 31 failed eligibility. Local evidence is in `.night/probe-opencode-current.jsonl` and `.night/probe-additional-models-live.json`.
+- `.night/quality-loop.log`, `.night/state.json` and `.night/cycles.jsonl` record file fingerprints, test/build receipts and project bytes. Disk measured about 373 MB in the 22:16 CET cycle against the 50 GB limit.
+
+## Previously verified (preserved)
+- `main` clean at ~21:48 CET (other worktree `.night/publish`). First verified gameplay merge `c99701d` pushed; GitHub Actions CI+deploy succeeded: https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47699552047. Published site played via T3 browser: https://lucas-vdr-a11y.github.io/gravity-park/ — Run test complete 41.68 s; Park Open/Next day: 71 guests, EUR 791.65 rev, 0.17 energy, 30.63 maintenance, 760.85 profit; no console errors.
 - Initial observed Pages visit (one load): FCP 628 ms, DOMContentLoaded 776 ms, load 780 ms (playability timing still to benchmark).
-- Local verified evidence: 68 tests green (`node --test`), 17/17 browser regression checks on production dist (`localhost:5175`), 202023 uncompressed bytes, five exact reference PNGs reviewed by distinct vision-capable free model SWE-2.1.
-- Provider probe (local log `.night/probe-opencode-current.jsonl`, gitignored): complete sweep 44 routes from CLI/catalog, 13 zero-price eligible, 3 Go passed, 10 baseline quota, 31 rejected (includes DeepSeek and missing Tidepool); no retries.
-- Park balance deployed in `10a426e`. All 69 tests and 17 browser flows passed. The first operated day has 75 guests and €803.81 profit. The visual comparison passed on desktop and mobile.
+- Local verified evidence (earlier): 68 tests green (`node --test`), 17/17 browser regression checks on production dist (`localhost:5175`), 202023 uncompressed bytes, five exact reference PNGs reviewed by distinct vision-capable free model SWE-2.1.
+- Provider probe (`.night/probe-opencode-current.jsonl`, gitignored): complete sweep 44 routes from CLI/catalog, 13 zero-price eligible, 3 Go passed, 10 baseline quota, 31 rejected (includes DeepSeek and missing Tidepool); no retries.
+- Park balance deployed in `10a426e` (CI/deploy https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47700017850). 69 tests and 17 browser flows passed at that point. First operated day: 75 guests and €803.81 profit. Visual comparison passed on desktop and mobile.
 - Four Command Code routes and both Devin standard routes passed the free-model probe. The OpenCode list exits with an error when catalog discovery fails.
-- The quality loop runs until 08:00 CET. A permanent CLI test verifies the first changed path is logged intact. The in-game crowd prototype has passed at 71 moving guests. The 5,000-guest test needs a real-browser Park-mode measurement.
