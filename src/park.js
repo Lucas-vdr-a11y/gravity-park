@@ -24,6 +24,8 @@ const MAX_FACILITIES = 200;
 const MAX_DAILY_GUESTS = 450;
 const GRID_LIMIT = 40;
 const ENERGY_RATE = 0.35; // cash per kWh
+const INCLUDED_PEAK_GRID_KW = 60;
+const CAPACITY_FEE_PER_EXCESS_KW = 0.1;
 const BASE_MAINTENANCE = 25;
 const WEAR_MAINTENANCE = 2.2;
 const MAX_MESSAGE = 160;
@@ -255,6 +257,7 @@ function validSummary(summary) {
     maxLateralG: Math.abs(toFinite(summary.maxLateralG, 0)),
     airtime: Math.max(0, toFinite(summary.airtime, 0)),
     energyKWh,
+    peakGridKW: Math.max(0, toFinite(summary.peakGridKW, 0)),
     excitement: clamp(toFinite(summary.excitement, 0), 0, 10),
     intensity: clamp(toFinite(summary.intensity, 0), 0, 10),
     nausea: clamp(toFinite(summary.nausea, 0), 0, 10),
@@ -664,6 +667,7 @@ function simulateDay(park, summary) {
   let revenue = 0;
   let energy = 0;
   let energyKWh = 0;
+  let capacityFee = 0;
   let satisfaction = 0;
   let incidents = 0;
   let cohortCounts = null;
@@ -679,6 +683,11 @@ function simulateDay(park, summary) {
     const rideEnergyKWh = Math.max(0, toFinite(checked.energyKWh, 0));
     energyKWh = rideEnergyKWh * dispatches + 0.25;
     energy = roundMoney(energyKWh * ENERGY_RATE);
+    if (dispatches > 0) {
+      const excessKW = Math.max(0, checked.peakGridKW - INCLUDED_PEAK_GRID_KW);
+      capacityFee = roundMoney(excessKW * CAPACITY_FEE_PER_EXCESS_KW);
+      energy = roundMoney(energy + capacityFee);
+    }
     revenue = roundMoney(guests * park.price);
 
     // Secondary spend from connected amenities, modest to keep economy healthy.
@@ -709,6 +718,7 @@ function simulateDay(park, summary) {
     revenue,
     energy,
     energyKWh: roundMoney(energyKWh),
+    capacityFee,
     maintenance,
     satisfaction,
     incidents,
@@ -774,10 +784,11 @@ export function advanceDay(parkInput, summary) {
     next.cohortMemory = updateCohortMemory(park.cohortMemory, dayResult.cohortCounts, dayResult.quality);
   }
 
+  const capacityText = dayResult.capacityFee > 0 ? ` (capacity ${dayResult.capacityFee.toFixed(2)} €)` : '';
   const statusParts = [
     `Day ${park.day}: ${dayResult.guests} guests`,
     `revenue ${dayResult.revenue.toFixed(2)} €`,
-    `energy ${dayResult.energy.toFixed(2)} €`,
+    `energy ${dayResult.energy.toFixed(2)} €${capacityText}`,
     `maintenance ${dayResult.maintenance.toFixed(2)} €`,
     `profit ${profit.toFixed(2)} €`,
   ];
