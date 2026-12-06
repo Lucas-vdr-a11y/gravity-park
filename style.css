@@ -793,10 +793,6 @@ button[disabled] {
   gap: 6px;
 }
 
-.palette--facility .palette__grid {
-  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
-}
-
 .palette__grid > button[data-part],
 .palette__grid > button[data-facility] {
   appearance: none;
@@ -892,8 +888,8 @@ button[disabled] {
 .palette__grid > button[data-facility="demolish"][aria-selected="true"],
 .palette__grid > button[data-facility="demolish"].selected,
 .palette__grid > button[data-facility="demolish"].is-selected {
-  background: linear-gradient(180deg, #b8432a, var(--vermilion));
-  border-color: #a83a25;
+  background: linear-gradient(180deg, #b2492b, #9e3824);
+  border-color: #8e3520;
 }
 
 /* Timeline */
