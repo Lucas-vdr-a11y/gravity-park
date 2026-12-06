@@ -38,7 +38,7 @@ The Airtime Goal is visible before the first run. Test a design you built or ado
 - **Tabs:** Build / Test / Park.
 - **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step.
 - **Test:** Run test, then click or drag the G chart to pause and pick a point. Use `Left/Right`, `PageUp/PageDown` or `Home/End` to move between samples. `Space` toggles playback. [Desktop chart](docs/screenshots/telemetry-scrub.png) · [Mobile chart](docs/screenshots/mobile-telemetry-scrub.png).
-- **Park:** choose a facility, then move the selected tile with the arrow keys or pointer. Press `Enter`/`Space` or click to place it. Press `Escape` to cancel placement. Camera buttons zoom in, zoom out, or reset. [Keyboard placement](docs/screenshots/keyboard-park-placement.png) · [Mobile placement](docs/screenshots/mobile-park-placement.png).
+- **Park:** choose a facility, then move the selected tile with the arrow keys or pointer. Press `Enter`/`Space` or click to place it. Press `Escape` to cancel placement. Drag the model with a mouse or pen to pan. On the focused map, use `+`/`−` to zoom, arrows to pan when no facility is selected and `0` to reset. [Zoomed map](docs/screenshots/map-camera-inspect.png) · [Mobile fit](docs/screenshots/mobile-map-fit.png). [Keyboard placement](docs/screenshots/keyboard-park-placement.png) · [Mobile placement](docs/screenshots/mobile-park-placement.png).
 - **General:** all controls are keyboard reachable; the Help dialog explains the basics.
 
 ## Save and share
