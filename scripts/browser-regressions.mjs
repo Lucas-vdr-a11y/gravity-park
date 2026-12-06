@@ -18,6 +18,10 @@
  * - part replace via timeline selection; retest after edits
  * - share link = preview only (no save overwrite); explicit edit applies
  * - facility placement via real keyboard (focus + Enter) at a real coordinate
+ * - keyboard-only placement: Path via Enter, canvas auto-focus, arrow-key tile
+ *   cursor with coordinate/occupied feedback, Enter places a connected free
+ *   tile for 10 €, Esc cancels, Tab+Enter places nothing, autosave persists
+ * - mobile viewport: facility tap + canvas tap still places a facility
  * - no page console/runtime errors
  *
  * Exit code is non-zero when any check fails.
@@ -324,11 +328,18 @@ async function main() {
     }
   };
   function send(method, params = {}, sessionId = null) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const id = msgId++;
       const payload = { id, method, params };
       if (sessionId) payload.sessionId = sessionId;
-      pending.set(id, resolve);
+      const timeout = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP command timed out: ${method}`));
+      }, 15000);
+      pending.set(id, (response) => {
+        clearTimeout(timeout);
+        resolve(response);
+      });
       ws.send(JSON.stringify(payload));
     });
   }
@@ -374,6 +385,7 @@ async function main() {
   async function navigate(url) {
     await send('Page.navigate', { url }, sessionId);
     await sleep(1600);
+    await send('Page.bringToFront', {}, sessionId);
   }
 
   async function resetApp(url = urlArg) {
@@ -391,6 +403,11 @@ async function main() {
     await mouseMove(x, y);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
+  }
+  async function tapAt(x, y) {
+    const start = await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] }, sessionId);
+    const end = await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, sessionId);
+    if (start.error || end.error) throw new Error(start.error?.message || end.error?.message);
   }
   // Scrolls the control into view before measuring, then hit-tests the click
   // point so a row clipped by overflow fails loudly instead of clicking blind.
@@ -433,6 +450,7 @@ async function main() {
     const dpr = opts.dpr ?? 1;
     const mobile = opts.mobile ?? (w < 600);
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile }, sessionId);
+    await send('Page.bringToFront', {}, sessionId);
     await sleep(350);
   }
   async function shot(name, dir = SHOTS) {
@@ -1427,6 +1445,259 @@ async function main() {
       !!kbResult && kbResult.selected && kbResult.placed && kbResult.after === kbResult.before + 1 && kbResult.cashAfter === round2(kbResult.cashBefore - 10)
     );
 
+    // --- keyboard-only facility placement: arrows choose the tile, Enter places ---
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    await setViewport(1366, 900);
+    // No pointer interaction: hoverGrid keeps its default (0,0) tile, which is
+    // occupied by a starter path, so the keyboard walk below is purely keys.
+    const kbBaseline = await snap();
+    // Select Path purely by keyboard: focus the facility button, press Enter.
+    // The app moves focus to the park canvas for the next keys.
+    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    await pressEnter();
+    await sleep(250);
+    const kbSelect = await evFn(() => ({
+      facilityType: window.__gravityPark.facilityType,
+      mode: window.__gravityPark.mode,
+      active: document.activeElement ? (document.activeElement.id || document.activeElement.dataset?.facility || document.activeElement.tagName.toLowerCase()) : null,
+      canvasLabel: document.getElementById('park-canvas')?.getAttribute('aria-label') || '',
+      status: (document.getElementById('status')?.textContent || '').trim(),
+    }));
+    record(
+      'keyboard facility selection moves focus to the park canvas with instructions',
+      'Enter on the Path facility button selects it, switches to park mode, focuses the park canvas and exposes placement instructions plus the current tile state',
+      `facilityType=${kbSelect.facilityType} mode=${kbSelect.mode} active=${kbSelect.active} label="${kbSelect.canvasLabel.slice(0, 120)}" status="${kbSelect.status.slice(0, 140)}"`,
+      kbSelect.facilityType === 'path' && kbSelect.mode === 'park' &&
+        kbSelect.active === 'park-canvas' &&
+        /arrow keys/i.test(kbSelect.canvasLabel) && /esc/i.test(kbSelect.canvasLabel) &&
+        /tile \(/i.test(kbSelect.status)
+    );
+
+    // Escape cancels placement; a following Enter on the still-focused canvas must not place.
+    await pressKey('Escape', 'Escape', 27);
+    await sleep(200);
+    const kbEsc = await evFn(() => ({
+      facilityType: window.__gravityPark.facilityType || null,
+      facilities: window.__gravityPark.park.facilities.length,
+      cash: window.__gravityPark.park.cash,
+      status: (document.getElementById('status')?.textContent || '').trim(),
+      label: document.getElementById('park-canvas')?.getAttribute('aria-label') || '',
+    }));
+    await pressEnter();
+    await sleep(250);
+    const kbAfterEscEnter = await snap();
+    record(
+      'Escape cancels facility placement and canvas Enter then places nothing',
+      'Esc on the focused canvas clears the selected facility without charging; the next Enter on the canvas is a no-op (no tile, no cash change)',
+      `afterEsc facilityType=${kbEsc.facilityType} facilities=${kbEsc.facilities} cash=${kbEsc.cash} status="${kbEsc.status.slice(0, 120)}"; afterEnter facilities=${kbAfterEscEnter.facilities} cash=${kbAfterEscEnter.cash} (baseline ${kbBaseline.facilities}/${kbBaseline.cash})`,
+      kbEsc.facilityType === null && kbEsc.facilities === kbBaseline.facilities && kbEsc.cash === kbBaseline.cash &&
+        /cancel/i.test(kbEsc.status) && !/arrow keys/i.test(kbEsc.label) &&
+        kbAfterEscEnter.facilities === kbBaseline.facilities && kbAfterEscEnter.cash === kbBaseline.cash
+    );
+
+    // Re-select Path by keyboard; Tab must move focus off the canvas so arrows
+    // and Enter no longer steer or place on the map.
+    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    await pressEnter();
+    await sleep(250);
+    const kbRefocus = await evFn(() => document.activeElement?.id || null);
+    const kbHoverBeforeTab = await evFn(() => ({ x: Math.round(window.__gravityPark.hoverGrid.x), z: Math.round(window.__gravityPark.hoverGrid.z) }));
+    await pressKey('Tab', 'Tab', 9);
+    await sleep(150);
+    const kbTabActive = await evFn(() => document.activeElement?.id || document.activeElement?.dataset?.action || document.activeElement?.tagName.toLowerCase());
+    await pressKey('ArrowRight', 'ArrowRight', 39);
+    await pressEnter();
+    await sleep(250);
+    const kbTabState = await evFn(() => ({
+      hover: { x: Math.round(window.__gravityPark.hoverGrid.x), z: Math.round(window.__gravityPark.hoverGrid.z) },
+      facilities: window.__gravityPark.park.facilities.length,
+      cash: window.__gravityPark.park.cash,
+    }));
+    record(
+      'Tab away from the canvas suspends arrow steering and Enter placement',
+      'with Path selected and the canvas focused, Tab moves focus to the next control; ArrowRight and Enter then change neither the tile cursor nor the park',
+      `refocus=${kbRefocus} afterTab active=${kbTabActive} hover ${JSON.stringify(kbHoverBeforeTab)}->${JSON.stringify(kbTabState.hover)} facilities=${kbTabState.facilities} cash=${kbTabState.cash} (baseline ${kbBaseline.facilities}/${kbBaseline.cash})`,
+      kbRefocus === 'park-canvas' && kbTabActive !== 'park-canvas' &&
+        kbTabState.hover.x === kbHoverBeforeTab.x && kbTabState.hover.z === kbHoverBeforeTab.z &&
+        kbTabState.facilities === kbBaseline.facilities && kbTabState.cash === kbBaseline.cash
+    );
+
+    // Back on the canvas: walk the logical grid with arrow keys to a free tile
+    // next to the connected path network, announced by live feedback, then Enter.
+    await evFn(() => document.getElementById('park-canvas').focus());
+    const kbNav = await evFn(() => {
+      const s = window.__gravityPark;
+      const facs = (s.park && s.park.facilities) || [];
+      const occupied = new Set(facs.map((f) => `${f.x},${f.z}`));
+      const typeAt = new Map(facs.map((f) => [`${f.x},${f.z}`, f.type]));
+      const connected = new Set();
+      const queue = [];
+      if (typeAt.get('0,0') === 'path') { connected.add('0,0'); queue.push([0, 0]); }
+      while (queue.length) {
+        const [x, z] = queue.shift();
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const k = `${x + dx},${z + dz}`;
+          if (typeAt.get(k) === 'path' && !connected.has(k)) { connected.add(k); queue.push([x + dx, z + dz]); }
+        }
+      }
+      const hx = Math.round(s.hoverGrid.x), hz = Math.round(s.hoverGrid.z);
+      let best = null, bestScore = Infinity;
+      for (const k of connected) {
+        const [x, z] = k.split(',').map(Number);
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, nz = z + dz;
+          if (occupied.has(`${nx},${nz}`) || Math.abs(nx) > 38 || Math.abs(nz) > 38) continue;
+          const dist = Math.abs(nx - hx) + Math.abs(nz - hz);
+          if (dist === 0 || dist > 60) continue;
+          // prefer a short multi-arrow walk over a single-step hop
+          const score = Math.abs(dist - 3);
+          if (score < bestScore) { bestScore = score; best = { x: nx, z: nz, dist }; }
+        }
+      }
+      return best ? { target: best, from: { x: hx, z: hz }, presses: best.dist } : null;
+    });
+    let kbArrowsSent = 0;
+    if (kbNav) {
+      const dx = kbNav.target.x - kbNav.from.x;
+      const dz = kbNav.target.z - kbNav.from.z;
+      const keys = [];
+      for (let i = 0; i < Math.abs(dx); i += 1) keys.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
+      for (let i = 0; i < Math.abs(dz); i += 1) keys.push(dz > 0 ? 'ArrowDown' : 'ArrowUp');
+      for (const k of keys) { await pressKey(k, k, { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[k]); kbArrowsSent += 1; }
+    }
+    await sleep(200);
+    const kbAtTarget = await evFn(() => ({
+      hover: { x: Math.round(window.__gravityPark.hoverGrid.x), z: Math.round(window.__gravityPark.hoverGrid.z) },
+      active: document.activeElement?.id || null,
+      status: (document.getElementById('status')?.textContent || '').trim(),
+      label: document.getElementById('park-canvas')?.getAttribute('aria-label') || '',
+    }));
+    const kbNavOk = !!kbNav && kbNav.presses <= 60 &&
+      kbAtTarget.hover.x === kbNav.target.x && kbAtTarget.hover.z === kbNav.target.z &&
+      kbAtTarget.active === 'park-canvas' &&
+      new RegExp(`tile \\(${kbNav.target.x}, ${kbNav.target.z}\\) is free`, 'i').test(kbAtTarget.status) &&
+      /arrow keys/i.test(kbAtTarget.label);
+    await shot('reg-keyboard-placement');
+    const kbPlaceBefore = await snap();
+    await pressEnter();
+    await sleep(300);
+    const kbPlaced = await snap();
+    const kbPlacedOk = !!kbNav && kbNavOk &&
+      kbPlaced.facilities === kbPlaceBefore.facilities + 1 &&
+      kbPlaced.cash === round2(kbPlaceBefore.cash - 10) &&
+      kbPlaced.facilityList.some((f) => f.type === 'path' && f.x === kbNav.target.x && f.z === kbNav.target.z);
+    record(
+      'arrow keys walk the tile cursor to a free connected tile and Enter places Path for 10 €',
+      'with the canvas focused, arrow keys move the cursor one logical grid tile per press with coordinate/occupied feedback; Enter places Path on the free tile adjacent to the path network, charging exactly 10 €',
+      `nav=${JSON.stringify(kbNav)} arrows=${kbArrowsSent} hover=${JSON.stringify(kbAtTarget.hover)} status="${kbAtTarget.status.slice(0, 140)}" facilities ${kbPlaceBefore.facilities}->${kbPlaced.facilities} cash ${kbPlaceBefore.cash}->${kbPlaced.cash} placed=${kbPlaced.facilityList.some((f) => f.type === 'path' && kbNav && f.x === kbNav.target.x && f.z === kbNav.target.z)}`,
+      kbPlacedOk
+    );
+
+    // The placed tile must survive a reload through the normal autosave path.
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer));
+      if (ready) break;
+      await sleep(200);
+    }
+    const kbReload = await snap();
+    record(
+      'keyboard-placed Path tile persists after reload',
+      'after a full page reload the Path placed via arrow keys + Enter is still in the park facilities and the 10 € charge is still reflected in cash',
+      `reload facilities=${kbReload.facilities} cash=${kbReload.cash} hasTarget=${!!kbNav && kbReload.facilityList.some((f) => f.type === 'path' && f.x === kbNav.target.x && f.z === kbNav.target.z)} status="${kbReload.statusText.slice(0, 100)}"`,
+      !!kbNav && kbPlacedOk &&
+        kbReload.facilityList.some((f) => f.type === 'path' && f.x === kbNav.target.x && f.z === kbNav.target.z) &&
+        kbReload.cash === kbPlaced.cash && kbReload.facilities === kbPlaced.facilities
+    );
+
+    // --- mobile viewport: tap facility, tap canvas tile still places ---
+    await resetApp(urlArg);
+    await setViewport(390, 844);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    const mobBefore = await snap();
+    const mobileFacilityRect = await rectOf('[data-facility="path"]', 'center');
+    const mobFacilityClick = mobileFacilityRect?.clickable === true;
+    if (mobFacilityClick) await tapAt(mobileFacilityRect.x, mobileFacilityRect.y);
+    await sleep(250);
+    // The post-navigation readiness wait above can pass on the outgoing
+    // document, so re-check that the fresh app actually booted before reading.
+    let mobSelected = null;
+    for (let i = 0; i < 20 && !mobSelected; i += 1) {
+      mobSelected = await evFn(() => (window.__gravityPark ? {
+        facilityType: window.__gravityPark.facilityType || null,
+        mode: window.__gravityPark.mode,
+      } : null));
+      if (!mobSelected) await sleep(250);
+    }
+    mobSelected = mobSelected || { facilityType: null, mode: null };
+    // Selecting the facility moves focus to the canvas; bring it into view, then
+    // sweep real pointer moves until the app's own hoverGrid reports a free,
+    // in-bounds tile under a point that hit-tests onto the canvas. Tapping that
+    // exact spot exercises the same pick() path a finger tap would, with no
+    // inverse-projection math that could go stale between measure and click.
+    await evFn(() => {
+      const el = document.getElementById('park-canvas');
+      if (el) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    });
+    await sleep(250);
+    const mobRect = await evFn(() => {
+      const r = document.getElementById('park-canvas')?.getBoundingClientRect();
+      return r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
+    });
+    let mobTilePoint = null;
+    if (mobRect && mobRect.width > 0) {
+      const fracs = [0.5, 0.38, 0.62, 0.3, 0.7, 0.44, 0.56, 0.34, 0.66, 0.5];
+      const ffs = [0.5, 0.36, 0.64, 0.28, 0.72, 0.44, 0.56, 0.34, 0.66, 0.5];
+      for (let i = 0; i < fracs.length && !mobTilePoint; i += 1) {
+        const px = Math.round(mobRect.left + mobRect.width * fracs[i]);
+        const py = Math.round(mobRect.top + mobRect.height * ffs[i]);
+        await mouseMove(px, py);
+        await sleep(40);
+        const probe = await evFn((x, y) => {
+          const s = window.__gravityPark;
+          const canvas = document.getElementById('park-canvas');
+          if (!s || !canvas) return null;
+          const gx = Math.round(s.hoverGrid.x);
+          const gz = Math.round(s.hoverGrid.z);
+          const occupied = new Set(((s.park && s.park.facilities) || []).map((f) => `${f.x},${f.z}`));
+          const hit = document.elementFromPoint(x, y);
+          const onCanvas = hit === canvas || canvas.contains(hit);
+          const free = Math.abs(gx) <= 38 && Math.abs(gz) <= 38 && !occupied.has(`${gx},${gz}`);
+          return { gx, gz, free, onCanvas };
+        }, px, py);
+        if (probe && probe.free && probe.onCanvas) {
+          mobTilePoint = { x: px, y: py, tile: { x: probe.gx, z: probe.gz } };
+        }
+      }
+    }
+    let mobPlaced = null;
+    if (mobTilePoint && mobFacilityClick) {
+      await tapAt(mobTilePoint.x, mobTilePoint.y);
+      await sleep(350);
+      mobPlaced = await snap();
+    }
+    const mobOk = !!mobTilePoint && mobFacilityClick && mobSelected.facilityType === 'path' && !!mobPlaced &&
+      mobPlaced.facilities === mobBefore.facilities + 1 &&
+      mobPlaced.cash === round2(mobBefore.cash - 10) &&
+      mobPlaced.facilityList.some((f) => f.type === 'path' && f.x === mobTilePoint.tile.x && f.z === mobTilePoint.tile.z);
+    record(
+      'mobile viewport tap still places a facility on the tapped tile',
+      'at 390x844 a tap on the Path facility button selects it and a tap on the computed free tile places Path there for 10 €',
+      `point=${JSON.stringify(mobTilePoint)} facilityClick=${mobFacilityClick} selected=${JSON.stringify(mobSelected)} facilities ${mobBefore?.facilities}->${mobPlaced?.facilities} new=${JSON.stringify(mobPlaced?.facilityList.at(-1))} cash ${mobBefore?.cash}->${mobPlaced?.cash} status="${mobPlaced?.statusText.slice(0, 120)}"`,
+      mobOk
+    );
+    await setViewport(1366, 900);
+
     // --- crowd: open->next day without Park tab, motion, reload, edit clears, path uses new path ---
     await resetApp(urlArg);
     for (let i = 0; i < 50; i += 1) {
@@ -1457,6 +1728,11 @@ async function main() {
         hasCrowd: !!c,
         count,
         laneCount,
+        visibility: document.visibilityState,
+        reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        animationTimer: s?.crowdAnimTimer,
+        animating: s?.animating,
+        pathCount: s?.park?.facilities?.filter((f) => f.type === 'path').length,
         advancedTotal: c && typeof c.advancedTotal === 'number' ? c.advancedTotal : null,
         p0: sample(0), p1: sample(1), p2: sample(2),
         p10: sample(10), p20: sample(20),
@@ -1492,7 +1768,8 @@ async function main() {
       'crowd appears after Test->Open->Next day without clicking Park tab and moves across browser frames',
       'fresh starter, real clicks Test/Open/Next day only (no Park tab), crowd exists with count==guests and sampled positions advance across spaced frames',
       `mode=${crowdOpen.mode} parkTabSelected=${crowdOpen.parkTabSelected} open=${crowdOpen.parkOpen} guests=${crowdOpen.guests} hasCrowd=${crowdOpen.hasCrowd}/${crowdLater.hasCrowd} count=${crowdOpen.count}/${crowdLater.count} moved=${movedCount}/5 adv=${crowdOpen.advancedTotal}->${crowdLater.advancedTotal} p0=${JSON.stringify(crowdOpen.p0)}->${JSON.stringify(crowdLater.p0)}`,
-      crowdMotionOk && crowdOpen.mode !== 'park' && crowdOpen.parkTabSelected !== 'true'
+      crowdMotionOk && crowdOpen.mode !== 'park' && crowdOpen.parkTabSelected !== 'true',
+      `visibility=${crowdOpen.visibility} reducedMotion=${crowdOpen.reducedMotion} timer=${crowdOpen.animationTimer} animating=${crowdOpen.animating} lanes=${crowdOpen.laneCount} paths=${crowdOpen.pathCount}`
     );
 
     // open reload preserves crowd
