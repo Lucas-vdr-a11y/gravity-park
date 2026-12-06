@@ -289,9 +289,10 @@ function rideIsSafe(summary) {
 
 function pricePenalty(price, valuePreference) {
   const fair = 8 + valuePreference * 10;
-  if (price <= fair) return 1;
-  const over = (price - fair) / Math.max(4, 18 - valuePreference * 8);
-  return clamp(1 / (1 + over * over * 0.65), 0.08, 1);
+  if (price <= fair) {
+    return 1 + ((fair - price) / Math.max(1, fair)) * 0.15;
+  }
+  return clamp(Math.pow(fair / price, 2.4), 0.08, 1);
 }
 
 function cohortAppeal(quality, park, cohort, amenities) {
@@ -637,7 +638,7 @@ function simulateDay(park, summary) {
   }
 
   const maintenance = roundMoney(
-    blockedReason ? BASE_MAINTENANCE * 0.3 : BASE_MAINTENANCE + park.wear * 0.35 + guests * 0.03
+    blockedReason ? BASE_MAINTENANCE * 0.3 : BASE_MAINTENANCE + park.wear * 0.35 + guests * 0.05
   );
 
   return {
@@ -677,8 +678,8 @@ export function advanceDay(parkInput, summary) {
 
   const profit = roundMoney(dayResult.revenue - dayResult.energy - dayResult.maintenance);
   let reputationDelta = 0;
-  reputationDelta += (dayResult.satisfaction - 0.55) * 10;
-  reputationDelta += Math.min(2.5, dayResult.quality.excitement * 0.2);
+  reputationDelta += (dayResult.satisfaction - 0.55) * 7;
+  reputationDelta += Math.min(1.8, dayResult.quality.excitement * 0.12);
   reputationDelta -= Math.max(0, dayResult.quality.nausea - 6) * 0.5;
   reputationDelta -= Math.max(0, park.price - (12 + dayResult.quality.excitement)) * 0.12;
   reputationDelta -= dayResult.incidents * 6;
@@ -688,10 +689,10 @@ export function advanceDay(parkInput, summary) {
 
   const wearDelta =
     2 +
-    dayResult.guests * 0.015 +
-    dayResult.quality.intensity * 0.25 +
-    Math.max(0, checked.maxG - 4) * 0.4 +
-    Math.abs(Math.min(0, checked.minG + 0.2)) * 0.8;
+    dayResult.guests * 0.03 +
+    dayResult.quality.intensity * 0.5 +
+    Math.max(0, checked.maxG - 4) * 1.6 +
+    Math.abs(Math.min(0, checked.minG + 0.2)) * 1.3;
 
   const next = {
     ...park,
