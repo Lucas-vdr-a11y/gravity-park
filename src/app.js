@@ -517,8 +517,11 @@ function setWorkspaceMode(mode, options = {}) {
   state.mode = mode;
   const ws = $('workspace');
   if (ws && ws.getAttribute('data-mode') !== mode) ws.setAttribute('data-mode', mode);
+  if (ws) ws.setAttribute('aria-labelledby', `tab-${mode}`);
   document.querySelectorAll('#tab-bar button[data-tab]').forEach((button) => {
-    button.setAttribute('aria-selected', button.dataset.tab === mode ? 'true' : 'false');
+    const active = button.dataset.tab === mode;
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
+    button.tabIndex = active ? 0 : -1;
   });
   if (options.render !== false) renderAll();
 }
@@ -872,7 +875,7 @@ function renderControls() {
   if (price && document.activeElement !== price && Number(price.value) !== state.park.price) {
     price.value = String(state.park.price);
   }
-  setText($('price-value'), formatNumber(state.park.price, 0));
+  setText($('price-value'), formatNumber(state.park.price, Number.isInteger(state.park.price) ? 0 : 2));
 }
 
 function parkVisualKey() {
@@ -1138,6 +1141,24 @@ function wireControls() {
   document.querySelectorAll('#tab-bar button[data-tab]').forEach((button) => {
     button.addEventListener('click', () => setWorkspaceMode(button.dataset.tab));
   });
+
+  const tabBar = $('tab-bar');
+  if (tabBar) {
+    tabBar.addEventListener('keydown', (event) => {
+      const tabs = Array.from(tabBar.querySelectorAll('button[data-tab]'));
+      const current = tabs.findIndex((button) => button === document.activeElement);
+      if (current < 0) return;
+      let next = -1;
+      if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabs.length - 1;
+      if (next < 0) return;
+      event.preventDefault();
+      setWorkspaceMode(tabs[next].dataset.tab);
+      tabs[next].focus();
+    });
+  }
 
   const rideName = $('ride-name');
   if (rideName) {

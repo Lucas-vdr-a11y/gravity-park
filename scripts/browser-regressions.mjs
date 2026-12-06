@@ -741,6 +741,118 @@ async function main() {
       a11y.length === 3 && a11y.every((b) => b.tag === 'button' && b.tabIndex === 0 && !b.disabled && b.label)
     );
 
+    // --- tablist keyboard contract (roving tabindex, arrows wrap, Home/End) ---
+    await resetApp(urlArg);
+    const tabState = () => evFn(() => Array.from(document.querySelectorAll('#tab-bar button[data-tab]')).map((b) => ({
+      tab: b.dataset.tab,
+      selected: b.getAttribute('aria-selected') === 'true',
+      tabIndex: b.tabIndex,
+      focused: document.activeElement === b,
+    })));
+    const tabContractOk = (tabs, mode, { focusFollows = true } = {}) =>
+      tabs.length === 3 &&
+      tabs.every((t) => {
+        const active = t.tab === mode;
+        return t.selected === active && t.tabIndex === (active ? 0 : -1) &&
+          (!focusFollows || t.focused === active);
+      });
+
+    await clickSelector('#tab-bar button[data-tab="build"]');
+    await sleep(150);
+    const tabsInitial = await tabState();
+    await pressKey('ArrowRight', 'ArrowRight', 39);
+    const tabsRight = await tabState();
+    const modeRight = await evFn(() => window.__gravityPark.mode);
+    await pressKey('ArrowRight', 'ArrowRight', 39);
+    const tabsRight2 = await tabState();
+    const modeRight2 = await evFn(() => window.__gravityPark.mode);
+    await pressKey('ArrowRight', 'ArrowRight', 39); // wraps back to build
+    const tabsWrap = await tabState();
+    const modeWrap = await evFn(() => window.__gravityPark.mode);
+    await pressKey('ArrowLeft', 'ArrowLeft', 37); // wraps forward to park
+    const tabsLeftWrap = await tabState();
+    const modeLeftWrap = await evFn(() => window.__gravityPark.mode);
+    await pressKey('Home', 'Home', 36);
+    const tabsHome = await tabState();
+    const modeHome = await evFn(() => window.__gravityPark.mode);
+    await pressKey('End', 'End', 35);
+    const tabsEnd = await tabState();
+    const modeEnd = await evFn(() => window.__gravityPark.mode);
+    record(
+      'tablist arrow keys wrap and Home/End move selection with focus',
+      'with the selected tab focused, ArrowRight/ArrowLeft cycle build->test->park with wraparound, Home/End jump to first/last; each move selects the tab, focuses it and leaves exactly one tab stop',
+      `initial=${JSON.stringify(tabsInitial)} right->${modeRight} ${JSON.stringify(tabsRight)} right2->${modeRight2} wrap->${modeWrap} leftWrap->${modeLeftWrap} home->${modeHome} end->${modeEnd}`,
+      tabContractOk(tabsInitial, 'build') &&
+        modeRight === 'test' && tabContractOk(tabsRight, 'test') &&
+        modeRight2 === 'park' && tabContractOk(tabsRight2, 'park') &&
+        modeWrap === 'build' && tabContractOk(tabsWrap, 'build') &&
+        modeLeftWrap === 'park' && tabContractOk(tabsLeftWrap, 'park') &&
+        modeHome === 'build' && tabContractOk(tabsHome, 'build') &&
+        modeEnd === 'park' && tabContractOk(tabsEnd, 'park')
+    );
+
+    // click still selects; programmatic setWorkspaceMode keeps one tab stop
+    await clickSelector('#tab-bar button[data-tab="test"]');
+    await sleep(200);
+    const tabsClick = await tabState();
+    const modeClick = await evFn(() => window.__gravityPark.mode);
+    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    await pressEnter();
+    await sleep(250);
+    const tabsProg = await tabState();
+    const modeProg = await evFn(() => window.__gravityPark.mode);
+    record(
+      'tablist click and programmatic mode keep a single selected tab stop',
+      'clicking a tab selects it with focus; a programmatic setWorkspaceMode (facility pick -> park) keeps aria-selected/tabindex in sync without moving focus',
+      `click mode=${modeClick} ${JSON.stringify(tabsClick)}; programmatic mode=${modeProg} ${JSON.stringify(tabsProg)}`,
+      modeClick === 'test' && tabContractOk(tabsClick, 'test') &&
+        modeProg === 'park' && tabContractOk(tabsProg, 'park', { focusFollows: false })
+    );
+
+    // --- ticket price range matches the park model, incl. legacy saves ---
+    await resetApp(urlArg);
+    await evFn(() => {
+      localStorage.setItem('gravity-park.save', JSON.stringify({
+        version: 1,
+        state: { park: { price: 80.5 }, track: ['station', 'lift'], name: 'Legacy Price' },
+      }));
+    });
+    await navigate(urlArg);
+    await sleep(900);
+    const priceState = await evFn(() => {
+      const input = document.getElementById('price');
+      const out = document.getElementById('price-value');
+      return {
+        min: input?.getAttribute('min'), max: input?.getAttribute('max'), step: input?.getAttribute('step'),
+        value: input?.value, output: out?.textContent?.trim(),
+        model: window.__gravityPark?.park?.price ?? null,
+      };
+    });
+    record(
+      'ticket price range exposes model min/max/step and legacy cent values',
+      'the native range spans the real 0-100 model with cent step; a legacy save at 80.5 shows 80.5 in the control, the readout and the model',
+      `attrs min=${priceState.min} max=${priceState.max} step=${priceState.step} value=${priceState.value} output="${priceState.output}" model=${priceState.model}`,
+      priceState.min === '0' && priceState.max === '100' && priceState.step === '0.01' &&
+        priceState.model === 80.5 && Number(priceState.value) === 80.5 &&
+        /80\.5/.test(priceState.output || '')
+    );
+
+    await evFn(() => document.getElementById('price').focus());
+    await pressKey('End', 'End', 35);
+    await sleep(300);
+    const priceEnd = await evFn(() => ({
+      model: window.__gravityPark.park.price,
+      value: document.getElementById('price').value,
+      output: document.getElementById('price-value').textContent.trim(),
+      saved: (() => { try { return JSON.parse(localStorage.getItem('gravity-park.save'))?.state?.park?.price ?? null; } catch { return null; } })(),
+    }));
+    record(
+      'End key on ticket price charges the real 100 max and autosaves',
+      'pressing End on the focused range sets the charged ticket price to 100 through the normal transition, updates the readout and persists via autosave',
+      `model=${priceEnd.model} value=${priceEnd.value} output="${priceEnd.output}" saved=${priceEnd.saved}`,
+      priceEnd.model === 100 && Number(priceEnd.value) === 100 && priceEnd.saved === 100
+    );
+
     record(
       'page console/runtime errors',
       'no exceptions or console errors during the regression run',
