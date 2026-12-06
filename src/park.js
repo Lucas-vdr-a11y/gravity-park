@@ -21,6 +21,7 @@ const MAX_PRICE = 100;
 const MAX_WEAR = 100;
 const MAX_REPUTATION = 100;
 const MAX_FACILITIES = 200;
+const MAX_DAILY_GUESTS = 450;
 const GRID_LIMIT = 40;
 const ENERGY_RATE = 0.35; // cash per kWh
 const BASE_MAINTENANCE = 25;
@@ -129,7 +130,7 @@ function cloneScenario(scenario) {
   };
 }
 
-function normalizePark(park) {
+export function normalizePark(park) {
   const src = park && typeof park === 'object' ? park : {};
   const ledger = cloneLedger(src.ledger);
   ledger.profit = roundMoney(ledger.revenue - ledger.energy - ledger.maintenance - ledger.other);
@@ -137,7 +138,7 @@ function normalizePark(park) {
   return {
     cash: roundMoney(clamp(toFinite(src.cash, START_CASH), -1000000, 1000000000)),
     day: clamp(toInt(src.day, 1), 1, 1000000),
-    guests: clamp(toInt(src.guests, 0), 0, 1000000),
+    guests: clamp(toInt(src.guests, 0), 0, MAX_DAILY_GUESTS),
     price: roundMoney(clamp(toFinite(src.price, 10), 0, MAX_PRICE)),
     reputation: roundMoney(clamp(toFinite(src.reputation, 50), 0, MAX_REPUTATION)),
     wear: roundMoney(clamp(toFinite(src.wear, 10), 0, MAX_WEAR)),
@@ -612,7 +613,7 @@ function simulateDay(park, summary) {
     const wearFactor = clamp(1 - park.wear / 140, 0.2, 1);
     const comfortFactor = clamp(1 - Math.max(0, quality.nausea - 6) * 0.08, 0.35, 1);
     guests = Math.floor(demandInfo.demand * wearFactor * comfortFactor);
-    guests = clamp(guests, 0, 450);
+    guests = clamp(guests, 0, MAX_DAILY_GUESTS);
 
     const RIDE_CAPACITY = 24;
     const dispatches = guests > 0 ? Math.ceil(guests / RIDE_CAPACITY) : 0;

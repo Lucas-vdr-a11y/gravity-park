@@ -1,6 +1,6 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { ride } from './physics.js';
-import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet } from './park.js';
+import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -1411,7 +1411,7 @@ function wireControls() {
 function loadSavedState() {
   const saved = loadPark();
   if (!saved) return false;
-  if (saved.park && typeof saved.park === 'object') state.park = saved.park;
+  if (saved.park && typeof saved.park === 'object') state.park = normalizePark(saved.park);
   if (Array.isArray(saved.track) && saved.track.length) state.track = cloneTrack(saved.track);
   if (typeof saved.name === 'string' && saved.name) state.name = saved.name;
   state.paidTrack = cloneTrack(state.track);
