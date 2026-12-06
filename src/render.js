@@ -651,6 +651,31 @@ export function createRenderer(canvas) {
     }
   }
 
+  function drawPlacementCursor(view, dpr) {
+    const p = view?.placement;
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return;
+    const x = Math.round(p.x), z = Math.round(p.z);
+    const pts = [
+      project(x - 0.5, z - 0.5, 0.05),
+      project(x + 0.5, z - 0.5, 0.05),
+      project(x + 0.5, z + 0.5, 0.05),
+      project(x - 0.5, z + 0.5, 0.05),
+    ];
+    renderCtx.beginPath();
+    pts.forEach((pt, i) => (i === 0 ? renderCtx.moveTo(pt.x, pt.y) : renderCtx.lineTo(pt.x, pt.y)));
+    renderCtx.closePath();
+    renderCtx.fillStyle = p.occupied ? 'rgba(23,57,45,0.16)' : 'rgba(217,89,56,0.22)';
+    renderCtx.fill();
+    renderCtx.strokeStyle = p.occupied ? 'rgba(23,57,45,0.8)' : '#d95938';
+    renderCtx.lineWidth = Math.max(2, 2.4 * dpr);
+    renderCtx.stroke();
+    const c = project(x, z, 0.06);
+    renderCtx.fillStyle = p.occupied ? 'rgba(23,57,45,0.85)' : '#d95938';
+    renderCtx.beginPath();
+    renderCtx.arc(c.x, c.y, Math.max(2, 2.2 * dpr), 0, Math.PI * 2);
+    renderCtx.fill();
+  }
+
   const COHORT_COLORS = ['#17392d', '#d95938', '#2f7a6e', '#6f9452'];
 
   function drawCrowd(crowd, width, height, dpr) {
@@ -804,6 +829,7 @@ export function createRenderer(canvas) {
     if (staticCanvas && staticCtx) renderCtx.drawImage(staticCanvas, 0, 0);
     const crowdStats = drawCrowd(crowd, width, height, dpr);
     drawRide(view || {}, samples, dpr);
+    drawPlacementCursor(view || {}, dpr);
     // Report agents actually contributed to visible bins (not the full population).
     const renderedAgents = crowdStats.renderedAgents | 0;
     renderer.renderedAgents = renderedAgents;
