@@ -321,6 +321,7 @@ async function main() {
       wearText: (document.querySelector('[data-wear]')?.textContent || '').trim(),
       scenarioText: (document.querySelector('[data-scenario]')?.textContent || '').trim(),
       statusText: (document.getElementById('status')?.textContent || '').trim(),
+      parkMessage: p.message ?? null,
     };
   });
 
@@ -1707,6 +1708,122 @@ async function main() {
       'document scrollWidth fits clientWidth at 1366px and 390px for the joined circuit',
       `desktop ${ovDeskC.scrollWidth}>${ovDeskC.clientWidth} overflow=${ovDeskC.overflow}; mobile ${ovMobC.scrollWidth}>${ovMobC.clientWidth} overflow=${ovMobC.overflow}`,
       !ovDeskC.overflow && !ovMobC.overflow
+    );
+
+    // --- terminal route gate: opening needs a safe arrival at a terminal station ---
+    async function buildTrackFromParts(parts) {
+      await resetApp(urlArg);
+      await clickSelector('[data-action="clear"]');
+      await sleep(250);
+      for (const part of parts) {
+        await clickSelector(`[data-part="${part}"]`);
+        await sleep(120);
+      }
+      await sleep(250);
+    }
+
+    async function runTerminalAuditCase(name, parts, expectOpen, fragments) {
+      await buildTrackFromParts(parts);
+      await clickSelector('[data-action="test"]');
+      await sleep(700);
+      let s = await snap();
+      const tested = s.rideStatus === 'complete' && s.rideSamples > 0;
+      const finalSpeed = await evFn(() => {
+        const rows = window.__gravityPark && window.__gravityPark.rideSamples;
+        return Array.isArray(rows) && rows.length ? rows[rows.length - 1].speed : null;
+      });
+      await clickSelector('[data-action="open"]');
+      await sleep(300);
+      s = await snap();
+      const openOk = expectOpen ? s.open === true : s.open === false;
+      const missing = (fragments || []).filter((f) => !(s.statusText || '').includes(f));
+      record(
+        name,
+        expectOpen
+          ? 'the draft tests and the park opens'
+          : `the draft still tests but opening is refused with status showing: ${(fragments || []).join(' / ')}`,
+        `track=${JSON.stringify(s.track)} tested=${tested} finalSpeed=${finalSpeed} open=${s.open} status="${s.statusText}"`,
+        tested && openOk && missing.length === 0,
+        `missing=${JSON.stringify(missing)} parkMessage="${s.parkMessage}"`
+      );
+    }
+
+    await runTerminalAuditCase('station-only draft tests but open is refused', [], false, ['ride element']);
+    await runTerminalAuditCase('launch draft without terminal station tests but open is refused', ['launch'], false, ['end at a station']);
+    await runTerminalAuditCase('launch into station finishing above 3 m/s tests but open is refused', ['launch', 'station'], false, ['12.11 m/s']);
+    await runTerminalAuditCase('launch + brake + station finishes at 3 m/s and opens', ['launch', 'brake', 'station'], true, []);
+    await runTerminalAuditCase('launch + hill + brake + station finishes at 3 m/s and opens', ['launch', 'hill', 'brake', 'station'], true, []);
+
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    const paidTerminalSave = await savedState();
+    const unsafePreviewUrl = new URL(urlArg);
+    unsafePreviewUrl.searchParams.set('track', encodeTrack(['station', 'launch', 'station']));
+    await navigate(unsafePreviewUrl.toString());
+    await clickSelector('[data-action="test"]');
+    await clickSelector('[data-action="open"]');
+    const refusedPreview = await snap();
+    const saveAfterRefusal = await savedState();
+    record(
+      'unsafe shared terminal cannot adopt the design or change the paid park',
+      'the test completes but refused opening leaves the previews, balance and autosave intact',
+      `status="${refusedPreview.statusText}" open=${refusedPreview.open} preview=${refusedPreview.sharedImport} cash=${paidTerminalSave?.cash}->${refusedPreview.cash}`,
+      refusedPreview.rideStatus === 'complete' && refusedPreview.open === false &&
+        refusedPreview.sharedImport === true && refusedPreview.statusText.includes('12.11 m/s') &&
+        paidTerminalSave != null && refusedPreview.cash === paidTerminalSave.cash &&
+        JSON.stringify(saveAfterRefusal) === JSON.stringify(paidTerminalSave)
+    );
+
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const sStarterGate = await snap();
+    record(
+      'starter route still tests and opens under the terminal gate',
+      'the default starter route completes its test and the park opens',
+      `rideStatus=${sStarterGate.rideStatus} open=${sStarterGate.open} status="${sStarterGate.statusText}"`,
+      sStarterGate.rideStatus === 'complete' && sStarterGate.open === true
+    );
+
+    await resetApp(urlArg);
+    await clickSelector('[data-action="next-day"]');
+    await sleep(400);
+    const sClosedDay = await snap();
+    record(
+      'closed park next day still just advances the day',
+      'with the park closed, Next day increments the day without guests and keeps the park closed',
+      `day=${sClosedDay.day} guests=${sClosedDay.guests} open=${sClosedDay.open} status="${sClosedDay.statusText}"`,
+      sClosedDay.open === false && sClosedDay.day === 2 && sClosedDay.guests === 0
+    );
+
+    // legacy save marked open whose tested route ends above the terminal speed
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const beforeUnsafe = await snap();
+    await evFn(() => {
+      const raw = localStorage.getItem('gravity-park.save');
+      const j = JSON.parse(raw);
+      j.state.track = ['station', 'launch', 'station'];
+      j.state.park = { ...j.state.park, open: true };
+      localStorage.setItem('gravity-park.save', JSON.stringify(j));
+      return true;
+    });
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const sUnsafe = await snap();
+    record(
+      'legacy open save with unsafe terminal closes on recovery',
+      'a saved open park whose tested route finishes above 3 m/s is closed on load while track, cash, day and guests are preserved',
+      `open=${sUnsafe.open} parkMessage="${sUnsafe.parkMessage}" track=${JSON.stringify(sUnsafe.track)} cash ${beforeUnsafe.cash}->${sUnsafe.cash} day ${beforeUnsafe.day}->${sUnsafe.day} guests ${beforeUnsafe.guests}->${sUnsafe.guests}`,
+      sUnsafe.open === false &&
+        sUnsafe.track.join() === 'station,launch,station' &&
+        sUnsafe.cash === beforeUnsafe.cash && sUnsafe.day === beforeUnsafe.day && sUnsafe.guests === beforeUnsafe.guests &&
+        String(sUnsafe.parkMessage || '').startsWith('Park closed')
     );
 
     record(

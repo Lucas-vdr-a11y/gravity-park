@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id);
 const PLAYBACK_SPEED = 4;
 const MONEY_EPSILON = 0.000001;
 const CANVAS_LABEL_IDLE = 'Isometric park model. Click to place an amenity or select a track piece.';
+const TERMINAL_SPEED_LIMIT = 3;
+const TERMINAL_SPEED_TOLERANCE = 1e-6;
 
 const state = {
   track: [...STARTER_TRACK],
@@ -154,6 +156,26 @@ function trackCost(track) {
 
 function isRouteClosed(track = state.track) {
   return track.length > 1 && track[track.length - 1] === 'station';
+}
+
+function terminalRouteIssue(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) {
+    return 'the tested route produced no ride samples';
+  }
+  if (!samples.some((sample) => sample.part !== 'station')) {
+    return 'the route needs at least one ride element besides stations';
+  }
+  const last = samples.at(-1);
+  if (last.part !== 'station') {
+    return 'the route must end at a station';
+  }
+  if (!Number.isFinite(last.speed)) {
+    return 'the test did not measure a terminal speed';
+  }
+  if (last.speed > TERMINAL_SPEED_LIMIT + TERMINAL_SPEED_TOLERANCE) {
+    return `the train must finish at ${TERMINAL_SPEED_LIMIT} m/s or less (measured ${last.speed.toFixed(2)} m/s)`;
+  }
+  return null;
 }
 
 function validateCandidate(ids) {
@@ -453,11 +475,14 @@ function recoverTestedRide() {
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  if (result.status !== 'complete') {
+  const terminalIssue = result.status === 'complete' ? terminalRouteIssue(result.samples) : null;
+  if (result.status !== 'complete' || terminalIssue) {
     state.park = {
       ...state.park,
       open: false,
-      message: 'Park closed because the restored test did not complete.',
+      message: result.status !== 'complete'
+        ? 'Park closed because the restored test did not complete.'
+        : `Park closed because the tested route cannot open the park: ${terminalIssue}.`,
     };
     state.crowd = null;
     stopCrowdRaf();
@@ -553,6 +578,11 @@ function operateRide() {
   const summary = testedSummary();
   if (!validateTrack(state.track) || !summary || summary.status !== 'complete') {
     status('Operate requires a valid tested design that completes its course.');
+    return;
+  }
+  const terminalIssue = terminalRouteIssue(state.rideSamples);
+  if (terminalIssue) {
+    status(`Cannot open: ${terminalIssue}.`);
     return;
   }
 
