@@ -178,13 +178,13 @@
   <main id="main" class="app">
     <div class="app__toolbar">
       <nav id="tab-bar" class="tabbar tab-bar" role="tablist" aria-label="Workspace view">
-        <button class="tabbar__tab" type="button" role="tab" aria-controls="workspace" data-tab="build" aria-selected="true">
+        <button class="tabbar__tab" type="button" role="tab" id="tab-build" aria-controls="workspace" data-tab="build" aria-selected="true" tabindex="0">
           <svg class="icon" aria-hidden="true"><use href="#icon-build"></use></svg><span>Build</span>
         </button>
-        <button class="tabbar__tab" type="button" role="tab" aria-controls="workspace" data-tab="test" aria-selected="false">
+        <button class="tabbar__tab" type="button" role="tab" id="tab-test" aria-controls="workspace" data-tab="test" aria-selected="false" tabindex="-1">
           <svg class="icon" aria-hidden="true"><use href="#icon-test"></use></svg><span>Test</span>
         </button>
-        <button class="tabbar__tab" type="button" role="tab" aria-controls="workspace" data-tab="park" aria-selected="false">
+        <button class="tabbar__tab" type="button" role="tab" id="tab-park" aria-controls="workspace" data-tab="park" aria-selected="false" tabindex="-1">
           <svg class="icon" aria-hidden="true"><use href="#icon-park"></use></svg><span>Park</span>
         </button>
       </nav>
@@ -315,7 +315,7 @@
           <div class="field">
             <label class="field__label" for="price">Ticket price</label>
             <div class="field__range">
-              <input id="price" name="price" type="range" min="0" max="50" step="1" value="10" data-price aria-label="Ticket price in currency units">
+              <input id="price" name="price" type="range" min="0" max="100" step="0.01" value="10" data-price aria-label="Ticket price in currency units">
               <output class="field__output" id="price-value" for="price" aria-label="Ticket price">10</output>
             </div>
           </div>
