@@ -43,6 +43,25 @@ function realModerateRide() {
   return { ...result.summary, status: result.status };
 }
 
+function realRide(ids) {
+  const result = ride(buildTrack(ids));
+  assert.equal(result.status, 'complete', 'fixture track should complete a run');
+  return { ...result.summary, status: result.status };
+}
+
+function simulateParkDays(summary, { price = 12, maintainWhen = () => false, days = 14 } = {}) {
+  let park = setPrice(createPark(), price);
+  park = operate(park, summary);
+  assert.equal(park.open, true, 'fixture ride should pass the operating safety check');
+  let guestsTotal = 0;
+  for (let day = 0; day < days; day++) {
+    if (maintainWhen(park)) park = maintain(park);
+    park = advanceDay(park, summary);
+    guestsTotal += park.guests;
+  }
+  return { park, guestsTotal };
+}
+
 test('FACILITIES exposes path/snack/thrill contracts', () => {
   for (const key of ['path', 'snack', 'thrill']) {
     assert.ok(FACILITIES[key], `missing ${key}`);
@@ -361,6 +380,43 @@ test('price elasticity: a profitable fair tick beats an overpriced moderate ride
   assert.ok(
     fairDay.ledger.profit > priceyDay.ledger.profit,
     `fair profit ${fairDay.ledger.profit} should beat pricey profit ${priceyDay.ledger.profit}`
+  );
+});
+
+test('fourteen-day balance rewards sensible pricing and upkeep over neglect and legal extremes', () => {
+  const moderate = realRide([
+    'station', 'lift', 'drop', 'hill', 'hill', 'curve', 'hill', 'hill', 'curve', 'hill', 'station',
+  ]);
+  const highG = realRide(['station', 'lift', 'drop', 'hill', 'loop', 'hill', 'curve', 'hill', 'station']);
+  const sane = (park) => park.wear > 55;
+
+  const sensible = simulateParkDays(moderate, { price: 12, maintainWhen: sane });
+  const premium = simulateParkDays(moderate, { price: 20, maintainWhen: sane });
+  const budget = simulateParkDays(moderate, { price: 5, maintainWhen: sane });
+  const neglected = simulateParkDays(moderate, { price: 12 });
+  const extreme = simulateParkDays(highG, { price: 12, maintainWhen: sane });
+
+  assert.ok(sensible.park.ledger.profit > 5000, `sensible play should remain winnable, got ${sensible.park.ledger.profit}`);
+  assert.ok(
+    budget.guestsTotal > sensible.guestsTotal,
+    `a lower ticket should attract more guests (${budget.guestsTotal} vs ${sensible.guestsTotal})`
+  );
+  assert.ok(
+    premium.park.ledger.profit <= sensible.park.ledger.profit * 1.15,
+    `premium price should not beat sensible price by more than 15% (${premium.park.ledger.profit} vs ${sensible.park.ledger.profit})`
+  );
+  assert.ok(
+    neglected.park.ledger.profit <= sensible.park.ledger.profit * 0.75,
+    `neglect should cost real profit (${neglected.park.ledger.profit} vs ${sensible.park.ledger.profit})`
+  );
+  assert.ok(
+    extreme.park.ledger.profit <= sensible.park.ledger.profit * 0.85,
+    `legal high-G ride should be meaningfully less profitable (${extreme.park.ledger.profit} vs ${sensible.park.ledger.profit})`
+  );
+  assert.ok(extreme.guestsTotal < sensible.guestsTotal, 'high-G ride should draw fewer guests');
+  assert.ok(
+    extreme.park.ledger.maintenance > sensible.park.ledger.maintenance,
+    'high-G ride should cost more upkeep'
   );
 });
 
