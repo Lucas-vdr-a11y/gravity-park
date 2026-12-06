@@ -2,6 +2,8 @@ import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack } from './tr
 import { ride } from './physics.js';
 import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress } from './park.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
+import { createRenderer } from './render.js';
+import { createChart } from './chart.js';
 
 const $ = (id) => document.getElementById(id);
 const PLAYBACK_SPEED = 4;
@@ -917,175 +919,13 @@ function renderChart() {
   state.chart.draw(state.rideSamples || [], state.progress);
 }
 
-function createFallbackRenderer(canvas) {
-  const ctx = canvas.getContext?.('2d') || null;
-  let zoomLevel = 1;
-  let transform = { cx: 0, cy: 0, scale: 8 };
-  const project = (x, z, y = 0) => ({
-    x: transform.cx + (x - z) * 0.8660254 * transform.scale,
-    y: transform.cy + (x + z) * 0.5 * transform.scale - y * transform.scale,
-  });
 
-  function resize() {
-    const rect = canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.round(rect.width * dpr));
-    const height = Math.max(1, Math.round(rect.height * dpr));
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
-    return { width, height, dpr };
-  }
-
-  return {
-    draw(view) {
-      if (!ctx) return;
-      const { width, height, dpr } = resize();
-      const samples = Array.isArray(view.samples) ? view.samples : [];
-      const extent = samples.reduce((m, s) => Math.max(m, Math.abs(s.x), Math.abs(s.z)), 30);
-      const scale = Math.min(width, height) / Math.max(90, extent * 2.4) * zoomLevel;
-      transform = { cx: width * 0.5, cy: height * 0.24, scale };
-      ctx.clearRect(0, 0, width, height);
-      ctx.save();
-      ctx.lineWidth = Math.max(1, dpr);
-      ctx.strokeStyle = 'rgba(23,57,45,0.16)';
-      for (let g = -40; g <= 40; g += 10) {
-        const a = project(g, -40);
-        const b = project(g, 40);
-        const c = project(-40, g);
-        const d = project(40, g);
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.moveTo(c.x, c.y);
-        ctx.lineTo(d.x, d.y);
-        ctx.stroke();
-      }
-      if (samples.length > 1) {
-        ctx.lineWidth = Math.max(2, 3 * dpr);
-        ctx.strokeStyle = '#d95938';
-        ctx.beginPath();
-        samples.forEach((sample, index) => {
-          const p = project(sample.x, sample.z, sample.y);
-          if (index === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        });
-        ctx.stroke();
-      }
-      if (Array.isArray(view.park?.facilities)) {
-        view.park.facilities.forEach((facility) => {
-          const p = project(facility.x, facility.z, 0);
-          ctx.fillStyle = facility.type === 'path' ? '#8a9e65' : facility.type === 'snack' ? '#d95938' : '#2f7a6e';
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, Math.max(3, 4 * dpr), 0, Math.PI * 2);
-          ctx.fill();
-        });
-      }
-      if (view.rideSamples && Number.isInteger(view.progress) && view.rideSamples[view.progress]) {
-        const sample = view.rideSamples[view.progress];
-        const p = project(sample.x, sample.z, sample.y);
-        ctx.fillStyle = '#17392d';
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, Math.max(4, 5 * dpr), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    },
-    zoom(delta) {
-      zoomLevel = Math.max(0.45, Math.min(3.5, zoomLevel * (delta > 0 ? 1.2 : 1 / 1.2)));
-    },
-    reset() {
-      zoomLevel = 1;
-    },
-    pick(clientX, clientY) {
-      const rect = canvas.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      const sx = (clientX - rect.left) * dpr;
-      const sy = (clientY - rect.top) * dpr;
-      const dx = (sx - transform.cx) / (0.8660254 * transform.scale);
-      const dz = (sy - transform.cy) / (0.5 * transform.scale);
-      return { x: (dx + dz) / 2, z: (dz - dx) / 2 };
-    },
-    destroy() {},
-  };
-}
-
-function createFallbackChart(canvas) {
-  const ctx = canvas.getContext?.('2d') || null;
-  let series = [];
-  function resize() {
-    const rect = canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.round(rect.width * dpr));
-    const height = Math.max(1, Math.round(rect.height * dpr));
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
-    return { width, height, dpr };
-  }
-  function xFor(index, width) {
-    if (series.length <= 1) return width * 0.5;
-    return (index / (series.length - 1)) * width;
-  }
-  return {
-    draw(samples, index) {
-      series = Array.isArray(samples) ? samples : [];
-      if (!ctx) return;
-      const { width, height, dpr } = resize();
-      ctx.clearRect(0, 0, width, height);
-      const mid = height * 0.5;
-      ctx.strokeStyle = 'rgba(23,57,45,0.35)';
-      ctx.lineWidth = Math.max(1, dpr);
-      ctx.beginPath();
-      ctx.moveTo(0, mid);
-      ctx.lineTo(width, mid);
-      ctx.stroke();
-      if (!series.length) return;
-      const maxG = Math.max(2, ...series.map((s) => Math.max(Math.abs(s.verticalG || 0), Math.abs(s.lateralG || 0))));
-      const scale = (height * 0.42) / maxG;
-      const drawLine = (key, color) => {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(1.4, 1.6 * dpr);
-        ctx.beginPath();
-        series.forEach((sample, i) => {
-          const x = xFor(i, width);
-          const y = mid - (sample[key] - 1) * scale;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-      };
-      drawLine('verticalG', '#d95938');
-      drawLine('lateralG', '#2f7a6e');
-      if (Number.isInteger(index) && series[index]) {
-        const x = xFor(index, width);
-        ctx.strokeStyle = '#17392d';
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
-      }
-    },
-    pick(clientX) {
-      const rect = canvas.getBoundingClientRect();
-      if (!series.length || rect.width <= 0) return null;
-      const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      return Math.round(fraction * (series.length - 1));
-    },
-    destroy() {},
-  };
-}
-
-async function setupViewModules() {
-  const [renderModule, chartModule] = await Promise.all([
-    import('./render.js').catch(() => null),
-    import('./chart.js').catch(() => null),
-  ]);
+function setupViewModules() {
   if (state.canvas && !state.renderer) {
-    const factory = typeof renderModule?.createRenderer === 'function' ? renderModule.createRenderer : createFallbackRenderer;
-    state.renderer = factory(state.canvas);
+    state.renderer = createRenderer(state.canvas);
   }
   if (state.telemetryCanvas && !state.chart) {
-    const factory = typeof chartModule?.createChart === 'function' ? chartModule.createChart : createFallbackChart;
-    state.chart = factory(state.telemetryCanvas);
+    state.chart = createChart(state.telemetryCanvas);
   }
   renderAll();
 }
@@ -1375,7 +1215,7 @@ function init() {
   recoverTestedRide();
   setWorkspaceMode(state.mode, { render: false });
   renderAll();
-  void setupViewModules();
+  setupViewModules();
 
 }
 
