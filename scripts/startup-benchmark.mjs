@@ -369,7 +369,7 @@ const PROBE_EXPR = `(() => {
     chartReady: !!(s && s.chart),
     canvasDrawn,
     canvasSize,
-    runTestReady: !!(btn && !btn.disabled),
+    runTestReady: !!(s?.renderer && s?.chart && canvasDrawn && btn && !btn.disabled),
     runTestClickSeen: !!lastTestClick,
     runTestClickTrusted: !!(lastTestClick && lastTestClick.trusted === true),
     runTestClickMs: lastTestClick && typeof lastTestClick.at === 'number' ? lastTestClick.at : null,
@@ -493,7 +493,7 @@ function sumValues(values) {
 }
 
 function summarize(samples) {
-  const metricKeys = ['fcpMs', 'stateReadyMs', 'rendererReadyMs', 'chartReadyMs', 'canvasDrawnMs', 'runTestReadyMs', 'runTestClickMs', 'runTestResultMs', 'testCalculationMs'];
+  const metricKeys = ['fcpMs', 'stateReadyMs', 'rendererReadyMs', 'chartReadyMs', 'canvasDrawnMs', 'runTestReadyMs', 'runTestClickMs', 'runTestResultMs', 'clickToResultMs'];
   const metrics = {};
   for (const key of metricKeys) {
     metrics[key] = statsFor(samples.map((sample) => sample[key]).filter((value) => value !== null && value !== undefined));
@@ -574,8 +574,8 @@ async function runSample(cdp, targetUrl, viewport, opts) {
     // Time the test result became available (rideStatus + sampleCount > 0).
     // This includes the in-page test calculation after the click.
     runTestResultMs: null,
-    // Derived: result - click. Separates calculation cost from readiness/click.
-    testCalculationMs: null,
+    // The test result is observed by a browser probe after the trusted click.
+    clickToResultMs: null,
     runTestOk: false,
     click: null,
     rideStatus: null,
@@ -714,7 +714,7 @@ async function runSample(cdp, targetUrl, viewport, opts) {
     sample.runTestReadyMs = times.runTestReady === undefined ? null : round3(times.runTestReady);
     sample.runTestClickMs = times.runTestClick === undefined ? null : round3(times.runTestClick);
     sample.runTestResultMs = times.runTestResult === undefined ? null : round3(times.runTestResult);
-    sample.testCalculationMs = (typeof times.runTestResult === 'number' && typeof times.runTestClick === 'number')
+    sample.clickToResultMs = (typeof times.runTestResult === 'number' && typeof times.runTestClick === 'number')
       ? round3(times.runTestResult - times.runTestClick)
       : null;
 
@@ -772,7 +772,7 @@ async function runTarget(cdp, target, opts) {
       `[${name}] sample ${sample.index}/${opts.samples}: ` +
       `fcp=${sample.fcpMs}ms state=${sample.stateReadyMs}ms renderer=${sample.rendererReadyMs}ms ` +
       `chart=${sample.chartReadyMs}ms canvas=${sample.canvasDrawnMs}ms readyBtn=${sample.runTestReadyMs}ms ` +
-      `click=${sample.runTestClickMs}ms result=${sample.runTestResultMs}ms calc=${sample.testCalculationMs}ms ` +
+      `click=${sample.runTestClickMs}ms result=${sample.runTestResultMs}ms clickToResult=${sample.clickToResultMs}ms ` +
       `status=${sample.rideStatus || 'n/a'} samples=${sample.sampleCount} ` +
       `bytes(t/e/d)=${sample.transferredBytes}/${sample.encodedBytes}/${sample.decodedBytes} ` +
       `errors=${sample.errors.length} ok=${sample.runTestOk} ready=${sample.ready}`
@@ -818,7 +818,7 @@ function reportConclusion(report) {
     const ready = m.runTestReadyMs || {};
     const click = m.runTestClickMs || {};
     const result = m.runTestResultMs || {};
-    const calc = m.testCalculationMs || {};
+    const calc = m.clickToResultMs || {};
     const errors = target.samples.reduce((n, s) => n + s.errors.length, 0);
     lines.push(
       `[${target.name}] FCP ${fmt(fcp)} (median<=1000ms ${under1s(fcp.median) ? 'PASS' : 'FAIL'}, worst<=1000ms ${under1s(fcp.worst) ? 'PASS' : 'FAIL'}); ` +
@@ -942,14 +942,14 @@ async function main() {
     // Console summary.
     for (const target of report.targets) {
       console.log(`[${target.name}] url=${target.url} network=${target.networkMode} ok=${target.ok}`);
-      for (const key of ['fcpMs', 'stateReadyMs', 'rendererReadyMs', 'chartReadyMs', 'canvasDrawnMs', 'runTestReadyMs', 'runTestClickMs', 'runTestResultMs', 'testCalculationMs']) {
+      for (const key of ['fcpMs', 'stateReadyMs', 'rendererReadyMs', 'chartReadyMs', 'canvasDrawnMs', 'runTestReadyMs', 'runTestClickMs', 'runTestResultMs', 'clickToResultMs']) {
         console.log(formatMetricLine(key, target.summary.metrics[key]));
       }
       console.log(`  totals: transferred=${target.summary.totals.transferredBytes} encoded=${target.summary.totals.encodedBytes} decoded=${target.summary.totals.decodedBytes}`);
       console.log(`  per-trial:`);
       for (const s of target.samples) {
         console.log(
-          `    #${s.index} fcp=${s.fcpMs} ready=${s.runTestReadyMs} click=${s.runTestClickMs} result=${s.runTestResultMs} calc=${s.testCalculationMs}ms ` +
+          `    #${s.index} fcp=${s.fcpMs} ready=${s.runTestReadyMs} click=${s.runTestClickMs} result=${s.runTestResultMs} clickToResult=${s.clickToResultMs}ms ` +
           `status=${s.rideStatus || 'n/a'} samples=${s.sampleCount} bytes(t/e/d)=${s.transferredBytes}/${s.encodedBytes}/${s.decodedBytes} errors=${s.errors.length} ok=${s.runTestOk}`
         );
       }
