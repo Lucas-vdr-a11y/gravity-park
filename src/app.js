@@ -66,6 +66,8 @@ const ui = {
   controlsKey: null,
 };
 
+let chartPointerId = null;
+
 function cloneTrack(track) {
   return track.slice();
 }
@@ -1267,18 +1269,39 @@ function chartIndexFromEvent(event) {
   } catch {
     picked = null;
   }
-  if (typeof picked === 'number' && Number.isFinite(picked)) return picked;
-  if (picked && Number.isFinite(picked.index)) return picked.index;
-  const rect = state.telemetryCanvas?.getBoundingClientRect();
-  if (!rect || rect.width <= 0) return null;
-  const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-  return Math.round(fraction * (state.rideSamples.length - 1));
+  return Number.isFinite(picked) ? picked : null;
 }
 
-function scrubFromChartEvent(event) {
+function isPrimaryChartPointer(event) {
+  return event.isPrimary !== false && event.button === 0;
+}
+
+function onChartPointerDown(event) {
+  const canvas = state.telemetryCanvas;
+  if (!canvas || chartPointerId != null || !isPrimaryChartPointer(event)) return;
+  canvas.focus();
   const index = chartIndexFromEvent(event);
   if (index == null) return;
+  chartPointerId = event.pointerId;
+  try {
+    canvas.setPointerCapture(event.pointerId);
+  } catch {}
   scrubTo(index);
+}
+
+function onChartPointerMove(event) {
+  if (event.pointerId !== chartPointerId) return;
+  const index = chartIndexFromEvent(event);
+  if (index != null) scrubTo(index);
+}
+
+function onChartPointerEnd(event) {
+  if (event.pointerId !== chartPointerId) return;
+  chartPointerId = null;
+  const canvas = state.telemetryCanvas;
+  try {
+    if (canvas?.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  } catch {}
 }
 
 function placementActive() {
@@ -1582,15 +1605,11 @@ function wireControls() {
   }
 
   if (state.telemetryCanvas) {
-    state.telemetryCanvas.addEventListener('click', scrubFromChartEvent);
-    state.telemetryCanvas.addEventListener('pointerdown', (event) => {
-      state.telemetryCanvas.focus();
-      scrubFromChartEvent(event);
-    });
-    state.telemetryCanvas.addEventListener('pointermove', (event) => {
-      if (event.buttons || event.pointerType === 'mouse') scrubFromChartEvent(event);
-    });
-    state.telemetryCanvas.addEventListener('mousemove', scrubFromChartEvent);
+    state.telemetryCanvas.addEventListener('pointerdown', onChartPointerDown);
+    state.telemetryCanvas.addEventListener('pointermove', onChartPointerMove);
+    state.telemetryCanvas.addEventListener('pointerup', onChartPointerEnd);
+    state.telemetryCanvas.addEventListener('pointercancel', onChartPointerEnd);
+    state.telemetryCanvas.addEventListener('lostpointercapture', onChartPointerEnd);
     state.telemetryCanvas.addEventListener('keydown', onChartKey);
   }
 
