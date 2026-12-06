@@ -59,6 +59,10 @@ There are no runtime dependencies. Useful references: [technical contracts](docs
 
 Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-pack --static-dir dist --port 0` with Chrome installed. The ten desktop and mobile screenshots and their manifest are written to `.night/reference-pack/`. The manifest verifies the built runtime against source, records the actual game state, and checks each screenshot's hash.
 
+### Startup timing
+
+Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In the verified trial, the median click was 434 ms on Pages and 94 ms locally. The slowest Pages click was 1.11 seconds.
+
 ### Visitor stress test
 
 Run `npm run build`, then run `node scripts/guest-benchmark.mjs --build dist --fixture wide --duration 12000 --out .night/guest-benchmark/wide.json` with Chrome installed. The benchmark loads the built game and measures its normal Park animation loop with 5,000 synthetic visitors on a connected 158-tile path network. The report records movement, render counts, frame timings, and hashes of the served files.

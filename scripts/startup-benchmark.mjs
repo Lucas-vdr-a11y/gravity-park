@@ -7,8 +7,8 @@
  * project-local isolated Chrome profile under .night/.
  *
  * For every target (public Pages URL and the local production root)
- * it performs at least --samples (default 7) independent cold
- * navigations and records:
+ * it performs at least --samples (default 7) cache-disabled
+ * navigations in one isolated Chrome process and records:
  * - FCP (first contentful paint) from page paint entries, reported
  *   directly in ms since navigation time origin (no custom offset)
  * - app entry readiness, counted separately: state (window.__gravityPark),
@@ -566,8 +566,7 @@ async function runSample(cdp, targetUrl, viewport, opts) {
     // Time the trusted click event was observed (nav-origin ms). This is the
     // "click" moment, distinct from when the test calculation finished.
     runTestClickMs: null,
-    // Time the test result became available (rideStatus + sampleCount > 0).
-    // This includes the in-page test calculation after the click.
+    // Time the browser probe first observes rideStatus and ride samples.
     runTestResultMs: null,
     // The test result is observed by a browser probe after the trusted click.
     clickToResultMs: null,
@@ -595,7 +594,7 @@ async function runSample(cdp, targetUrl, viewport, opts) {
     await cdp.send('Network.enable', {}, sessionId);
     await cdp.send('Log.enable', {}, sessionId).catch(() => {});
 
-    // Hard requirement: cache must be disabled so "cold" means cold.
+    // Hard requirement: disable HTTP caching for every measured navigation.
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
     sample.cacheDisabledVerified = true;
 
@@ -814,13 +813,13 @@ function reportConclusion(report) {
     const ready = m.runTestReadyMs || {};
     const click = m.runTestClickMs || {};
     const result = m.runTestResultMs || {};
-    const calc = m.clickToResultMs || {};
+    const clickToResult = m.clickToResultMs || {};
     const errors = target.samples.reduce((n, s) => n + s.errors.length, 0);
     lines.push(
       `[${target.name}] FCP ${fmt(fcp)} (median<=1000ms ${under1s(fcp.median) ? 'PASS' : 'FAIL'}, worst<=1000ms ${under1s(fcp.worst) ? 'PASS' : 'FAIL'}); ` +
       `run-test-ready ${fmt(ready)} (median<=1000ms ${under1s(ready.median) ? 'PASS' : 'FAIL'}); ` +
       `trusted-click ${fmt(click)} (median<=1000ms ${under1s(click.median) ? 'PASS' : 'FAIL'}, worst<=1000ms ${under1s(click.worst) ? 'PASS' : 'FAIL'}); ` +
-      `test-result ${fmt(result)} includes test calculation (calc ${fmt(calc)}); ` +
+      `observed test-result ${fmt(result)}; observed click-to-result ${fmt(clickToResult)} (includes polling delay); ` +
       `errors=${errors}.`
     );
   }
@@ -877,6 +876,11 @@ async function main() {
       chromePath,
       profile,
     },
+    limitations: [
+      'Trials disable HTTP caching. Browser connections may be reused.',
+      'Result timing includes the delay until the browser probe observes the result.',
+      'Runtime hashes verify the locally served build.',
+    ],
     targets: [],
     localRuntimeFiles: runtimeFiles,
     failures: [],
