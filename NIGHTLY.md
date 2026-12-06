@@ -166,3 +166,16 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 28 `1bfdf7a` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47716587362).
 - De nieuwe kandidaat berekent kraam- en attractiebestedingen uit de gemeten groepsverdeling en de aangesloten voorzieningen. De eerste parkdag bij €10 blijft op 75 gasten. Omzet €835,97, winst €803,53 en kas €3.303,53. Het verschil met het oude vaste bestedingsbedrag is €0,28. De lanceerproef houdt €14,04 capaciteitstoeslag en €14,21 totale stroomkosten.
 - 176 Node-tests, 77 browsercontroles, 279.898 bytes. Onafhankelijke code- en beeldreview akkoord. [Desktop](docs/screenshots/park.png) · [Telefoon](docs/screenshots/mobile-park-finances.png).
+
+## Contrast van de testritbediening · 7 december 2026, 00:42 CET
+
+- Merge 29 `bb77325` staat live met bestedingen per bezoekersgroep. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47717097002).
+- De contrastproef meet 5,10:1 voor Run test, 4,71:1 bij hover en 4,75:1 voor de actieve Test-tab. De vorige waarden waren respectievelijk 3,18:1, 2,88:1 en 3,39:1. De onafhankelijke beeldcontrole mat dezelfde knopafmetingen en de nieuwe kleur in de exacte PNG. [Desktop](docs/screenshots/test-controls-desktop.png) · [Telefoon](docs/screenshots/test-controls-mobile.png).
+- De geïntegreerde build is 279.925 bytes. 176 Node-tests en 78 browsercontroles slaagden.
+
+## Stroomraming vóór opening · 7 december 2026, 00:58 CET
+
+- Merge 30 `be5895b` staat live met de contrastverbetering. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47717779863).
+- Het opnieuw gebouwde lanceertraject geeft vóór opening een piek van 200,4 kW en €14,04 capaciteit per dag met ritten. De eerste dag telt 56 gasten, €624,93 omzet, €14,21 totale stroomkosten en €579,42 winst. De kas gaat van €4.700 naar €5.279,42. [Raming](docs/screenshots/grid-estimate-test.png) · [Dagafrekening](docs/screenshots/electric-capacity-park.png).
+- De raming verdwijnt na een baanwijziging en toont tijdens een gratis gedeelde test duidelijk de previewstatus. De regel past bij 320 en 390 px. [Telefoon](docs/screenshots/mobile-grid-estimate-test.png) · [Gedeelde preview](docs/screenshots/mobile-grid-estimate-preview.png).
+- De build telt 281.745 bytes en 176 geslaagde Node-tests. Van 83 unieke browsercontroles slaagden er 67 vóór Chrome stopte. Een nieuwe Chrome-sessie voltooide de overige 16 controles, inclusief de foutcontrole, op dezelfde build.
