@@ -2579,6 +2579,169 @@ async function main() {
       !ovDeskC.overflow && !ovMobC.overflow
     );
 
+    // --- airtime challenge route: build, test, reload, and unpaid shared preview ---
+    await resetApp(urlArg);
+    await setViewport(1366, 900);
+    const airtimeGuide = await evFn(() => {
+      const guide = document.querySelector('[data-airtime-goal]') || document.querySelector('[data-scenario]');
+      const rect = guide.getBoundingClientRect();
+      const panel = guide.closest('.panel__body');
+      return {
+        text: guide.textContent,
+        visible: rect.top >= 0 && rect.bottom <= innerHeight &&
+          (!panel || rect.bottom <= panel.getBoundingClientRect().bottom),
+      };
+    });
+    record(
+      'the airtime requirements are visible before testing',
+      'the full airtime, energy, and force requirements are in view without scrolling the park panel',
+      `visible=${airtimeGuide.visible} text="${airtimeGuide.text}"`,
+      airtimeGuide.visible && /3 moments/.test(airtimeGuide.text) && /2\.5 s/.test(airtimeGuide.text) &&
+        /0\.08 kWh/.test(airtimeGuide.text) && /G limits/.test(airtimeGuide.text)
+    );
+    await clickSelector('[data-action="clear"]');
+    await sleep(400);
+    for (const part of ['lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']) {
+      await clickSelector(`[data-part="${part}"]`);
+      await sleep(250);
+    }
+    await sleep(800);
+    const airBuilt = await evFn(() => {
+      const s = window.__gravityPark || {};
+      return { track: (s.track || []).slice(), cash: s.park?.cash ?? null, open: s.park?.open ?? null };
+    });
+    await clickSelector('[data-action="test"]');
+    await sleep(1200);
+    const airTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        rideStatus: s.rideStatus ?? null,
+        samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+        summary: s.rideSummary || null,
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        open: p.open ?? null,
+        sharedImport: !!s.sharedImport,
+      };
+    });
+    const airSummary = airTest.summary || {};
+    const airGFinite = Number.isFinite(airSummary.minG) && Number.isFinite(airSummary.maxG) && Number.isFinite(airSummary.maxLateralG);
+    record(
+      'airtime route builds and tests complete',
+      'station/lift/drop/hill/hill/straight/hill/hill/station runs a complete test with >=3 moments, >=2.5 s, <=0.08 kWh and finite G',
+      `track=${JSON.stringify(airBuilt.track)} status=${airTest.rideStatus} samples=${airTest.samples} moments=${airSummary.airtimeCount} airtime=${Number(airSummary.airtime).toFixed(3)} gridKWh=${Number(airSummary.gridEnergyKWh).toFixed(4)} minG=${airSummary.minG} maxG=${airSummary.maxG} lateral=${airSummary.maxLateralG}`,
+      airTest.rideStatus === 'complete' && airTest.samples > 0 &&
+        Number(airSummary.airtimeCount) >= 3 && Number(airSummary.airtime) >= 2.5 &&
+        Number(airSummary.gridEnergyKWh) <= 0.08 && airGFinite
+    );
+    record(
+      'airtime goal is awarded for the paid test',
+      'the paid test awards and exposes the airtime milestone alongside the ride summary',
+      `completed=${JSON.stringify(airTest.completed)} scenario="${airTest.airtimeText.slice(0, 160)}"`,
+      Array.isArray(airTest.completed) && airTest.completed.includes('airtime-goal') &&
+        /Airtime Goal complete/i.test(airTest.airtimeText)
+    );
+    await shot('airtime-paid-test');
+
+    // reload: award persists (even with closed park)
+    await navigate(urlArg);
+    await sleep(1000);
+    const airReload = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        track: (s.track || []).slice(),
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        open: p.open ?? null,
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    record(
+      'airtime goal persists after reload',
+      'reloading keeps the awarded airtime milestone in the saved park',
+      `track=${JSON.stringify(airReload.track)} completed=${JSON.stringify(airReload.completed)} open=${airReload.open}`,
+      airReload.open === false && airReload.completed.includes('airtime-goal') && /Airtime Goal complete/i.test(airReload.airtimeText)
+    );
+    await shot('airtime-paid-reload');
+
+    // unpaid shared preview of the same route: measurements visible, no award
+    const saveModule = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
+    const airEnc = saveModule.encodeTrack(['station', 'lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']);
+    await resetApp(urlArg);
+    const paidSetupRemoved = await clickSelector('[data-action="remove"][data-index="8"]');
+    const paidSetupRestored = await clickSelector('[data-part="station"]');
+    const paidBeforeAirtimePreview = await savedState();
+    const airShareUrl = new URL(urlArg);
+    airShareUrl.searchParams.set('track', airEnc);
+    await navigate(airShareUrl.toString());
+    await sleep(1000);
+    const airPreview = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        track: (s.track || []).slice(),
+        sharedImport: !!s.sharedImport,
+        cash: p.cash ?? null,
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    await clickSelector('[data-action="test"]');
+    await sleep(1200);
+    const airPreviewTest = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const p = s.park || {};
+      return {
+        rideStatus: s.rideStatus ?? null,
+        samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+        summary: s.rideSummary || null,
+        sharedImport: !!s.sharedImport,
+        cash: p.cash ?? null,
+        completed: Array.isArray(p.scenario?.completed) ? p.scenario.completed.slice() : [],
+        airtimeText: (document.querySelector('[data-airtime-goal]')?.textContent || '').trim(),
+      };
+    });
+    const pvSummary = airPreviewTest.summary || {};
+    const pvGFinite = Number.isFinite(pvSummary.minG) && Number.isFinite(pvSummary.maxG) && Number.isFinite(pvSummary.maxLateralG);
+    record(
+      'unpaid shared preview shows measurements without award',
+      'the same route can be tested for free in preview mode, displaying finite G and measurements, but without awarding or showing the milestone completed',
+      `sharedImport=${airPreviewTest.sharedImport} status=${airPreviewTest.rideStatus} samples=${airPreviewTest.samples} moments=${pvSummary.airtimeCount} airtime=${Number(pvSummary.airtime).toFixed(3)} gridKWh=${Number(pvSummary.gridEnergyKWh).toFixed(4)} minG=${pvSummary.minG} maxG=${pvSummary.maxG} lateral=${pvSummary.maxLateralG} completed=${JSON.stringify(airPreviewTest.completed)} scenario="${airPreviewTest.airtimeText.slice(0, 180)}"`,
+      airPreviewTest.sharedImport === true && airPreviewTest.rideStatus === 'complete' &&
+        airPreviewTest.samples > 0 && Number(pvSummary.airtimeCount) >= 3 &&
+        Number(pvSummary.airtime) >= 2.5 && Number(pvSummary.gridEnergyKWh) <= 0.08 && pvGFinite &&
+        !airPreviewTest.completed.includes('airtime-goal') &&
+        airPreview.cash === airPreviewTest.cash && /Preview only/.test(airPreviewTest.airtimeText) &&
+        /4 moments, 2\.96 s, 0\.076 kWh/.test(airPreviewTest.airtimeText) &&
+        !/Airtime Goal complete/i.test(airPreviewTest.airtimeText)
+    );
+    await shot('airtime-unpaid-preview');
+
+    const previewDayState = () => evFn(() => {
+      const { park, sharedImport } = window.__gravityPark;
+      return {
+        day: park.day,
+        cash: park.cash,
+        sharedImport,
+        completed: park.scenario.completed,
+        saved: localStorage.getItem('gravity-park.save'),
+        status: document.getElementById('status').textContent,
+      };
+    });
+    const beforePreviewDay = await previewDayState();
+    const clickedPreviewDay = await clickSelector('[data-action="next-day"]');
+    const afterPreviewDay = await previewDayState();
+    record(
+      'advancing an unpaid preview preserves the paid park and airtime milestone',
+      'Next day requests adoption and leaves day, cash, the milestone and the saved park alone',
+      `day ${beforePreviewDay.day}→${afterPreviewDay.day} cash ${beforePreviewDay.cash}→${afterPreviewDay.cash} completed=${JSON.stringify(afterPreviewDay.completed)} sameSave=${beforePreviewDay.saved === afterPreviewDay.saved} status="${afterPreviewDay.status}"`,
+      paidSetupRemoved.ok && paidSetupRestored.ok && paidBeforeAirtimePreview?.track.length === 9 &&
+        beforePreviewDay.saved !== null && clickedPreviewDay.ok && afterPreviewDay.sharedImport && beforePreviewDay.day === afterPreviewDay.day &&
+        beforePreviewDay.cash === afterPreviewDay.cash && beforePreviewDay.saved === afterPreviewDay.saved &&
+        !afterPreviewDay.completed.includes('airtime-goal') && /Adopt the shared design/.test(afterPreviewDay.status)
+    );
+
     // --- terminal route gate: opening needs a safe arrival at a terminal station ---
     async function buildTrackFromParts(parts) {
       await resetApp(urlArg);
