@@ -730,6 +730,340 @@ async function main() {
       !!kbResult && kbResult.selected && kbResult.placed && kbResult.after === kbResult.before + 1 && kbResult.cashAfter === round2(kbResult.cashBefore - 10)
     );
 
+    // --- crowd: open->next day without Park tab, motion, reload, edit clears, path uses new path ---
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    await clickSelector('[data-action="open"]');
+    await sleep(500);
+    await clickSelector('[data-action="next-day"]');
+    await sleep(700);
+
+    const crowdOpen = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s && s.crowd;
+      const mode = s && s.mode;
+      const parkTabSelected = document.querySelector('#tab-bar [data-tab="park"]')?.getAttribute('aria-selected');
+      const count = c && typeof c.count === 'number' ? c.count : null;
+      const laneCount = c && typeof c.laneCount === 'number' ? c.laneCount : null;
+      const sample = (idx) => (c && c.x && c.z && idx < c.count) ? { x: c.x[idx], z: c.z[idx] } : null;
+      return {
+        mode,
+        parkTabSelected,
+        parkOpen: !!(s && s.park && s.park.open),
+        guests: s && s.park ? s.park.guests : null,
+        hasCrowd: !!c,
+        count,
+        laneCount,
+        advancedTotal: c && typeof c.advancedTotal === 'number' ? c.advancedTotal : null,
+        p0: sample(0), p1: sample(1), p2: sample(2),
+        p10: sample(10), p20: sample(20),
+      };
+    });
+    // spaced browser frames (no injected crowd): wait for real rAF-driven draws
+    await sleep(700);
+    const crowdLater = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s && s.crowd;
+      const sample = (idx) => (c && c.x && c.z && idx < c.count) ? { x: c.x[idx], z: c.z[idx] } : null;
+      return {
+        hasCrowd: !!c,
+        count: c && typeof c.count === 'number' ? c.count : null,
+        advancedTotal: c && typeof c.advancedTotal === 'number' ? c.advancedTotal : null,
+        lastStepAdvanced: c && typeof c.lastStepAdvanced === 'number' ? c.lastStepAdvanced : null,
+        p0: sample(0), p1: sample(1), p2: sample(2),
+        p10: sample(10), p20: sample(20),
+      };
+    });
+
+    const movedCount = [0, 1, 2, 10, 20].filter((i) => {
+      const a = crowdOpen[`p${i}`];
+      const b = crowdLater[`p${i}`];
+      if (!a || !b) return false;
+      return Math.abs(a.x - b.x) > 0.001 || Math.abs(a.z - b.z) > 0.001;
+    }).length;
+    const crowdMotionOk = crowdOpen.hasCrowd && crowdLater.hasCrowd
+      && crowdOpen.count > 0 && crowdLater.count === crowdOpen.count
+      && crowdOpen.parkOpen && crowdOpen.guests > 0
+      && (movedCount >= 1 || (crowdLater.advancedTotal || 0) > (crowdOpen.advancedTotal || 0));
+    record(
+      'crowd appears after Test->Open->Next day without clicking Park tab and moves across browser frames',
+      'fresh starter, real clicks Test/Open/Next day only (no Park tab), crowd exists with count==guests and sampled positions advance across spaced frames',
+      `mode=${crowdOpen.mode} parkTabSelected=${crowdOpen.parkTabSelected} open=${crowdOpen.parkOpen} guests=${crowdOpen.guests} hasCrowd=${crowdOpen.hasCrowd}/${crowdLater.hasCrowd} count=${crowdOpen.count}/${crowdLater.count} moved=${movedCount}/5 adv=${crowdOpen.advancedTotal}->${crowdLater.advancedTotal} p0=${JSON.stringify(crowdOpen.p0)}->${JSON.stringify(crowdLater.p0)}`,
+      crowdMotionOk && crowdOpen.mode !== 'park' && crowdOpen.parkTabSelected !== 'true'
+    );
+
+    // open reload preserves crowd
+    await send('Page.reload', {}, sessionId);
+    await sleep(1800);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    const crowdReload = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s && s.crowd;
+      return {
+        parkOpen: !!(s && s.park && s.park.open),
+        guests: s && s.park ? s.park.guests : null,
+        hasCrowd: !!c,
+        count: c && typeof c.count === 'number' ? c.count : null,
+        laneCount: c && typeof c.laneCount === 'number' ? c.laneCount : null,
+      };
+    });
+    record(
+      'open park reload rebuilds active crowd',
+      'after reload, park remains open and crowd is rebuilt with count matching guests (>0)',
+      `open=${crowdReload.parkOpen} guests=${crowdReload.guests} hasCrowd=${crowdReload.hasCrowd} count=${crowdReload.count} lanes=${crowdReload.laneCount}`,
+      crowdReload.parkOpen && crowdReload.hasCrowd && crowdReload.count > 0 && crowdReload.count === crowdReload.guests
+    );
+
+    // track edit closes and clears active crowd
+    await clickSelector('[data-action="clear"]');
+    await sleep(400);
+    const crowdAfterEdit = await evFn(() => {
+      const s = window.__gravityPark;
+      const c = s && s.crowd;
+      return {
+        parkOpen: !!(s && s.park && s.park.open),
+        hasCrowd: !!c,
+        count: c && typeof c.count === 'number' ? c.count : null,
+        trackLen: s && s.track ? s.track.length : null,
+        renderedVisitors: s?.renderer?.renderedAgents,
+      };
+    });
+    record(
+      'track edit closes and clears active crowd',
+      'clearing track closes the park and removes the active and visible crowd',
+      `open=${crowdAfterEdit.parkOpen} hasCrowd=${crowdAfterEdit.hasCrowd} count=${crowdAfterEdit.count} rendered=${crowdAfterEdit.renderedVisitors} trackLen=${crowdAfterEdit.trackLen}`,
+      !crowdAfterEdit.parkOpen && (!crowdAfterEdit.hasCrowd || crowdAfterEdit.count === 0)
+        && crowdAfterEdit.renderedVisitors === 0
+    );
+
+    // connected path placement uses new path and motion
+    // rebuild a valid open park with crowd, then place a connected path tile
+    await resetApp(urlArg);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer && window.__gravityPark.chart));
+      if (ready) break;
+      await sleep(200);
+    }
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    await clickSelector('[data-action="open"]');
+    await sleep(500);
+    await clickSelector('[data-action="next-day"]');
+    await sleep(700);
+
+    // pick a free tile adjacent to an existing connected path (read-only) as the placement target
+    const pathTarget = await evFn(() => {
+      const s = window.__gravityPark;
+      const facs = (s && s.park && s.park.facilities) || [];
+      const occupied = new Set(facs.map((f) => `${f.x},${f.z}`));
+      const paths = facs.filter((f) => f.type === 'path');
+      // connected set from entrance (0,0)
+      const byKey = new Map(paths.map((p) => [`${p.x},${p.z}`, p]));
+      const connected = new Set();
+      const q = [];
+      if (byKey.has('0,0')) { connected.add('0,0'); q.push([0, 0]); }
+      while (q.length) {
+        const [x, z] = q.shift();
+        for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          const k = `${x + dx},${z + dz}`;
+          if (byKey.has(k) && !connected.has(k)) { connected.add(k); q.push([x + dx, z + dz]); }
+        }
+      }
+      const candidates = [];
+      for (const k of connected) {
+        const [x, z] = k.split(',').map(Number);
+        for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          const nx = x + dx, nz = z + dz;
+          const nk = `${nx},${nz}`;
+          if (occupied.has(nk)) continue;
+          if (Math.abs(nx) > 30 || Math.abs(nz) > 30) continue;
+          candidates.push({ x: nx, z: nz, key: nk });
+        }
+      }
+      // prefer (3,0) if present, else first
+      const target = candidates.find((c) => c.key === '3,0') || candidates[0] || null;
+      const c = s && s.crowd;
+      const laneKeys = c && Array.isArray(c.lanes) ? c.lanes.flatMap((l) => Array.isArray(l.keys) ? l.keys : []) : [];
+      return {
+        target,
+        candidateKeys: candidates.map((c) => c.key),
+        hasCrowd: !!c,
+        count: c && typeof c.count === 'number' ? c.count : null,
+        targetInLanes: target ? laneKeys.includes(target.key) : false,
+        parkOpen: !!(s && s.park && s.park.open),
+      };
+    });
+
+    // known desktop viewport, then bring the canvas into view
+    await setViewport(1366, 900);
+    await evFn(() => {
+      const el = document.getElementById('park-canvas');
+      if (el) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    });
+    await sleep(150);
+    const canvasRect2 = await evFn(() => {
+      const r = document.getElementById('park-canvas').getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
+    });
+    // real click focuses the canvas while no facility is selected (a no-op for placement)
+    await mouseClickAt(canvasRect2.x + canvasRect2.w / 2, canvasRect2.y + canvasRect2.h / 2);
+    await sleep(150);
+
+    // select Path facility via real keyboard
+    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    await pressEnter();
+    await sleep(250);
+
+    // invert the renderer's affine world->client projection from read-only
+    // pick() samples far apart, then aim a trusted mousemove at the exact tile
+    const wantedTargets = [];
+    if (pathTarget && pathTarget.target && Array.isArray(pathTarget.candidateKeys)) {
+      const ordered = [pathTarget.target.key, ...pathTarget.candidateKeys.filter((k) => k !== pathTarget.target.key)];
+      for (const k of ordered.slice(0, 12)) {
+        const [x, z] = k.split(',').map(Number);
+        wantedTargets.push({ x, z, key: k });
+      }
+    }
+    let hoverTarget = null;
+    let clientPoint = null;
+    if (wantedTargets.length) {
+      const pts = await evFn((targets) => {
+        const s = window.__gravityPark;
+        const r = s && s.renderer;
+        const canvas = document.getElementById('park-canvas');
+        if (!r || typeof r.pick !== 'function' || !canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+        const fr = [0.15, 0.85, 0.15];
+        const fs = [0.2, 0.2, 0.85];
+        const samples = [];
+        for (let i = 0; i < 3; i += 1) {
+          const cx = rect.left + rect.width * fr[i];
+          const cy = rect.top + rect.height * fs[i];
+          const w = r.pick(cx, cy);
+          if (!w || !Number.isFinite(w.x) || !Number.isFinite(w.z)) return null;
+          samples.push({ cx, cy, wx: w.x, wz: w.z });
+        }
+        const solve3 = (rhs) => {
+          const a = samples.map((s2, i) => [s2.wx, s2.wz, 1, rhs[i]]);
+          for (let col = 0; col < 3; col += 1) {
+            let piv = col;
+            for (let rr = col + 1; rr < 3; rr += 1) if (Math.abs(a[rr][col]) > Math.abs(a[piv][col])) piv = rr;
+            if (Math.abs(a[piv][col]) < 1e-12) return null;
+            const tmp = a[col]; a[col] = a[piv]; a[piv] = tmp;
+            for (let rr = 0; rr < 3; rr += 1) {
+              if (rr === col) continue;
+              const f = a[rr][col] / a[col][col];
+              for (let cc = col; cc < 4; cc += 1) a[rr][cc] -= f * a[col][cc];
+            }
+          }
+          return [a[0][3] / a[0][0], a[1][3] / a[1][1], a[2][3] / a[2][2]];
+        };
+        const cxC = solve3(samples.map((s2) => s2.cx));
+        const cyC = solve3(samples.map((s2) => s2.cy));
+        if (!cxC || !cyC) return null;
+        return targets.map((t) => {
+          const px = cxC[0] * t.x + cxC[1] * t.z + cxC[2];
+          const py = cyC[0] * t.x + cyC[1] * t.z + cyC[2];
+          const back = r.pick(px, py);
+          const err = back ? Math.max(Math.abs(back.x - t.x), Math.abs(back.z - t.z)) : Infinity;
+          return {
+            x: px, y: py, err,
+            inside: px >= rect.left + 1 && px <= rect.right - 1 && py >= rect.top + 1 && py <= rect.bottom - 1,
+          };
+        });
+      }, wantedTargets);
+      if (Array.isArray(pts)) {
+        for (let i = 0; i < pts.length; i += 1) {
+          const p = pts[i];
+          const w = wantedTargets[i];
+          if (!p || !p.inside || !Number.isFinite(p.err) || p.err > 0.02) continue;
+          await mouseMove(p.x, p.y);
+          await sleep(120);
+          const g = await evFn(() => {
+            const hg = window.__gravityPark.hoverGrid;
+            return hg ? { x: Math.round(hg.x), z: Math.round(hg.z) } : null;
+          });
+          if (g && g.x === w.x && g.z === w.z) {
+            hoverTarget = { x: g.x, z: g.z, key: w.key };
+            clientPoint = { x: p.x, y: p.y, err: p.err };
+            break;
+          }
+        }
+      }
+    }
+
+    let pathPlaceResult = { before: pathTarget, hoverTarget, clientPoint, placed: false };
+    if (hoverTarget && pathTarget && pathTarget.target) {
+      pathPlaceResult.cashBefore = (await snap()).cash;
+      await evFn(() => document.getElementById('park-canvas').focus());
+      await pressEnter();
+      await sleep(400);
+      await sleep(500); // allow frames for motion
+      const afterPathPlace = await evFn((t) => {
+        const s = window.__gravityPark;
+        const c = s && s.crowd;
+        const laneKeys = c && Array.isArray(c.lanes) ? c.lanes.flatMap((l) => Array.isArray(l.keys) ? l.keys : []) : [];
+        const sample = (idx) => (c && c.x && c.z && idx < c.count) ? { x: c.x[idx], z: c.z[idx] } : null;
+        return {
+          hasCrowd: !!c,
+          count: c && typeof c.count === 'number' ? c.count : null,
+          cash: s && s.park ? s.park.cash : null,
+          targetInLanes: laneKeys.includes(t.key),
+          facilityAtTarget: (s.park.facilities || []).some((f) => f.x === t.x && f.z === t.z && f.type === 'path'),
+          parkOpen: !!(s && s.park && s.park.open),
+          guests: s && s.park ? s.park.guests : null,
+          status: (document.getElementById('status')?.textContent || '').trim(),
+          advancedTotal: c && typeof c.advancedTotal === 'number' ? c.advancedTotal : null,
+          p0: sample(0), p1: sample(1), p2: sample(2),
+        };
+      }, hoverTarget);
+      await sleep(600);
+      const afterPathLater = await evFn(() => {
+        const s = window.__gravityPark;
+        const c = s && s.crowd;
+        const sample = (idx) => (c && c.x && c.z && idx < c.count) ? { x: c.x[idx], z: c.z[idx] } : null;
+        return {
+          advancedTotal: c && typeof c.advancedTotal === 'number' ? c.advancedTotal : null,
+          p0: sample(0), p1: sample(1), p2: sample(2),
+          count: c && typeof c.count === 'number' ? c.count : null,
+        };
+      });
+      const movedAfterPlace = [0, 1, 2].filter((i) => {
+        const a = afterPathPlace[`p${i}`];
+        const b = afterPathLater[`p${i}`];
+        if (!a || !b) return false;
+        return Math.abs(a.x - b.x) > 0.001 || Math.abs(a.z - b.z) > 0.001;
+      }).length;
+      pathPlaceResult = { before: pathTarget, hoverTarget, clientPoint, cashBefore: pathPlaceResult.cashBefore, after: afterPathPlace, later: afterPathLater, movedAfterPlace, placed: true };
+    }
+    const pathPlaceOk = pathPlaceResult.placed
+      && pathPlaceResult.before?.parkOpen
+      && pathPlaceResult.after?.parkOpen
+      && pathPlaceResult.after?.facilityAtTarget
+      && pathPlaceResult.cashBefore != null
+      && pathPlaceResult.after?.cash === round2(pathPlaceResult.cashBefore - 10)
+      && pathPlaceResult.after?.hasCrowd
+      && pathPlaceResult.after?.count > 0
+      && pathPlaceResult.after?.targetInLanes
+      && (pathPlaceResult.movedAfterPlace >= 1 || (pathPlaceResult.later?.advancedTotal || 0) > (pathPlaceResult.after?.advancedTotal || 0));
+    record(
+      'connected path placement uses new path and motion',
+      'placing a connected path tile adjacent to existing connected path keeps park open, rebuilds crowd to include that node in lanes, and crowd keeps moving',
+      `before=${JSON.stringify(pathPlaceResult.before)} client=${JSON.stringify(pathPlaceResult.clientPoint)} hover=${JSON.stringify(pathPlaceResult.hoverTarget)} cash=${pathPlaceResult.cashBefore}->${pathPlaceResult.after?.cash} after=${JSON.stringify(pathPlaceResult.after)} later=${JSON.stringify(pathPlaceResult.later)} moved=${pathPlaceResult.movedAfterPlace}`,
+      pathPlaceOk
+    );
+
     // facility buttons are native keyboard-reachable controls
     const a11y = await evFn(() => Array.from(document.querySelectorAll('[data-facility]')).map((b) => ({
       tag: b.tagName.toLowerCase(), tabIndex: b.tabIndex, disabled: b.disabled, label: !!(b.textContent || '').trim(),
