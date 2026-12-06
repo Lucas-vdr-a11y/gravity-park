@@ -26,6 +26,7 @@ Gravity Park is a zero-dependency browser theme-park game: design a roller coast
 - Defaults: mass `1000 kg`, rolling resistance `0.005`, drag `0.0005`, starting speed `0 m/s`, with tuned station/lift/launch/brake targets and `85%` propulsion efficiency (`ride()` accepts option overrides).
 - Forces: `forces(sample, speed)` reports point-sample vertical/lateral G (`longitudinalG = 0` there); `ride()` computes longitudinal G from actual tangent acceleration. Track geometry is sampled in metres with cumulative pitch/heading/bank.
 - Powered and controlled segments: the station targets 3 m/s and the lift targets 5 m/s. A launch accelerates toward 21 m/s at up to 0.8 G of propulsion before coasting. Brakes target 2.5 m/s with a default deceleration limit of 15 m/s².
+- **Grid costs.** Dispatched rides use €0.35 per kWh. A day with dispatches includes 60 kW of modeled traction capacity, then charges €0.10 per additional kW once for the day. The finance note shows the capacity portion of the energy bill. [Launch finances](docs/screenshots/electric-capacity-park.png) · [Mobile finances](docs/screenshots/mobile-electric-capacity.png).
 - Ratings and telemetry: duration, max speed, min/max vertical G, max lateral G, airtime, energy use (kWh), excitement, intensity, and nausea. The chart plots vertical/lateral G with a 1G baseline and supports scrubbing.
 
 The simulation is a deterministic 2D/track-sample model for gameplay, not a full engineering or safety certification tool.
