@@ -165,7 +165,7 @@ function isInsideGrid(x, z) {
   return Math.abs(x) <= GRID_LIMIT && Math.abs(z) <= GRID_LIMIT;
 }
 
-function connectedPathSet(facilities) {
+export function connectedPathSet(facilities) {
   const paths = new Set();
   for (const f of facilities) {
     if (f.type === 'path') paths.add(key(f.x, f.z));

@@ -1,6 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack } from './track.js';
 import { ride } from './physics.js';
-import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress } from './park.js';
+import { FACILITIES, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet } from './park.js';
+import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
 import { createChart } from './chart.js';
@@ -30,6 +31,8 @@ const state = {
   hoverGrid: { x: 0, z: 0 },
   renderer: null,
   chart: null,
+  crowd: null,
+  crowdAnimTimer: null,
   canvas: null,
   telemetryCanvas: null,
   testedTrackKey: null,
@@ -59,6 +62,68 @@ const ui = {
 
 function cloneTrack(track) {
   return track.slice();
+}
+
+function rebuildCrowd() {
+  if (!state.park || !state.park.open || !(state.park.guests > 0)) {
+    state.crowd = null;
+    stopCrowdRaf();
+    return;
+  }
+  try {
+    state.crowd = createCrowd({
+      count: state.park.guests,
+      connectedPaths: connectedPathSet(state.park.facilities),
+      facilities: state.park.facilities,
+      seed: state.park.day,
+    });
+  } catch {
+    state.crowd = null;
+    stopCrowdRaf();
+  }
+}
+
+function prefersReducedMotion() {
+  try {
+    return !!(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch {
+    return false;
+  }
+}
+
+function crowdMotionAllowed() {
+  if (prefersReducedMotion()) return false;
+  return document.visibilityState === 'visible';
+}
+
+function crowdRafActive() {
+  return !state.animating && state.park?.open && state.crowd?.count > 0 && crowdMotionAllowed();
+}
+
+function startCrowdRaf() {
+  if (state.crowdAnimTimer) return;
+  if (!crowdRafActive()) return;
+  const step = () => {
+    if (!crowdRafActive()) {
+      state.crowdAnimTimer = null;
+      return;
+    }
+    renderScene(true);
+    state.crowdAnimTimer = requestAnimationFrame(step);
+  };
+  state.crowdAnimTimer = requestAnimationFrame(step);
+}
+
+function stopCrowdRaf() {
+  if (state.crowdAnimTimer) {
+    cancelAnimationFrame(state.crowdAnimTimer);
+    state.crowdAnimTimer = null;
+  }
+}
+
+function syncCrowdRaf() {
+  if (crowdRafActive()) startCrowdRaf();
+  else stopCrowdRaf();
 }
 
 function trackKey(track = state.track) {
@@ -148,12 +213,15 @@ function applyConstructionDelta(delta) {
 }
 
 function closeParkForEdit() {
-  if (!state.park.open) return;
-  state.park = {
-    ...state.park,
-    open: false,
-    message: 'Park closed because the track design changed.',
-  };
+  if (state.park.open) {
+    state.park = {
+      ...state.park,
+      open: false,
+      message: 'Park closed because the track design changed.',
+    };
+  }
+  state.crowd = null;
+  stopCrowdRaf();
 }
 
 function invalidateRide() {
@@ -346,6 +414,8 @@ function runTest() {
       open: false,
       message: 'Park closed because the latest test did not complete.',
     };
+    state.crowd = null;
+    stopCrowdRaf();
   }
   state.sharedImport = false;
   setWorkspaceMode('test', { render: false });
@@ -380,6 +450,8 @@ function recoverTestedRide() {
       open: false,
       message: 'Park closed because the restored test did not complete.',
     };
+    state.crowd = null;
+    stopCrowdRaf();
   }
 }
 
@@ -390,6 +462,7 @@ function stopAnim(render = false) {
     state.animTimer = null;
   }
   if (render) renderAll();
+  syncCrowdRaf();
 }
 
 function sampleIndexAtTime(samples, time) {
@@ -437,7 +510,9 @@ function startAnim() {
     }
     state.animTimer = requestAnimationFrame(step);
   };
+  state.animating = true;
   state.animTimer = requestAnimationFrame(step);
+  syncCrowdRaf();
   renderAll();
 }
 
@@ -474,7 +549,9 @@ function operateRide() {
   const res = operate(state.park, summary);
   if (res) state.park = res;
   if (res?.message) status(res.message);
+  rebuildCrowd();
   renderAll();
+  syncCrowdRaf();
   autosave();
 }
 
@@ -483,10 +560,29 @@ function placeFacilityAt(x, z) {
     status('Choose a facility first.');
     return;
   }
+  const oldPark = state.park;
+  const oldPaths = connectedPathSet(oldPark.facilities);
   const res = placeFacility(state.park, state.facilityType, x, z);
   if (res) state.park = res;
   if (res?.message) status(res.message);
+  const added = Array.isArray(state.park.facilities) && Array.isArray(oldPark.facilities) && state.park.facilities.length > oldPark.facilities.length;
+  if (added) {
+    const newPaths = connectedPathSet(state.park.facilities);
+    let pathsChanged = newPaths.size !== oldPaths.size;
+    if (!pathsChanged) {
+      for (const node of newPaths) {
+        if (!oldPaths.has(node)) { pathsChanged = true; break; }
+      }
+    }
+    if (state.park.open && state.park.guests > 0) {
+      if (pathsChanged || !state.crowd) rebuildCrowd();
+    } else {
+      state.crowd = null;
+      stopCrowdRaf();
+    }
+  }
   renderAll();
+  syncCrowdRaf();
   autosave();
 }
 
@@ -509,7 +605,9 @@ function doAdvanceDay() {
   const res = advanceDay(state.park, testedSummary());
   if (res) state.park = res;
   if (res?.message) status(res.message);
+  rebuildCrowd();
   renderAll();
+  syncCrowdRaf();
   autosave();
 }
 
@@ -521,6 +619,7 @@ function setWorkspaceMode(mode, options = {}) {
     button.setAttribute('aria-selected', button.dataset.tab === mode ? 'true' : 'false');
   });
   if (options.render !== false) renderAll();
+  syncCrowdRaf();
 }
 
 function status(message) {
@@ -908,6 +1007,8 @@ function renderScene(force) {
     park: state.park,
     mode: state.mode,
     selected: state.selectedPartIndex,
+    crowd: state.crowd,
+    stepCrowd: crowdMotionAllowed(),
   });
 }
 
@@ -1213,9 +1314,25 @@ function init() {
   resetHistory();
   wireControls();
   recoverTestedRide();
+  rebuildCrowd();
   setWorkspaceMode(state.mode, { render: false });
   renderAll();
   setupViewModules();
+  syncCrowdRaf();
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => syncCrowdRaf());
+  }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    try {
+      const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const handleReducedMotionChange = () => syncCrowdRaf();
+      if (typeof reducedMotionQuery.addEventListener === 'function') {
+        reducedMotionQuery.addEventListener('change', handleReducedMotionChange);
+      } else if (typeof reducedMotionQuery.addListener === 'function') {
+        reducedMotionQuery.addListener(handleReducedMotionChange);
+      }
+    } catch {}
+  }
 
 }
 
