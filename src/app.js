@@ -452,6 +452,7 @@ function auditTrackSamples(samples) {
     parts,
     reason: `${detail} Adjust nearby pieces before opening.`,
     detail,
+    closest: audit.closest,
   };
 }
 
@@ -1171,8 +1172,9 @@ function renderScene(force) {
   const placing = placementActive();
   const tile = cursorTile();
   const tileState = placing ? tileStatusAt(tile.x, tile.z) : '';
+  const designKey = trackKey();
   const key = [
-    trackKey(),
+    designKey,
     state.rideVersion,
     state.progress ?? 'none',
     state.mode,
@@ -1192,6 +1194,7 @@ function renderScene(force) {
     crowd: state.crowd,
     stepCrowd: crowdMotionAllowed(),
     placement: placing ? { x: tile.x, z: tile.z, occupied: tileState === 'occupied' } : null,
+    conflict: state.testedTrackKey === designKey ? state.clearanceAudit?.closest : null,
   });
 }
 

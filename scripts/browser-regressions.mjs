@@ -1600,6 +1600,10 @@ async function main() {
     await sleep(900);
     const safeClearance = await snap();
     const safeReadout = await evFn(() => (document.getElementById('route-readout')?.textContent || '').trim());
+    const safeMarker = await evFn(() => {
+      const audit = window.__gravityPark?.clearanceAudit;
+      return { ok: audit?.ok === true, hasClosest: !!audit?.closest };
+    });
     const safeOpenCashBefore = safeClearance.cash;
     await clickSelector('[data-action="open"]');
     await sleep(300);
@@ -1607,11 +1611,12 @@ async function main() {
     record(
       'safe catalog route clears rail proximity and can open',
       'a real catalog route with no rail-proximity conflict tests, keeps telemetry, and opens after the normal preview settlement',
-      `track=${JSON.stringify(safeClearance.track)} rideStatus=${safeClearance.rideStatus} samples=${safeClearance.rideSamples} metrics=${safeClearance.metricsPopulated}/10 open=${safeOpened.open} cash=${safeOpenCashBefore}->${safeOpened.cash} readout="${safeReadout}" status="${safeOpened.statusText}"`,
+      `track=${JSON.stringify(safeClearance.track)} rideStatus=${safeClearance.rideStatus} samples=${safeClearance.rideSamples} metrics=${safeClearance.metricsPopulated}/10 open=${safeOpened.open} cash=${safeOpenCashBefore}->${safeOpened.cash} readout="${safeReadout}" status="${safeOpened.statusText}" marker=${JSON.stringify(safeMarker)}`,
       safeClearance.track.join() === safeRouteIds.join() &&
         safeClearance.rideStatus === 'complete' && safeClearance.rideSamples > 10 && safeClearance.metricsPopulated === 10 &&
         !/clearance conflict/i.test(safeClearance.statusText) && !/clearance conflict/i.test(safeReadout) &&
-        safeOpened.open === true && !safeOpened.sharedImport
+        safeOpened.open === true && !safeOpened.sharedImport &&
+        safeMarker.ok === true && safeMarker.hasClosest === false
     );
 
     await resetApp(urlArg);
@@ -1627,6 +1632,54 @@ async function main() {
     const clearanceChart = await evFn(() => {
       const caption = document.getElementById('chart-caption');
       return { caption: caption?.textContent || '', detail: caption?.title || '' };
+    });
+    const conflictMarker = await evFn(() => {
+      const gp = window.__gravityPark;
+      const audit = gp?.clearanceAudit;
+      const closest = audit?.closest;
+      const renderer = gp?.renderer;
+      const canvas = document.getElementById('park-canvas');
+      if (!closest?.pointA || !closest?.pointB || !renderer || !canvas) {
+        return { present: false, reason: 'missing-state' };
+      }
+      // Midpoint of the actual 3-D closest points (same point the renderer marks).
+      const mid = {
+        x: (closest.pointA.x + closest.pointB.x) / 2,
+        y: (closest.pointA.y + closest.pointB.y) / 2,
+        z: (closest.pointA.z + closest.pointB.z) / 2,
+      };
+      const projected = renderer.projectWorld(mid.x, mid.z, mid.y);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx || !Number.isFinite(projected.px) || !Number.isFinite(projected.py)) {
+        return { present: false, reason: 'missing-projection' };
+      }
+      const cx = Math.round(projected.px);
+      const cy = Math.round(projected.py);
+      const r = 18;
+      const x0 = Math.max(0, cx - r);
+      const y0 = Math.max(0, cy - r);
+      const x1 = Math.min(canvas.width, cx + r + 1);
+      const y1 = Math.min(canvas.height, cy + r + 1);
+      const data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      let redHits = 0;
+      let paperHits = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const R = data[i], G = data[i + 1], B = data[i + 2], A = data[i + 3];
+        if (A < 180) continue;
+        // Count the marker's dark rust fill, distinct from the vermilion rail.
+        if (Math.abs(R - 178) <= 3 && Math.abs(G - 73) <= 3 && Math.abs(B - 43) <= 3) redHits++;
+        if (R > 225 && G > 220 && B > 200) paperHits++;
+      }
+      return {
+        present: redHits >= 8 && paperHits >= 4,
+        redHits,
+        paperHits,
+        cx,
+        cy,
+        partA: closest.a?.partIndex ?? null,
+        partB: closest.b?.partIndex ?? null,
+        distance: closest.distance,
+      };
     });
     const conflictCashBeforeOpen = conflictTested.cash;
     await clickSelector('[data-action="open"]');
@@ -1645,6 +1698,16 @@ async function main() {
         /clearance warning/i.test(clearanceChart.caption) && /#3/.test(clearanceChart.detail) &&
         conflictOpen.open === false && conflictOpen.cash === conflictCashBeforeOpen &&
         conflictSave?.track?.join() !== conflictRouteIds.join()
+    );
+
+    record(
+      'conflicting route shows a map marker at the actual closest encounter',
+      'the conflicting tested route renders one compact conflict marker at the projected midpoint of the actual 3-D closest rail points; the safe route exposes no conflict marker data',
+      `conflict=${JSON.stringify(conflictMarker)} safeAuditOk=${safeClearance.rideStatus === 'complete' && !/clearance conflict/i.test(safeClearance.statusText)}`,
+      conflictMarker.present === true &&
+        conflictMarker.redHits >= 8 && conflictMarker.paperHits >= 4 &&
+        Number.isInteger(conflictMarker.partA) && Number.isInteger(conflictMarker.partB) &&
+        conflictMarker.distance < 0.01
     );
 
     // --- keyboard facility placement at a real coordinate ---
