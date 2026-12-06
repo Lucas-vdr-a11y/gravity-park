@@ -35,9 +35,9 @@ import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REQUIRED_RUNTIME_FILES as RUNTIME_FILES } from './runtime-files.mjs';
+import { describeServedRoot, inspectRelease } from './release-runtime.mjs';
 
 const ROOT = process.cwd();
-const PROFILE = path.join(ROOT, '.night', 'chrome-profile-regressions');
 const SHOTS = path.join(ROOT, '.night');
 const args = process.argv.slice(2);
 
@@ -51,6 +51,9 @@ function argValue(name) {
 const hasFlag = (name) => args.includes(name);
 
 const REFERENCE_PACK = hasFlag('--reference-pack');
+const RELEASE_CACHE = hasFlag('--release-cache');
+const RELEASE_CACHE_KEEP = hasFlag('--release-cache-keep');
+const PROFILE = path.join(ROOT, '.night', RELEASE_CACHE ? 'chrome-profile-release-cache' : 'chrome-profile-regressions');
 const REFERENCE_OUT = path.resolve(ROOT, argValue('--reference-out') || '.night/reference-pack');
 const CANDIDATE_OUT = argValue('--candidate-out') ? path.resolve(ROOT, argValue('--candidate-out')) : null;
 const STATIC_DIR = argValue('--static-dir') ? path.resolve(ROOT, argValue('--static-dir')) : null;
@@ -125,16 +128,18 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8', '.map': 'application/json; charset=utf-8',
 };
 
-function createStaticServer(rootDir, preferredPort = 0) {
-  const root = path.resolve(rootDir);
-  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
-    throw new Error(`static root does not exist or is not a directory: ${root}`);
+function createStaticServer(rootDir, preferredPort = 0, cacheControl = () => 'no-store') {
+  const rootRef = typeof rootDir === 'function' ? rootDir : () => rootDir;
+  const initialRoot = path.resolve(rootRef());
+  if (!fs.existsSync(initialRoot) || !fs.statSync(initialRoot).isDirectory()) {
+    throw new Error(`static root does not exist or is not a directory: ${initialRoot}`);
   }
   const server = http.createServer((req, res) => {
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' }); res.end('method not allowed'); return;
       }
+      const root = path.resolve(rootRef());
       const requestUrl = new URL(req.url || '/', 'http://127.0.0.1');
       let pathname;
       try { pathname = decodeURIComponent(requestUrl.pathname); } catch { pathname = requestUrl.pathname; }
@@ -152,7 +157,7 @@ function createStaticServer(rootDir, preferredPort = 0) {
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('not found'); return;
       }
       const body = fs.readFileSync(filePath);
-      res.writeHead(200, { 'content-type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream', 'content-length': body.length, 'cache-control': 'no-store' });
+      res.writeHead(200, { 'content-type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream', 'content-length': body.length, 'cache-control': cacheControl(pathname) });
       if (req.method === 'HEAD') res.end(); else res.end(body);
     } catch (err) {
       res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }); res.end(String(err?.message || err));
@@ -169,19 +174,14 @@ function createStaticServer(rootDir, preferredPort = 0) {
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
-function hashRuntimeTree(baseDir) {
-  const files = [];
-  for (const rel of RUNTIME_FILES) {
-    const abs = path.join(baseDir, rel);
-    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-      files.push({ path: rel, missing: true, bytes: null, sha256: null });
-      continue;
-    }
-    const buf = fs.readFileSync(abs);
-    files.push({ path: rel, missing: false, bytes: buf.length, sha256: sha256(buf) });
+function inspectServedRelease() {
+  if (!STATIC_DIR) {
+    return {
+      ok: false, digest: null, indexSha256: null, activeFiles: [], retainedDigests: [], totalBytes: 0,
+      errors: ['--static-dir is required (serve the built dist)'],
+    };
   }
-  const treeSha256 = sha256(Buffer.from(files.map((f) => `${f.path}\t${f.sha256 || 'MISSING'}\t${f.bytes ?? ''}`).join('\n')));
-  return { dir: baseDir, files, treeSha256, missing: files.filter((f) => f.missing).map((f) => f.path) };
+  return inspectRelease({ distRoot: STATIC_DIR, sourceRoot: ROOT });
 }
 
 function writeManifestAtomic(manifestPath, manifest) {
@@ -201,6 +201,9 @@ function record(name, expected, actual, ok, detail = '') {
 }
 
 async function main() {
+  // The release-cache check needs an isolated, initially cold profile so the
+  // A warm-up proof is real; it is never cleared between A and B.
+  if (RELEASE_CACHE) fs.rmSync(PROFILE, { recursive: true, force: true });
   fs.mkdirSync(PROFILE, { recursive: true });
   fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -211,9 +214,18 @@ async function main() {
     // Also pre-write a red pending manifest so an old green manifest cannot survive.
     const outDir = REFERENCE_OUT;
     const manifestPath = path.join(outDir, 'manifest.json');
-    const servedDist = STATIC_DIR ? hashRuntimeTree(STATIC_DIR) : { dir: null, files: [], treeSha256: null, missing: RUNTIME_FILES.slice() };
-    const sourceRuntime = hashRuntimeTree(ROOT);
-    const distMatchesSource = !!STATIC_DIR && servedDist.treeSha256 === sourceRuntime.treeSha256 && servedDist.missing.length === 0 && sourceRuntime.missing.length === 0;
+    const release = inspectServedRelease();
+    const servedDist = {
+      dir: STATIC_DIR,
+      digest: release.digest,
+      indexSha256: release.indexSha256,
+      files: release.activeFiles,
+      retainedDigests: release.retainedDigests,
+      totalBytes: release.totalBytes,
+      errors: release.errors,
+    };
+    const sourceRuntime = describeServedRoot(ROOT);
+    const distMatchesSource = release.ok;
     const pending = {
       schema: 1,
       kind: 'gravity-park-reference-pack',
@@ -261,7 +273,7 @@ async function main() {
     if (!distMatchesSource) {
       pending.status = 'failed';
       pending.finishedAt = new Date().toISOString();
-      pending.errors.push({ message: `served dist does not match current source/runtime (served treeSha256=${servedDist.treeSha256} source treeSha256=${sourceRuntime.treeSha256} servedMissing=${JSON.stringify(servedDist.missing)} sourceMissing=${JSON.stringify(sourceRuntime.missing)})` });
+      pending.errors.push({ message: `served dist does not match current source/runtime (served digest=${servedDist.digest} source kind=${sourceRuntime.kind} source digest=${sourceRuntime.digest}; ${release.errors.join('; ')})` });
       writeManifestAtomic(manifestPath, pending);
       console.error(`[browser-regressions] ${pending.errors[0].message}`);
       process.exit(1);
@@ -273,7 +285,7 @@ async function main() {
     staticServer = served.server;
     urlArg = `${served.url}/`;
     log('serving static dir', STATIC_DIR, 'at', urlArg);
-  } else {
+  } else if (!RELEASE_CACHE) {
     if (!(await waitForServer(urlArg, 2000))) {
       log('starting dev server on', new URL(urlArg).port || '5173');
       const port = new URL(urlArg).port || '5173';
@@ -393,6 +405,179 @@ async function main() {
     await evFn(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} });
     await navigate(url);
     await sleep(600);
+  }
+
+  // ---- two-build cached same-origin release check ----
+  // Reproduces the Pages failure mode: a fresh index is served while the
+  // previously cached CSS/JS graph is still fresh under max-age=600. With one
+  // shared directory version the new index must name new asset URLs; with
+  // per-file or unversioned names the browser keeps the old dependency.
+  async function runReleaseCacheCheck() {
+    const fixtures = path.join(SHOTS, 'release-cache');
+    fs.rmSync(fixtures, { recursive: true, force: true });
+    fs.mkdirSync(fixtures, { recursive: true });
+
+    const copySource = (dest) => {
+      for (const rel of RUNTIME_FILES) {
+        const target = path.join(dest, rel);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(path.join(ROOT, rel), target);
+      }
+    };
+    const sourceA = path.join(fixtures, 'source-a');
+    const sourceB = path.join(fixtures, 'source-b');
+    copySource(sourceA);
+    copySource(sourceB);
+    // Only a dependency changes; app.js stays byte-identical between builds.
+    fs.appendFileSync(path.join(sourceA, 'src', 'physics.js'), "\nglobalThis.__releaseCacheMarker = 'A';\n");
+    fs.appendFileSync(path.join(sourceB, 'src', 'physics.js'), "\nglobalThis.__releaseCacheMarker = 'B';\n");
+
+    for (const source of [sourceA, sourceB]) {
+      const built = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'build.mjs')], { cwd: source, encoding: 'utf8' });
+      if (built.status !== 0) {
+        record('release fixture build', 'build succeeds', (built.stderr || built.stdout || `exit ${built.status}`).trim(), false);
+        return;
+      }
+    }
+    const distA = path.join(sourceA, 'dist');
+    const distB = path.join(sourceB, 'dist');
+    const indexA = fs.readFileSync(path.join(distA, 'index.html'), 'utf8');
+    const indexB = fs.readFileSync(path.join(distB, 'index.html'), 'utf8');
+
+    const refsFor = (index) => [...index.matchAll(/(?:href|src)="([^"]+)"/g)]
+      .map((match) => match[1])
+      .filter((url) => /\.(?:css|js)$/.test(url));
+    const prefixFor = (index) => {
+      const refs = refsFor(index);
+      const prefixes = new Set(refs.map((url) => url.replace(/(?:style\.css|src\/app\.js)$/, '')));
+      return prefixes.size === 1 ? [...prefixes][0] : null;
+    };
+    const prefixA = prefixFor(indexA);
+    const prefixB = prefixFor(indexB);
+    const entryFor = (dist, prefix) => path.join(dist, (prefix || './').replace(/^\.\//, ''), 'src/app.js');
+
+    record(
+      'a dependency-only change produces a new index (cache busting)',
+      'B index differs from A index while src/app.js is byte-identical',
+      indexA === indexB ? 'indexes are byte-identical' : 'indexes differ',
+      indexA !== indexB && fs.readFileSync(entryFor(distA, prefixA)).equals(fs.readFileSync(entryFor(distB, prefixB)))
+    );
+    const versioned = !!prefixB && /^\.\/runtime\/[0-9a-f]{16,}\/$/.test(prefixB);
+    record(
+      'B index names exactly one versioned runtime directory',
+      'one ./runtime/<16+ hex>/ prefix for CSS and the ES entry',
+      prefixB === null ? refsFor(indexB).join(', ') : prefixB,
+      versioned
+    );
+
+    const walk = (dir, base = dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      return entry.isDirectory() ? walk(full, base) : [path.relative(base, full).split(path.sep).join('/')];
+    });
+    const expectedB = prefixB
+      ? walk(path.join(distB, prefixB.replace(/^\.\//, ''))).map((rel) => `/${prefixB.replace(/^\.\//, '')}${rel}`).sort()
+      : walk(distB).filter((rel) => rel !== 'index.html').map((rel) => `/${rel}`).sort();
+
+    let activeRoot = distA;
+    const served = await createStaticServer(
+      () => activeRoot,
+      0,
+      (pathname) => (pathname === '/' || pathname.endsWith('.html') ? 'no-cache' : 'public, max-age=600')
+    );
+    const origin = `http://127.0.0.1:${served.port}`;
+
+    const netResponses = [];
+    const capture = (event) => {
+      const message = JSON.parse(event.data);
+      if (message.sessionId !== sessionId || message.method !== 'Network.responseReceived') return;
+      const response = message.params?.response;
+      if (response) netResponses.push(response);
+    };
+    ws.addEventListener('message', capture);
+    await send('Network.enable', {}, sessionId);
+
+    const sameOriginAssets = () => [...new Set(netResponses
+      .map((response) => new URL(response.url))
+      .filter((url) => url.origin === origin && /\.(?:css|js)$/.test(url.pathname))
+      .map((url) => url.pathname))].sort();
+
+    const goto = async (url) => {
+      netResponses.length = 0;
+      await send('Page.navigate', { url }, sessionId);
+      const deadline = Date.now() + 15000;
+      let snapshot = null;
+      while (Date.now() < deadline) {
+        try {
+          snapshot = await evaluate(`window.__gravityPark ? { marker: globalThis.__releaseCacheMarker ?? null } : null`);
+        } catch {}
+        if (snapshot) break;
+        await sleep(100);
+      }
+      await sleep(400);
+      return snapshot;
+    };
+
+    try {
+      const firstA = await goto(`${origin}/`);
+      record('A loads with its own marker', "marker 'A'", JSON.stringify(firstA), firstA?.marker === 'A');
+
+      await goto(`${origin}/?warm=1`);
+      const warmEntries = await evaluate(`performance.getEntriesByType('resource')
+        .filter((e) => /\\.(css|js)$/.test(new URL(e.name).pathname))
+        .map((e) => ({ path: new URL(e.name).pathname, transferSize: e.transferSize }))`);
+      const warmPaths = sameOriginAssets();
+      const warmHit = (assetPath) => {
+        const entry = (warmEntries || []).find((item) => item.path === assetPath);
+        const response = netResponses.find((item) => new URL(item.url).pathname === assetPath);
+        return !!response && (response.fromDiskCache === true || response.fromMemoryCache === true || (entry && entry.transferSize === 0));
+      };
+      const warmMisses = warmPaths.filter((assetPath) => !warmHit(assetPath));
+      record(
+        'A CSS/JS graph is actually warm in Chrome cache',
+        'every A asset is a cache hit before B is served',
+        `${warmPaths.length - warmMisses.length}/${warmPaths.length} cached${warmMisses.length ? `; misses=${warmMisses.join(',')}` : ''}`,
+        warmPaths.length > 0 && warmMisses.length === 0
+      );
+
+      // Same origin, same Chrome profile, no cache clearing: only the served
+      // build changes, exactly like a new Pages deployment.
+      activeRoot = distB;
+      const firstB = await goto(`${origin}/?release=B`);
+      record('B marker is actually active after the switch', "marker 'B'", JSON.stringify(firstB), firstB?.marker === 'B');
+
+      const loadedB = sameOriginAssets();
+      record(
+        'B loads exactly one version of every CSS/JS file',
+        expectedB.join(', '),
+        loadedB.join(', '),
+        JSON.stringify(loadedB) === JSON.stringify(expectedB)
+      );
+
+      const entriesB = await evaluate(`performance.getEntriesByType('resource')
+        .filter((e) => /\\.(css|js)$/.test(new URL(e.name).pathname))
+        .map((e) => ({ path: new URL(e.name).pathname, transferSize: e.transferSize }))`);
+      const cachedB = loadedB.filter((assetPath) => {
+        const entry = (entriesB || []).find((item) => item.path === assetPath);
+        const response = netResponses.find((item) => new URL(item.url).pathname === assetPath);
+        return (!!response && (response.fromDiskCache === true || response.fromMemoryCache === true)) || (!!entry && entry.transferSize === 0);
+      });
+      record(
+        'B assets are real B bytes, not cached A bytes',
+        'no B asset served from cache',
+        cachedB.length ? `cached: ${[...new Set(cachedB)].join(',')}` : 'all from network',
+        cachedB.length === 0
+      );
+
+      if (prefixA && prefixA !== prefixB) {
+        const leaked = loadedB.filter((assetPath) => assetPath.startsWith(prefixA.replace(/^\.\//, '/')));
+        record('no A-version asset is requested after the switch', '0 A-version URLs', `${leaked.length}${leaked.length ? `: ${leaked.join(',')}` : ''}`, leaked.length === 0);
+      }
+    } finally {
+      ws.removeEventListener('message', capture);
+      served.server.close();
+      if (!RELEASE_CACHE_KEEP) fs.rmSync(fixtures, { recursive: true, force: true });
+      else log('kept release-cache fixtures in', fixtures);
+    }
   }
 
   // ---- real input helpers (trusted CDP events) ----
@@ -557,9 +742,18 @@ async function main() {
     fs.mkdirSync(outDir, { recursive: true });
     const manifestPath = path.join(outDir, 'manifest.json');
 
-    const servedDist = hashRuntimeTree(STATIC_DIR);
-    const sourceRuntime = hashRuntimeTree(ROOT);
-    const distMatchesSource = servedDist.treeSha256 === sourceRuntime.treeSha256 && servedDist.missing.length === 0 && sourceRuntime.missing.length === 0;
+    const release = inspectServedRelease();
+    const servedDist = {
+      dir: STATIC_DIR,
+      digest: release.digest,
+      indexSha256: release.indexSha256,
+      files: release.activeFiles,
+      retainedDigests: release.retainedDigests,
+      totalBytes: release.totalBytes,
+      errors: release.errors,
+    };
+    const sourceRuntime = describeServedRoot(ROOT);
+    const distMatchesSource = release.ok;
 
     const manifest = {
       schema: 1,
@@ -676,7 +870,7 @@ async function main() {
     let fatalError = null;
     try {
       if (!distMatchesSource) {
-        fail(`served dist does not match current source/runtime (served treeSha256=${servedDist.treeSha256} source treeSha256=${sourceRuntime.treeSha256} servedMissing=${JSON.stringify(servedDist.missing)} sourceMissing=${JSON.stringify(sourceRuntime.missing)})`);
+        fail(`served dist does not match current source/runtime (served digest=${servedDist.digest} source kind=${sourceRuntime.kind} source digest=${sourceRuntime.digest}; ${release.errors.join('; ')})`);
       }
 
       async function captureCase(name, opts, fn) {
@@ -950,8 +1144,12 @@ async function main() {
       }
       manifest.missingFiles = missingFiles;
 
-      manifest.runtimeUnchanged = hashRuntimeTree(STATIC_DIR).treeSha256 === manifest.servedDist.treeSha256
-        && hashRuntimeTree(ROOT).treeSha256 === manifest.sourceRuntime.treeSha256;
+      const finalRelease = inspectServedRelease();
+      const finalSource = describeServedRoot(ROOT);
+      manifest.runtimeUnchanged = finalRelease.ok
+        && finalRelease.digest === manifest.servedDist.digest
+        && finalRelease.indexSha256 === manifest.servedDist.indexSha256
+        && JSON.stringify(finalSource.files) === JSON.stringify(manifest.sourceRuntime.files);
       if (!manifest.runtimeUnchanged && !fatalError) {
         fatalError = new Error('source or served runtime changed during reference capture');
         manifest.errors.push({ message: fatalError.message });
@@ -985,8 +1183,10 @@ async function main() {
         consoleErrorsTotal: manifest.consoleErrorsTotal,
         missingFiles,
         distMatchesSource: manifest.distMatchesSource,
-        servedDistTreeSha256: manifest.servedDist.treeSha256,
-        sourceRuntimeTreeSha256: manifest.sourceRuntime.treeSha256,
+        servedDistDigest: manifest.servedDist.digest,
+        servedIndexSha256: manifest.servedDist.indexSha256,
+        sourceRuntimeKind: manifest.sourceRuntime.kind,
+        sourceRuntimeDigest: manifest.sourceRuntime.digest,
         files: manifest.cases.map((c) => ({ name: c.name, file: c.file, bytes: c.bytes, sha256: c.sha256 })),
         limits: manifest.limits,
         error: fatalError ? (fatalError.message || String(fatalError)) : null,
@@ -1002,6 +1202,10 @@ async function main() {
   }
 
   try {
+    if (RELEASE_CACHE) {
+      await runReleaseCacheCheck();
+      return;
+    }
     if (REFERENCE_PACK) {
       await runReferencePack();
       return;

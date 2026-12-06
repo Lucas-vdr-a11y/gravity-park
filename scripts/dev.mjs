@@ -10,8 +10,12 @@ const MAX_URL_LENGTH = 2048;
 
 // Only the game runtime is served, even if --root points at a build output
 // directory (e.g. dist). Anything else is a 404.
+// A release root (one with runtime/) is stricter: only index.html plus
+// versioned runtime assets are reachable; stale unversioned copies stay 404.
 const TOP_LEVEL_FILES = new Set(["index.html", "style.css"]);
 const SRC_DIR = "src";
+const RUNTIME_DIR = "runtime";
+const RUNTIME_VERSION_RE = /^[0-9a-f]{16,64}$/;
 const SCRIPT_EXTENSIONS = new Set([".js", ".mjs"]);
 
 const MIME_TYPES = {
@@ -124,7 +128,7 @@ function isInside(root, candidate) {
  * Decoding and validation happen per segment so encoded slashes or dot
  * segments cannot smuggle a path outside the allowlist.
  */
-function resolveRelativePath(rawUrl) {
+function resolveRelativePath(rawUrl, releaseMode = false) {
   let pathname;
   try {
     pathname = new URL(rawUrl, "http://localhost").pathname;
@@ -145,6 +149,18 @@ function resolveRelativePath(rawUrl) {
     segments.push(segment);
   }
   if (segments.length === 0) return "index.html";
+  if (releaseMode) {
+    if (segments.length === 1 && segments[0] === "index.html") return "index.html";
+    if (segments[0] !== RUNTIME_DIR || segments.length < 3) return null;
+    if (!RUNTIME_VERSION_RE.test(segments[1])) return null;
+    const rest = segments.slice(2);
+    if (rest.length === 1 && rest[0] === "style.css") return segments.join("/");
+    if (rest.length >= 2 && rest[0] === SRC_DIR) {
+      const ext = path.extname(rest[rest.length - 1]).toLowerCase();
+      if (SCRIPT_EXTENSIONS.has(ext)) return segments.join("/");
+    }
+    return null;
+  }
   if (segments.length === 1 && TOP_LEVEL_FILES.has(segments[0])) return segments[0];
   if (segments.length >= 2 && segments[0] === SRC_DIR) {
     const ext = path.extname(segments[segments.length - 1]).toLowerCase();
@@ -222,6 +238,12 @@ try {
   process.exit(1);
 }
 
+// A root with runtime/ is a release output; serve only its versioned assets.
+let releaseMode = false;
+try {
+  releaseMode = statSync(path.join(realRoot, RUNTIME_DIR)).isDirectory();
+} catch {}
+
 const server = createServer((req, res) => {
   if (req.method !== "GET" && req.method !== "HEAD") {
     sendText(req, res, 405, "Method Not Allowed", { allow: "GET, HEAD" });
@@ -231,7 +253,7 @@ const server = createServer((req, res) => {
     sendText(req, res, 414, "URI Too Long");
     return;
   }
-  const relativePath = resolveRelativePath(req.url);
+  const relativePath = resolveRelativePath(req.url, releaseMode);
   if (relativePath === null) {
     sendText(req, res, 404, "Not Found");
     return;

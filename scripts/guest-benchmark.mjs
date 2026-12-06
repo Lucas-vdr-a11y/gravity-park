@@ -6,6 +6,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RUNTIME_DIR, describeServedRoot } from './release-runtime.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NIGHT = path.join(ROOT, '.night');
@@ -483,12 +484,14 @@ async function pageBenchmark(config) {
     return null;
   };
 
+  const runtimePrefix = typeof config.runtimePrefix === 'string' ? config.runtimePrefix : '';
   const importAppModule = async (relativePath) => {
+    const requested = `${runtimePrefix}${relativePath}`;
     try {
-      const href = new URL(relativePath, document.baseURI).href;
+      const href = new URL(requested, document.baseURI).href;
       return { ok: true, module: await import(href), href };
     } catch (error) {
-      return { ok: false, error: String(error && error.message ? error.message : error), href: new URL(relativePath, document.baseURI).href };
+      return { ok: false, error: String(error && error.message ? error.message : error), href: new URL(requested, document.baseURI).href };
     }
   };
 
@@ -1511,14 +1514,12 @@ function hashFile(filePath) {
   return { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
-function runtimeFiles(root) {
-  const modules = fs.readdirSync(path.join(root, 'src'), { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
-    .map((entry) => `src/${entry.name}`).sort();
-  return ['index.html', 'style.css', ...modules].map((file) => ({
-    file,
-    ...hashFile(path.join(root, file)),
-  }));
+function runtimeProvenance(root) {
+  const served = describeServedRoot(root);
+  return {
+    ...served,
+    prefix: served.kind === 'release' ? `${RUNTIME_DIR}/${served.digest}/` : '',
+  };
 }
 
 async function main() {
@@ -1550,10 +1551,10 @@ async function main() {
   let staticServer = null;
   let targetUrl = opts.url;
   let servedRoot = null;
-  let servedFiles = null;
+  let servedProvenance = null;
   if (!targetUrl) {
     servedRoot = path.resolve(opts.root || ROOT);
-    servedFiles = runtimeFiles(servedRoot);
+    servedProvenance = runtimeProvenance(servedRoot);
     staticServer = await createStaticServer(servedRoot, opts.port);
     targetUrl = staticServer.url;
     log('serving', servedRoot, 'at', targetUrl);
@@ -1702,7 +1703,10 @@ async function main() {
     provenance: {
       gitSha: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout?.trim() || null,
       script: hashFile(fileURLToPath(import.meta.url)),
-      servedFiles,
+      servedFiles: servedProvenance?.files ?? null,
+      servedRuntime: servedProvenance
+        ? { kind: servedProvenance.kind, digest: servedProvenance.digest, prefix: servedProvenance.prefix }
+        : null,
       checkedAfterRun: false,
     },
     environment: {
@@ -1763,6 +1767,7 @@ async function main() {
       readyInfo,
       viewport,
       targetUrl,
+      runtimePrefix: servedProvenance?.prefix ?? '',
     };
     const pageResult = await callFunction(pageBenchmark.toString(), [pageConfig], opts.cdpTimeoutMs);
     const timingProbe = await callFunction(pageTimingProbe.toString(), [], 10000).catch(() => null);
@@ -1801,7 +1806,7 @@ async function main() {
       report.errors.push(`${report.pageErrors.length} browser error(s) recorded during the run.`);
     }
     if (servedRoot) {
-      report.provenance.checkedAfterRun = JSON.stringify(servedFiles) === JSON.stringify(runtimeFiles(servedRoot));
+      report.provenance.checkedAfterRun = JSON.stringify(servedProvenance.files) === JSON.stringify(runtimeProvenance(servedRoot).files);
       if (!report.provenance.checkedAfterRun) report.errors.push('Served runtime files changed during measurement.');
     }
     report.ok = Boolean(pageResult.ok) && report.errors.length === 0;
