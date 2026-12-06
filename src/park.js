@@ -323,7 +323,7 @@ function rideQuality(summary) {
   return { excitement, intensity, nausea, comfort, thrill, family, valid: true };
 }
 
-function rideIsSafe(summary) {
+export function rideIsSafe(summary) {
   const s = validSummary(summary);
   if (!s || s.status !== 'complete') return false;
   const q = rideQuality(s);
