@@ -441,6 +441,7 @@ function auditTrackSamples(samples) {
   const detail = `Rail clearance conflict${where}: ${gap} apart (need ${audit.clearance.toFixed(1)} m).`;
   return {
     ok: false,
+    parts,
     reason: `${detail} Adjust nearby pieces before opening.`,
     detail,
   };
@@ -1015,7 +1016,7 @@ function metricValue(key, summary) {
 function renderSummary() {
   const summary = state.rideSummary;
   const tested = state.testedTrackKey === trackKey();
-  const conflict = tested ? state.clearanceAudit?.detail : '';
+  const conflict = tested && state.clearanceAudit?.ok === false ? state.clearanceAudit : null;
   const metricsKey = `${state.rideVersion}|${state.rideStatus || 'none'}`;
   if (ui.summaryMetricsKey !== metricsKey) {
     ui.summaryMetricsKey = metricsKey;
@@ -1023,14 +1024,16 @@ function renderSummary() {
       setText(el, metricValue(el.dataset.metric, summary));
     });
   }
-  const guidance = conflict ? 'Rail clearance warning' : 'Scrub by click, drag, or arrow keys.';
+  const guidance = conflict
+    ? `Clearance warning${conflict.parts ? ` · ${conflict.parts}` : ''}`
+    : 'Scrub by click, drag, or arrow keys.';
   const caption = state.rideSamples
     ? `${formatNumber(state.playbackTime, 2)} s · ${guidance}`
     : 'Run a test to see vertical and lateral G along the track.';
   if (ui.chartCaption !== caption) {
     ui.chartCaption = caption;
     setText($('chart-caption'), caption);
-    $('chart-caption')?.setAttribute('title', conflict || '');
+    $('chart-caption')?.setAttribute('title', conflict?.detail || '');
   }
 }
 
