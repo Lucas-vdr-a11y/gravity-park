@@ -77,19 +77,21 @@ The built page loads its stylesheet and every JavaScript module from one content
 
 Run `npm run build`, then run `node scripts/browser-regressions.mjs --groups --static-dir dist --port 0`. Each group opens a fresh Chrome process with a separate profile. The final report identifies the served runtime and records every group, check, and browser error. A missing or failed group makes the command exit unsuccessfully. To rerun one group, use `--group camera` in place of `--groups`.
 
+To check the deployed game, run `node scripts/browser-regressions.mjs --group shared-edit-receipt --url https://lucas-vdr-a11y.github.io/gravity-park/`. The runner uses the full HTTPS address and a separate Chrome profile.
+
 ### Reference captures
 
 Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-pack --static-dir dist --port 0` with Chrome installed. The ten desktop and mobile screenshots and their manifest are written to `.night/reference-pack/`. The manifest verifies the built runtime against source, records the actual game state, and checks each screenshot's hash.
 
 ### Startup timing
 
-Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. Across two seven-trial runs, the median click was 423–434 ms on Pages and 88–94 ms locally. The slowest Pages clicks were 964 ms and 1.11 seconds.
+Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In the seven-trial Pages runs after parallel module loading, the median test click took 330 ms on desktop and 313 ms at 390 px. The slowest clicks took 981 and 918 ms respectively. The last observed test results arrived after 1,025 and 962 ms. These timings come from one laptop and connection.
 
 ### Visitor stress test
 
 Run `npm run build`, then run `node scripts/guest-benchmark.mjs --build dist --fixture wide --duration 12000 --out .night/guest-benchmark/wide.json` with Chrome installed. The benchmark loads the built game and measures its normal Park animation loop with 5,000 synthetic visitors on a connected 158-tile path network. The report records movement, render counts, frame timings, and hashes of the served files.
 
-On an Apple M3 Pro with headless Chrome 158, 12-second runs advanced all 5,000 visitors per frame at about 60 fps. They contributed to 44–45 on-screen density cells, with a 0.50–0.80 ms p95 draw time and zero dropped frames or long tasks during the measured intervals. Normal park days simulate up to 450 visitors.
+On an Apple M3 Pro with headless Chrome 158, the 12-second run on release `cf012d7` advanced all 5,000 visitors in every one of 720 frames at 60.00 fps. P95 draw time was 0.90 ms. Normal park days simulate up to 450 visitors.
 
 ## Overnight AI build
 
