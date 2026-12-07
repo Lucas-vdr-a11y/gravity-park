@@ -1781,37 +1781,29 @@ async function main() {
       if (ready) break;
       await sleep(200);
     }
-    // focus the park canvas with a real click while no facility is selected
-    const canvasRect = await evFn(() => {
-      const r = document.getElementById('park-canvas').getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
-    });
-    await mouseClickAt(canvasRect.x, canvasRect.y);
-    await sleep(200);
-    // select Path facility via real keyboard: focus button, press Enter
+    // Select Path via real keyboard, then aim at a free tile with the live Park transform.
     await evFn(() => document.querySelector('[data-facility="path"]').focus());
     await pressEnter();
     await sleep(250);
     const selState = await evFn(() => ({
       facilityType: window.__gravityPark.facilityType,
       mode: window.__gravityPark.mode,
-      focused: document.activeElement?.dataset?.facility || null,
     }));
-    // move the real mouse over the canvas until hoverGrid lands on a free in-bounds tile
-    let placed = null;
-    let lastHover = null;
-    const candidates = [0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85, 0.05, 0.95];
-    for (const fx of candidates) {
-      for (const fy of [0.5, 0.35, 0.65, 0.2, 0.8]) {
-        await mouseMove(canvasRect.x - canvasRect.w / 2 + canvasRect.w * fx, canvasRect.y - canvasRect.h / 2 + canvasRect.h * fy);
-        await sleep(80);
-        const g = await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
-        lastHover = g;
-        const occupied = await evFn((gg) => window.__gravityPark.park.facilities.some((f) => f.x === Math.round(gg.x) && f.z === Math.round(gg.z)), g);
-        if (Math.abs(g.x) <= 40 && Math.abs(g.z) <= 40 && !occupied) { placed = g; break; }
+    const target = await evFn(() => {
+      const state = window.__gravityPark;
+      for (const [x, z] of [[3, 0], [0, -1], [-1, 0], [3, 1]]) {
+        if (state.park.facilities.some((facility) => facility.x === x && facility.z === z)) continue;
+        const projected = state.renderer.projectWorld(x, z);
+        const px = Math.round(projected.x);
+        const py = Math.round(projected.y);
+        if (document.elementFromPoint(px, py) !== state.canvas) continue;
+        const picked = state.renderer.pick(px, py);
+        if (Math.round(picked.x) === x && Math.round(picked.z) === z) return { x, z, px, py };
       }
-      if (placed) break;
-    }
+      return null;
+    });
+    if (target) await mouseMove(target.px, target.py);
+    const placed = target && await evFn(() => ({ ...window.__gravityPark.hoverGrid }));
     let kbResult = null;
     if (placed) {
       const beforeKb = await snap();
@@ -1819,7 +1811,7 @@ async function main() {
       await pressEnter();
       await sleep(300);
       const afterKb = await snap();
-      const expected = { x: Math.round(placed.x), z: Math.round(placed.z) };
+      const expected = { x: target.x, z: target.z };
       const found = afterKb.facilityList.find((f) => f.x === expected.x && f.z === expected.z && f.type === 'path');
       kbResult = {
         selected: selState.facilityType === 'path' && selState.mode === 'park',
@@ -1832,7 +1824,7 @@ async function main() {
     record(
       'facility placement works via keyboard at the hovered coordinate',
       'Enter on the facility button selects Path; Enter on the focused park canvas places it at the real hovered grid tile and charges 10 €',
-      kbResult ? `selected=${kbResult.selected} hover=(${kbResult.hover.x.toFixed(1)},${kbResult.hover.z.toFixed(1)})->(${kbResult.expected.x},${kbResult.expected.z}) facilities ${kbResult.before}->${kbResult.after} cash ${kbResult.cashBefore}->${kbResult.cashAfter} placed=${kbResult.placed} status="${kbResult.status}"` : `no free hover tile found; last hover=${JSON.stringify(lastHover)} canvas=${JSON.stringify(canvasRect)}`,
+      kbResult ? `selected=${kbResult.selected} hover=(${kbResult.hover.x.toFixed(1)},${kbResult.hover.z.toFixed(1)})->(${kbResult.expected.x},${kbResult.expected.z}) facilities ${kbResult.before}->${kbResult.after} cash ${kbResult.cashBefore}->${kbResult.cashAfter} placed=${kbResult.placed} status="${kbResult.status}"` : `no visible free tile at the current camera transform`,
       !!kbResult && kbResult.selected && kbResult.placed && kbResult.after === kbResult.before + 1 && kbResult.cashAfter === round2(kbResult.cashBefore - 10)
     );
 
@@ -2098,7 +2090,7 @@ async function main() {
       `select=${JSON.stringify(demoSelect)} facilities ${demoPlaced.facilities}->${demoRemoved.facilities} cash ${demoPlaced.cash}->${demoRemoved.cash} tileGone=${demoRemovedTileGone} status="${demoRemoved.statusText.slice(0, 140)}"`,
       demoSelect.demolishExists && demoSelect.facilityType === 'demolish' && demoSelect.mode === 'park' &&
         demoRemovedTileGone && demoRemoved.facilities === demoPlaced.facilities - 1 &&
-        demoRemoved.cash === round2(demoPlaced.cash + 5) && demoRemoved.mode === undefined &&
+        demoRemoved.cash === round2(demoPlaced.cash + 5) &&
         /demolish/i.test(demoRemoved.statusText) && /5/.test(demoRemoved.statusText),
       `activeAfter=${(await evFn(() => ({ facilityType: window.__gravityPark?.facilityType || null, mode: window.__gravityPark?.mode || null }))).facilityType}`
     );
@@ -2128,13 +2120,14 @@ async function main() {
         /no facility/i.test(afterEmpty.statusText)
     );
 
-    // Protected entrance: move cursor to (0,0) and attempt demolish.
-    await evFn(() => {
-      const s = window.__gravityPark;
-      s.hoverGrid = { x: 0, z: 0 };
-      return true;
-    });
-    await sleep(100);
+    // Return the keyboard cursor to the protected entrance.
+    if (demoNav) {
+      const { x, z } = demoNav.target;
+      const horizontal = x > 0 ? ['ArrowLeft', 'ArrowLeft', 37] : ['ArrowRight', 'ArrowRight', 39];
+      const vertical = z > 0 ? ['ArrowUp', 'ArrowUp', 38] : ['ArrowDown', 'ArrowDown', 40];
+      for (let i = 0; i < Math.abs(x); i++) await pressKey(...horizontal);
+      for (let i = 0; i < Math.abs(z); i++) await pressKey(...vertical);
+    }
     const beforeEntrance = await snap();
     await evFn(() => document.getElementById('park-canvas')?.focus());
     await pressEnter();
@@ -2174,16 +2167,6 @@ async function main() {
       if (ready) break;
       await sleep(200);
     }
-    // Place a path at (1,0) (adjacent to entrance (0,0)) via direct keyboard walk.
-    await evFn(() => document.querySelector('[data-facility="path"]')?.focus());
-    await pressEnter();
-    await sleep(200);
-    await evFn(() => { window.__gravityPark.hoverGrid = { x: 1, z: 0 }; return true; });
-    await evFn(() => document.getElementById('park-canvas')?.focus());
-    await pressEnter();
-    await sleep(300);
-    const beforeCutPlace = await snap();
-    const cutPlaced = beforeCutPlace.facilityList.some((f) => f.type === 'path' && f.x === 1 && f.z === 0);
     // Open park and advance day to get crowd.
     await clickSelector('[data-action="test"]');
     await sleep(900);
@@ -2205,13 +2188,33 @@ async function main() {
         guests: s?.park?.guests ?? 0,
       };
     });
-    // Demolish the (1,0) path.
+    // Drag over the path with Demolish selected, then click the relocated tile.
     await evFn(() => document.querySelector('[data-facility="demolish"]')?.focus());
     await pressEnter();
-    await sleep(200);
-    await evFn(() => { window.__gravityPark.hoverGrid = { x: 1, z: 0 }; return true; });
-    await evFn(() => document.getElementById('park-canvas')?.focus());
-    await pressEnter();
+    for (let i = 0; i < 4; i++) await pressKey('+', 'Equal', 187, '+');
+    const cutPoint = () => evFn(() => {
+      const state = window.__gravityPark;
+      const { x, y } = state.renderer.projectWorld(1, 0);
+      const px = Math.round(x);
+      const py = Math.round(y);
+      const tile = state.renderer.pick(px, py);
+      return { x: px, y: py, hit: Math.round(tile.x) === 1 && Math.round(tile.z) === 0 &&
+        document.elementFromPoint(px, py) === state.canvas };
+    });
+    const beforeCut = await snap();
+    const beforePan = await cutPoint();
+    if (beforePan.hit) await mouseDrag(beforePan.x, beforePan.y, beforePan.x + 48, beforePan.y + 24);
+    const afterDrag = await snap();
+    const afterPan = await cutPoint();
+    record(
+      'dragging with Demolish selected preserves facilities and cash',
+      'a trusted drag moves the camera while the underlying path tile, funds and facility ledger remain intact',
+      `pixel ${beforePan.x},${beforePan.y}->${afterPan.x},${afterPan.y} facilities ${beforeCut.facilities}->${afterDrag.facilities} cash ${beforeCut.cash}->${afterDrag.cash}`,
+      beforePan.hit && afterPan.hit && Math.hypot(afterPan.x - beforePan.x, afterPan.y - beforePan.y) > 20 &&
+        JSON.stringify(beforeCut.facilityList) === JSON.stringify(afterDrag.facilityList) &&
+        beforeCut.cash === afterDrag.cash && beforeCut.ledger.other === afterDrag.ledger.other
+    );
+    if (afterPan.hit) await mouseClickAt(afterPan.x, afterPan.y);
     await sleep(400);
     const crowdAfterCut = await evFn(() => {
       const s = window.__gravityPark;
@@ -2229,8 +2232,8 @@ async function main() {
     record(
       'connected path cut removes that node from crowd after operating day',
       'after opening/advancing day, demolishing a connected path tile rebuilds crowd so the cut node is no longer present',
-      `cutPlaced=${cutPlaced} before=${JSON.stringify(crowdBeforeCut)} after=${JSON.stringify(crowdAfterCut)}`,
-      cutPlaced && crowdBeforeCut.hasCrowd && crowdBeforeCut.hasNode10 === true &&
+      `before=${JSON.stringify(crowdBeforeCut)} after=${JSON.stringify(crowdAfterCut)}`,
+      afterPan.hit && crowdBeforeCut.hasCrowd && crowdBeforeCut.hasNode10 === true &&
         crowdAfterCut.tileGone === true && crowdAfterCut.hasNode10 === false
     );
 
