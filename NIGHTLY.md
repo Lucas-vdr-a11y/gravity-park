@@ -295,6 +295,8 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - De gebouwde kandidaat verwerkte 5.000 synthetische bezoekers in elk van 720 desktopframes, bij 60,00 fps en 0,70 ms p95-tekentijd. Geen gemiste frames of lange taken. Twee gerichte browsercontroles en 212 Node-tests zijn groen.
 - De afzonderlijke openbare startproef op 390 × 844 px met runtime `61f8ec2d18ef589f` gaf een testklik na mediaan 313,1 ms en maximaal 917,7 ms. Alle zeven resultaten waren zichtbaar binnen 962,3 ms.
 
+- Merge 49 `b0aac78` is uitgerold met runtime `205e88f7aefff71f`. De volledige uitrol beslaat 828.195 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47731757865).
+
 ## Afrekening na de eerste bewerking van een gedeelde baan · 7 december 2026, 02:54 CET
 
 - De melding gebruikt dezelfde verrekening met de eigen betaalde baan als de opgeslagen kas. Wissen levert in de proef €6.200 terug, een station toevoegen kost €1.500, een station verwijderen kost €300 en een gelijkwaardige vervanging verandert de kas niet.
