@@ -1,5 +1,13 @@
 # Gravity Park — nachtrapport
 
+## Eindstand · 7 december 2026
+
+1. Gravity Park is openbaar, speelbaar en draait zonder runtime-server. De laatste spelrelease `2932d9d` bevat runtime `f425a07919581a22`. Alle 31 Pages-bestanden zijn byte voor byte gecontroleerd. Het hele pakket is 856.415 bytes, inclusief twee oudere runtimeversies. Tot deze spelrelease zijn 69 first-parent merges en één rechtstreekse documentatiecommit met succes uitgerold. Van de 69 merges raken er 50 de spelcode of interface, 16 de bouw of verificatie en 3 de documentatie of beelden. [Speel Gravity Park](https://lucas-vdr-a11y.github.io/gravity-park/) · [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47754806402).
+2. De fysicaproef rekent de G-krachten met teken opnieuw uit voor 14.751.636 meetpunten op 4.300 reproduceerbare banen. De treinen voltooien 211 ritten, rollen 2.273 keer terug en vallen 1.816 keer stil. Er zijn nul mislukte doorrekeningen. Twee parken draaiden elk 14 dagen bij €10 per ticket. De gematigde baan trok 2.022 bezoeken en verdiende €21.620,17 aan exploitatiewinst. De baan met hogere G-krachten trok 1.386 bezoeken en verdiende €14.365,83. Eén gespeeld park haalde alle vier doelen. [Parkvergelijking](README.md#compare-two-parks-over-14-days) · [Vier doelen](docs/screenshots/all-park-milestones.png).
+3. Lokaal slagen 221 Node-tests, 15 cachecontroles en 10 referentieopnamen die exact overeenkomen met de gepubliceerde bestanden. Alle 194 browsercontroles in 32 groepen slagen lokaal en op Pages. Op 390 px herstelde het open park met €3.896,59, 60 gasten en dezelfde opslagbytes. De openbare proef met een vol opslagquotum slaagt voor alle vijf controles. [Hersteld park op telefoon](docs/screenshots/mobile-restored-open-park.png) · [Opslagwaarschuwing op telefoon](docs/screenshots/mobile-save-quota-warning.png).
+4. In de lokale stressproef verwerkt de normale kaartanimatie 5.000 gelijktijdige synthetische bezoekers in elk van 720 frames bij 60,01 fps. P95-tekentijd is 1,30 ms zonder gemiste frames of lange taken. Bij gewone parkdagen simuleert het spel maximaal 450 gasten. Het openbare doel van één seconde is gemist. Met een vers Chrome-proces duurt de mediane echte testklik 1.075,7 ms op desktop en 1.068,7 ms op 390 px. In een gedeeld proces halen 12 van 14 openbare pogingen één seconde.
+5. De nachtelijke delegatie bereikte een piek van 24 tegelijk openstaande opdrachtdraden. Het doel van 100 tegelijk is niet gehaald. De tijden tellen taken vanaf aanmaak tot afhandeling. De gratis modelroutes en meetgrenzen staan verderop in het verslag.
+
 ## Nulmeting · 6 december 2026, 20:57 CET
 
 De projectmap was leeg. Er waren geen branches, build, metingen of referentiebeelden. Er waren 0 gemergde verbeteringen en 0 geteste banen. De geplande laatste grote bouwronde sluit 7 december om 07:00 CET. Het eindpunt is 08:00 CET.
@@ -426,6 +434,7 @@ De drie beelden zijn vergeleken met de vorige publicatie. Merge 64 `2d33d4f` sta
 ## Delete en Backspace op de gefocuste tijdlijnstap · 7 december 2026
 
 Met Drop geselecteerd en de focus op Remove bij Brake run verwijderde Delete voorheen Drop. Backspace op een Remove-knop zonder geselecteerde stap deed niets. Beide toetsen verwijderen nu de stap van de gefocuste knop. De Delete-proef houdt Drop en Air-time hill op de baan, bewaart een kas van €6.200 en Other van −€3.700, en zet de focus op de nieuwe vierde stap. De gerichte groep gaat van acht naar tien geslaagde controles. [Desktop](docs/screenshots/timeline-focused-remove.png) · [Telefoon](docs/screenshots/mobile-timeline-focused-remove.png).
+
 ## Gemeten G-kracht bij openingsweigering · 7 december 2026
 
 De status van een voltooide maar te zware testrit noemt de gemeten kracht, afstand, het baanstuk en de grens. De Vertical loop kwam uit op +6,212 G na 187,5 m bij een grens van +6 G. De Air-time hill haalde −3,627 G na 378,5 m bij een grens van −2 G. Beide banen eindigden op 3 m/s en slaagden voor de railcontrole. Test en Open melden dezelfde oorzaak en behouden de betaalde parkopslag byte voor byte. Ook bij herstel van een onveilig opgeslagen open park krijgt de speler de meetwaarde. In een vergelijking over 720 waardencombinaties nam de veiligheidscontrole steeds dezelfde beslissing. [Desktop](docs/screenshots/measured-g-opening-refusal.png) · [Telefoon](docs/screenshots/mobile-measured-g-opening-refusal.png).
@@ -439,3 +448,60 @@ De live-simulatie kende op beide formaten een echte stop toe aan een rustige bez
 ## Melding bij geweigerde opslag · 7 december 2026
 
 Met een echt vol opslagquotum kost Launch €1.800 in het geopende tabblad. De kas gaat van €2.200 naar €400 en de oorspronkelijke opslag blijft byte voor byte gelijk. De status toont nu de aankoop én de waarschuwing om het tabblad open te houden. De gewone gedeelde testrit werkt zonder opslagwaarschuwing. Return to my park haalt het eerdere park terug. Na het vrijmaken van opslag slaat de volgende aankoop beide wijzigingen op en verdwijnt de waarschuwing. De volledige baan en het nieuwe kasbedrag van €0 blijven na herladen bewaard. [Desktop](docs/screenshots/save-quota-warning.png) · [Telefoon](docs/screenshots/mobile-save-quota-warning.png).
+
+## Geverifieerde releases #65–69 · 7 december 2026
+
+- Merge 65 `1b3fd23` staat live. Delete en Backspace werken op de gefocuste verwijderknop in de tijdlijn. De tien tijdlijncontroles slagen ook op Pages. Alle 31 bestanden komen overeen met het pakket van 851.752 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47751010058).
+- Merge 66 `8956f22` staat live. De openingsweigering meldt gemeten G-kracht, afstand, baanstuk en grens. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47753062724).
+- Merge 67 `6de56c8` staat live. De opstartbenchmark ondersteunt een nieuw Chrome-proces per poging met een tijdelijk profiel. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47753911820).
+- Merge 68 `dfdc51b` staat live. De zes bezoekersbeelden zijn vernieuwd met zichtbare bezoekers langs het ingangspad. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47754391612).
+- Merge 69 `2932d9d` staat live. De status meldt een geweigerde lokale opslag na een betaalde wijziging. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47754806402).
+
+De releasevolgnummers tellen uitsluitend first-parent mergecommits sinds `9ca7e40`. De rechtstreekse documentatiecommit `8b9ec35` is ook met succes uitgerold. De laatste spelrelease sluit daarmee een reeks van 69 geslaagde merges en 70 first-parent revisies met een geslaagde Pages-uitrol af. [Uitrol van de rechtstreekse documentatiecommit](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47708263198).
+
+De openbare proef eindigde om 06:29:39 CET met 194 geslaagde controles in 32 groepen. De eerste en herhaalde ladingen van elke groep zagen de tien canonieke spelbestanden onder `f425a07919581a22`. Er waren geen browserfouten. Op 390 px herstelde het open park op dag 3 met €3.896,59, 60 gasten, 315 meetpunten en dezelfde opslagbytes. Het openbare pakket is byte voor byte gecontroleerd. De actieve bouw meet 304.758 bytes. De lokale bewijzen staan in `.night/final-public-grouped.log`, `.night/public-release69-final-attestation.json` en `.night/release69-public-bytes.json`.
+
+## Opstartmeting op #65 · 7 december 2026
+
+De opstartbenchmark kan per poging een apart Chrome-proces met een eigen tijdelijk profiel gebruiken. De proef op `1b3fd23` (runtime `bcf08d8877d8dc36`, 1366×900, 7 pogingen per modus) gaf voor Pages een mediane klik van 571,4 ms in het gedeelde proces (maximum 1.241,9 ms, 4/7 binnen 1 s). Met een nieuw proces was de mediaan 1.074,7 ms en het maximum 1.092,9 ms (0/7 binnen 1 s). Lokaal waren alle 14 klikken binnen 1 s (maximum 145,3 ms). De openbare verse verbinding met TLS kostte 189,9 tot 216,2 ms en de HTML-respons begon 92,5 tot 106,6 ms na het versturen van de aanvraag. Eén laptop, OS-DNS-cache niet gewist. Lokale rapporten `.night/startup-release65-shared-desktop.json` en `.night/startup-release65-fresh-desktop.json`.
+
+## Opstartmeting en belastingproef op #69 · 7 december 2026
+
+Vier lokale ontvangstbewijzen (`.night/startup-final-fresh-desktop.json`, `.night/startup-final-fresh-mobile.json`, `.night/startup-final-shared-desktop.json`, `.night/startup-final-shared-mobile.json`) meten elk 7 Pages- en 7 loopback-ritten op 1440×900 of 390×844 met uitgeschakelde cache en exacte runtime. Eén laptop, OS-DNS-cache niet gewist.
+
+| Doel | Modus | Pages FCP mediaan / slechtst | Pages gereed mediaan / slechtst | Pages klik mediaan / slechtst | Pages <=1 s | Lokaal klik mediaan / slechtst |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1440×900 | nieuw proces | 952 / 1096 ms | 1044,4 / 1080,5 ms | 1075,7 / 1109,5 ms | 0/7 | 107,3 / 130,5 ms |
+| 390×844 | nieuw proces | 820 / 1064 ms | 1036,6 / 1098,7 ms | 1068,7 / 1116,9 ms | 0/7 | 105,1 / 111,4 ms |
+| 1440×900 | gedeeld proces | 280 / 1008 ms | 290,9 / 1043,9 ms | 316,1 / 1070,5 ms | 6/7 | 71,0 / 86,1 ms |
+| 390×844 | gedeeld proces | 256 / 1032 ms | 286,3 / 1042,4 ms | 316,8 / 1090,3 ms | 6/7 | 73,8 / 77,6 ms |
+
+Met een nieuw Chrome-proces bleef geen van de veertien openbare pogingen binnen één seconde. Twaalf van de veertien pogingen in een gedeeld proces haalden die grens. Op loopback duurde de langzaamste van alle 28 pogingen 130,5 ms. In een nieuw proces kostte de openbare verbinding, inclusief TLS, 187,4 tot 223,2 ms. De eerste HTML-byte volgde 92,8 tot 125,9 ms na het versturen van de aanvraag. Alle 56 pogingen laadden dezelfde tien spelbestanden. Alle 28 verse Chrome-processen zijn gestopt en hun tijdelijke profielen zijn verwijderd. Zie `.night/final-startup-provenance.json`.
+
+In de lokale proef `.night/guest-benchmark-final.json` op release `2932d9d` verwerkte de normale kaartanimatie 5.000 gelijktijdige synthetische bezoekers in elk van 720 frames. De snelheid was 60,01 fps, de p95-tekentijd 1,30 ms. Er waren nul gemiste frames, lange taken en browserfouten. Bij gewone parkdagen simuleert het spel maximaal 450 gasten.
+
+De acht nieuwste PNG’s op GitHub zijn byte voor byte gelijk aan de lokale opnamen. De opnameagent en hoofdagent bekeken de zes bezoekersbeelden rechtstreeks. Iceman controleerde onafhankelijk de beeldmaten, opnamehashes en gemeten beeldcellen. Nemotron opende de acht beelden vóór de provider de vergelijking afbrak. De afzonderlijke Devin-review raakte zijn gratis quotum. Een tweede volledige rechtstreekse vergelijking van de acht laatste bestanden bleef open. [Looproute](docs/screenshots/park-cohort-crowd.png) · [Herstel op telefoon](docs/screenshots/mobile-park-visitor-presence.png) · [Opslagwaarschuwing](docs/screenshots/mobile-save-quota-warning.png).
+
+De bezoekersproef is herhaald op spelrelease `2932d9d`. Op beide schermformaten hield de proef een pauze bij de snackkraam bij, terwijl de andere bezoekers doorliepen. Na herladen tekende de kaart weer bezoekers langs het pad. Alle vijftien controles en de pixelcontrole slaagden. De 2.365 opslagbytes bleven gelijk. De lokale herhaling en de nieuwe opnamen staan in `.night/visitor-current-six/recheck-69/`.
+
+## Gratis modelroutes en gelijktijdigheid · 7 december 2026
+
+De inventaris van 06:55 CET telt 322 afgehandelde opdrachtdraden. De piek van 24 gelijktijdig openstaande draden viel op 6 december om 21:07:46 CET. De meting telt de tijd vanaf aanmaak tot afhandeling per draad, inclusief wachten op een model of gereedschap. Het doel van 100 tegelijk is niet gehaald.
+
+| Provider | Afgerond | Mislukt | Onderbroken |
+| --- | ---: | ---: | ---: |
+| OpenCode | 101 | 10 | 2 |
+| Devin | 123 | 4 | 1 |
+| Command Code | 68 | 9 | 4 |
+
+OpenCode Go leverde aanhoudend bruikbaar werk via Iceman, SubQ Savant 1.4 en Beam Contributor. OpenCode Console bereikte vaker modelgebonden quota. De korte proef over de bestaande OpenCode-catalogi telde 44 routes, waarvan 13 met bevestigde nulprijs. Drie Go-routes antwoordden. Tien bereikten hun quotum en 31 vielen buiten de prijs- of beschikbaarheidscriteria. Command Code gaf vier geslaagde CLI-proeven en leverde via Glyph Cluster, Flint 1.1 en Beam Contributor testwerk en reviews. Devin SWE-2.1 en SWE-2 Flash leverden via de standaardroute onder meer beeld- en integratiereviews. Tegen het einde meldden beide een nieuw vrij quotum na de deadline. De tabel telt opdrachtdraden. Publicatie vereiste daarna afzonderlijke acceptatie en een groene releasecontrole.
+
+Eén eerdere gratis DeepSeek-taak startte om 20:58:58 CET. Sinds de uitsluiting door de gebruiker om 21:02:28 CET is er geen nieuwe DeepSeek-taak gestart. De bestaande taak eindigde om 21:12:39 CET. Er zijn geen accounts aangemaakt of modelcredits gekocht. De lokale routeproeven staan in `.night/probe-opencode-current.jsonl` en `.night/probe-additional-models-live.json`. De telling staat in `.night/delegated-lifecycle-final.json`.
+
+## Afronding vanaf 07:00 CET · 7 december 2026
+
+Om 07:00 CET zijn grote wijzigingen gesloten. De controle om 07:00:28 vond een schone `main` op `2932d9d` met de geverifieerde spelruntime `f425a07919581a22`. De resterende oplevering betreft dit nachtrapport, de statuspagina en de bijgewerkte metingen in de README. De spelbouw, bewaarde runtimes en beelden zijn bevroren. De lokale momentopname staat in `.night/freeze-state.json`.
+
+Bij de rapportcontrole om 07:40 CET stonden 696 cycli in het lokale log. De hoogste gemeten bestandsgrootte van de projectmap en alle geregistreerde werkmappen samen was 17.002.182.646 bytes (17,00 GB). Geen meting ging boven 50 GB. Eén test in een lokale kandidaat faalde bij het detecteren van een onbereikbare OpenCode-CLI. De fout is die nacht gerepareerd.
+
+De openbare controle van 07:18 CET vergeleek opnieuw alle 31 Pages-bestanden byte voor byte. Sinds 06:32 CET waren er bij de rapportcontrole 14 geslaagde periodieke vergelijkingen van HTML, CSS en de appmodule. De openbare en lokale bewaking lopen door tot 08:00 CET. De bewijzen staan in `.night/release69-public-recheck-0718.json`, `.night/monitoring-at-report-publication.json`, `.night/public-health-until-0800.jsonl` en `.night/cycles.jsonl`.

@@ -1,23 +1,23 @@
-# Overnight handoff
+# Nachtstatus
 
-1. Public `main` has 62 verified first-parent merges through `99e5e4b`. All 31 deployed files match the 851,500-byte artifact, including two prior runtimes. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47745068887).
-2. The public phone restored an open day-3 park with 60 guests, €3,896.59 and the same save hash. The empty `track` query shows the warning at 390 px. All eleven public starter-day checks and all 221 Node tests pass on this release. The full public browser run on `1e3c3de` passed 186 checks across 31 groups, including both loads in each group.
-3. The deterministic physics run independently checked signed forces across 14,751,636 samples from 4,300 catalog routes, with 211 complete rides, 2,273 rollbacks, 1,816 stalls and no failed drafts. Two paid parks operated for 14 days each and their saves survived reload byte for byte. [Played parks](../README.md#compare-two-parks-over-14-days).
-4. On release `99e5e4b`, 5,000 synthetic visitors ran through 720 production animation frames at 60.01 fps. Draw p95 was 0.90 ms with zero dropped frames and long tasks. The slowest trusted Pages test clicks arrived at 1,087.1 ms desktop and 844.0 ms at 390 px. The first desktop navigation was the only one above one second.
-5. Ten primary references were checked for `2b2348d`. Freeze large changes at 07:00 CET and finish the evidence by 08:00 CET. At 04:47 CET the worktree-aware loop measured 13.70 GB against the 50 GB limit.
+Open Gravity Park en kies **Run test**. De starterbaan is meteen speelbaar. Wissel naar **Park** om het park te openen en een dag vooruit te gaan. [Speel Gravity Park](https://lucas-vdr-a11y.github.io/gravity-park/).
 
-All runtime work stays within this directory. Existing provider accounts only. No signup, no paid tokens/credits. DeepSeek excluded from new jobs. GitHub Pages workflow source is enabled.
+1. De laatste spelrelease is `2932d9d` met runtime `f425a07919581a22`. De 69 merges en één rechtstreekse documentatiecommit zijn met succes uitgerold. Alle 31 openbare bestanden komen overeen met het pakket van 856.415 bytes, inclusief twee oudere runtimes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47754806402).
+2. Alle 194 browsercontroles in 32 groepen slagen lokaal en op Pages. Lokaal zijn ook 221 Node-tests, 15 cachecontroles en 10 referentieopnamen groen. Op 390 px herstelde het open park met dezelfde opslagbytes. [Opslagwaarschuwing](screenshots/mobile-save-quota-warning.png) · [Hersteld park](screenshots/mobile-restored-open-park.png).
+3. De fysicaproef controleerde de G-krachten met teken op 14.751.636 meetpunten van 4.300 banen. Twee parken draaiden elk 14 dagen. De gematigde baan kreeg 2.022 bezoeken en verdiende €21.620,17 exploitatiewinst. De baan met hogere G-krachten kreeg 1.386 bezoeken en verdiende €14.365,83. [De twee parken](../README.md#compare-two-parks-over-14-days) · [De vier behaalde doelen](screenshots/all-park-milestones.png).
+4. De stressproef draaide 5.000 gelijktijdige synthetische bezoekers bij 60,01 fps. De p95-tekentijd is 1,30 ms, zonder gemiste frames. De gewone parklimiet is 450 bezoekers. [Bezoekers op telefoon](screenshots/mobile-park-cohort-crowd.png).
+5. De openbare opstartdoelstelling van één seconde is gemist. In nieuwe Chrome-processen duurde de mediane testklik 1.075,7 ms op desktop en 1.068,7 ms op 390 px. De delegatie bereikte maximaal 24 tegelijk openstaande opdrachtdraden. [Volledig nachtrapport](../NIGHTLY.md).
 
-## Working evidence
+## Zelf controleren
 
-- The latest launch is live at the [public game](https://lucas-vdr-a11y.github.io/gravity-park/). Enter `?track=1snhbs` and run the test to reproduce 20.06 s, 21.0 m/s, −1.17/+2.55 G and 0.075 kWh.
-- The four Command Code routes and both Devin standard routes passed real free-model probes. Three OpenCode Go routes passed, ten OpenCode routes hit quota and 31 failed eligibility. Flint 1.1 reached its 1,000-request cap and advertised a reset at 01:00 CET. Local evidence is in `.night/probe-opencode-current.jsonl` and `.night/probe-additional-models-live.json`.
-- `.night/quality-loop.log`, `.night/state.json` and `.night/cycles.jsonl` record file fingerprints, test/build receipts and project bytes. At 23:31 CET the project tree used 2.67 GB by file size. The delegated worktrees used about 1.37 GB of allocated space separately.
+```sh
+npm test
+npm run build
+node scripts/browser-regressions.mjs --groups \
+  --url https://lucas-vdr-a11y.github.io/gravity-park/ \
+  --expected-runtime-digest f425a07919581a22
+```
 
-## Previously verified (preserved)
-- `main` clean at ~21:48 CET (other worktree `.night/publish`). First verified gameplay merge `c99701d` pushed; GitHub Actions CI+deploy succeeded: https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47699552047. Published site played via T3 browser: https://lucas-vdr-a11y.github.io/gravity-park/ — Run test complete 41.68 s; Park Open/Next day: 71 guests, EUR 791.65 rev, 0.17 energy, 30.63 maintenance, 760.85 profit; no console errors.
-- Initial observed Pages visit (one load): FCP 628 ms, DOMContentLoaded 776 ms, load 780 ms (playability timing still to benchmark).
-- Local verified evidence (earlier): 68 tests green (`node --test`), 17/17 browser regression checks on production dist (`localhost:5175`), 202023 uncompressed bytes, five exact reference PNGs reviewed by distinct vision-capable free model SWE-2.1.
-- Provider probe (`.night/probe-opencode-current.jsonl`, gitignored): complete sweep 44 routes from CLI/catalog, 13 zero-price eligible, 3 Go passed, 10 baseline quota, 31 rejected (includes DeepSeek and missing Tidepool); no retries.
-- Park balance deployed in `10a426e` (CI/deploy https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47700017850). 69 tests and 17 browser flows passed at that point. First operated day: 75 guests and €803.81 profit. Visual comparison passed on desktop and mobile.
-- Four Command Code routes and both Devin standard routes passed the free-model probe. The OpenCode list exits with an error when catalog discovery fails.
+Lokale bewijzen staan in `.night/final-public-grouped.log`, `.night/release69-public-bytes.json`, `.night/final-startup-provenance.json` en `.night/guest-benchmark-final.json`.
+
+De spelcode staat vast sinds de controle om 07:00 CET. Om 07:40 CET stonden 696 lokale cycli en 14 geslaagde periodieke Pages-controles in de logs. De gemeten bestandsgrootte piekte op 17,00 GB bij een limiet van 50 GB.
