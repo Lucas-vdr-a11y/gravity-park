@@ -324,6 +324,16 @@ async function graphDigestAt(root, revision) {
   return digestRuntimeLeaves(leaves);
 }
 
+async function historicalGraphDigest(root, revision) {
+  const { digestRuntimeLeaves } = await releaseModule();
+  const source = git(root, ['show', `${revision}:scripts/runtime-files.mjs`]).toString('utf8');
+  const match = /REQUIRED_RUNTIME_FILES\s*=\s*Object\.freeze\(\s*\[([\s\S]*?)\]\s*\)/.exec(source);
+  assert.ok(match, 'historical runtime-files.mjs must be parseable');
+  const assetPaths = [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]).filter((rel) => rel !== 'index.html');
+  const leaves = new Map(assetPaths.map((rel) => [rel, git(root, ['show', `${revision}:${rel}`])]));
+  return digestRuntimeLeaves(leaves, assetPaths);
+}
+
 test('Pages packaging keeps the active graph plus two verified previous versioned graphs', async (t) => {
   const root = historyRoot();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -475,4 +485,82 @@ test('inspection gates the legacy unversioned set behind the Pages transition fl
   assert.equal(allowed.legacyFiles.length, REQUIRED_RUNTIME_FILES.length - 1);
   const strict = inspectRelease({ distRoot: dist });
   assert.equal(strict.ok, false, 'a plain release root must reject unversioned leftovers');
+});
+
+test('Pages artifact cap is the shared 1,000,000-byte runtime cap', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  commitAll(root, 'release');
+  runBuild(root);
+  const { packPagesRelease, verifyRuntimeGraph, runtimeAssetPaths, inspectRelease } = await releaseModule();
+  const distRoot = path.join(root, 'dist');
+  const outRoot = path.join(root, 'pages');
+  const active = inspectRelease({ distRoot });
+  assert.equal(active.ok, true, active.errors.join('\n'));
+  const index = fs.readFileSync(path.join(root, 'index.html'));
+  const leaves = new Map(runtimeAssetPaths().map((rel) => [rel, fs.readFileSync(path.join(distRoot, 'runtime', active.digest, rel))]));
+  const graphs = [0, 1].map((offset) => {
+    const padded = new Map(leaves);
+    padded.set('style.css', Buffer.concat([leaves.get('style.css'), Buffer.alloc(400_000 + offset * 1000, 0x78)]));
+    return verifyRuntimeGraph({ versioned: true, index, leaves: padded });
+  });
+  assert.throws(() => packPagesRelease({ distRoot, outRoot, graphs }), /cap|exceeds/);
+  assert.throws(() => packPagesRelease({ distRoot, outRoot, graphs, maxBytes: 5_000_000 }), /cap|exceeds/);
+  assert.equal(fs.existsSync(outRoot), false, 'rejected packages must not write an artifact');
+});
+
+test('Pages packaging retains a historical graph whose runtime file list changed after the prior release', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.rmSync(path.join(root, 'src', 'chart.js'));
+  const runtimeFilesPath = path.join(root, 'scripts', 'runtime-files.mjs');
+  fs.writeFileSync(runtimeFilesPath, fs.readFileSync(runtimeFilesPath, 'utf8').replace(/  'src\/chart\.js',\n/, ''));
+  const priorRevision = commitAll(root, 'r0 without chart.js');
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'src', 'chart.js'), path.join(root, 'src', 'chart.js'));
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'scripts', 'runtime-files.mjs'), runtimeFilesPath);
+  commitAll(root, 'r1 with chart.js');
+  runBuild(root);
+  const result = runRetain(root);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const pages = path.join(root, 'pages');
+  const { inspectRelease } = await releaseModule();
+  const release = inspectRelease({ distRoot: pages, sourceRoot: root });
+  assert.equal(release.ok, true, release.errors.join('\n'));
+  const expected = await historicalGraphDigest(root, priorRevision);
+  assert.equal(release.retainedDigests.length, 1, 'the changed historical graph is retained');
+  assert.equal(release.retainedDigests[0], expected, 'the retained graph keeps its historical digest');
+  assert.equal(fs.existsSync(path.join(pages, 'runtime', expected, 'src', 'chart.js')), false, 'the historical graph must not gain the later module');
+  assert.equal(fs.existsSync(path.join(pages, 'runtime', release.digest, 'src', 'chart.js')), true, 'the active graph keeps the current module');
+  assert.deepEqual(walkFiles(pages).filter((rel) => rel.endsWith('.html')), ['index.html'], 'no old HTML may be deployed');
+});
+
+test('Pages packaging fails closed when a shallow checkout finds one prior version', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  commitAll(root, 'r0');
+  fs.appendFileSync(path.join(root, 'src', 'physics.js'), '\n// r1\n');
+  commitAll(root, 'r1');
+  const cloneParent = scratch();
+  t.after(() => fs.rmSync(cloneParent, { recursive: true, force: true }));
+  const clone = path.join(cloneParent, 'shallow');
+  gitText(cloneParent, ['clone', '-q', '--depth', '2', `file://${root}`, clone]);
+  runBuild(clone);
+  const result = runRetain(clone);
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  assert.match(result.stderr, /shallow|fetch-depth/);
+});
+
+test('Pages packaging allows a genuinely short full history', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  commitAll(root, 'only release');
+  runBuild(root);
+  const result = runRetain(root);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const pages = path.join(root, 'pages');
+  const { inspectRelease } = await releaseModule();
+  const release = inspectRelease({ distRoot: pages, sourceRoot: root });
+  assert.equal(release.ok, true, release.errors.join('\n'));
+  assert.equal(release.retainedDigests.length, 0, 'a genuinely short full history has no prior graph');
+  assert.deepEqual(fs.readdirSync(path.join(pages, 'runtime')), [release.digest]);
 });

@@ -25,14 +25,14 @@ export const RUNTIME_DIR = 'runtime';
 export const RUNTIME_DIGEST_HEX = 16;
 export const MAX_RELEASE_BYTES = 1_000_000;
 /**
- * Pages retention bound. The active release keeps its 1 MB cap; the deployed
- * artifact may additionally hold at most two prior distinct runtime graphs
- * (during the first versioned deployment one unversioned legacy set counts as
- * one of them). A cached index lives at most 10 minutes, so two graphs cover a
- * normal deployment plus one skip. The whole artifact fails closed above 2 MB.
+ * Pages retention bound. The deployed artifact holds the active release plus
+ * at most two prior distinct runtime graphs (during the first versioned
+ * deployment one unversioned legacy set counts as one of them). The whole
+ * artifact must obey the same 1,000,000 decimal-byte cap as the active
+ * runtime; a CLI-provided limit may tighten that cap but cannot bypass it.
  */
 export const MAX_RETAINED_RUNTIME_GRAPHS = 2;
-export const MAX_PAGES_BYTES = 2_000_000;
+export const MAX_PAGES_BYTES = MAX_RELEASE_BYTES;
 const FRAME_DOMAIN = 'gravity-park-runtime-v1\n';
 const DIGEST_DIR_RE = /^[0-9a-f]{16,64}$/;
 
@@ -183,6 +183,17 @@ function walkFiles(dir, base = dir) {
   return files.sort();
 }
 
+/** Canonical runtime leaf order: the current runtime file order, unknown files last. */
+function orderRuntimePaths(paths) {
+  const order = new Map(runtimeAssetPaths().map((rel, index) => [rel, index]));
+  return [...paths].sort((a, b) => {
+    const rankA = order.has(a) ? order.get(a) : order.size;
+    const rankB = order.has(b) ? order.get(b) : order.size;
+    if (rankA !== rankB) return rankA - rankB;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+
 function dirBytes(dir) {
   let total = 0;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -235,6 +246,14 @@ export function buildRelease({ sourceRoot, outRoot, maxBytes = MAX_RELEASE_BYTES
 }
 
 /**
+ * The Pages artifact cap: the shared 1,000,000 decimal-byte runtime cap. A
+ * CLI-provided limit may tighten that cap but cannot bypass it.
+ */
+function resolvePagesByteCap(maxBytes) {
+  return Math.min(maxBytes, MAX_RELEASE_BYTES);
+}
+
+/**
  * Stage the Pages artifact: the exact active release plus already-verified
  * previous runtime graphs. Nothing is written until every graph, the size cap
  * and the retention bound have passed, so a failed package never leaves a
@@ -257,6 +276,7 @@ export function packPagesRelease({
   if (graphs.length > maxRetained) {
     throw new Error(`${graphs.length} runtime graph(s) exceed the retention bound of ${maxRetained}`);
   }
+  const cap = resolvePagesByteCap(maxBytes);
   const active = inspectRelease({ distRoot: dist });
   if (!active.ok) throw new Error(`active release is invalid: ${active.errors.join('; ')}`);
   if (active.retainedDigests.length > 0) throw new Error('input release must be active-only');
@@ -286,9 +306,9 @@ export function packPagesRelease({
     0
   );
   const plannedBytes = activeBytes + retainedBytes;
-  if (plannedBytes > maxBytes) {
+  if (plannedBytes > cap) {
     throw new Error(
-      `Pages artifact would be ${plannedBytes} byte(s) (${(plannedBytes / maxBytes).toFixed(1)} MB) and exceeds the ${maxBytes}-byte cap`
+      `Pages artifact would be ${plannedBytes} byte(s) (${(plannedBytes / cap).toFixed(1)} MB) and exceeds the ${cap}-byte cap`
     );
   }
 
@@ -308,7 +328,11 @@ export function packPagesRelease({
     fs.rmSync(out, { recursive: true, force: true });
     throw new Error(message);
   };
-  const final = inspectRelease({ distRoot: out, sourceRoot, allowLegacy: legacyGraphs.length > 0 });
+  const versionAssetPaths = new Map();
+  for (const graph of checked) {
+    if (graph.kind === 'versioned') versionAssetPaths.set(graph.digest, graph.assetPaths);
+  }
+  const final = inspectRelease({ distRoot: out, sourceRoot, allowLegacy: legacyGraphs.length > 0, versionAssetPaths });
   if (!final.ok) return fail(`packaged Pages artifact failed inspection: ${final.errors.join('; ')}`);
   if (final.digest !== active.digest) return fail(`packaged active digest ${final.digest} does not match ${active.digest}`);
   const actualRetained = [...final.retainedDigests].sort();
@@ -324,7 +348,7 @@ export function packPagesRelease({
     if (actual.size !== legacyGraphs[0].leaves.size) return fail('packaged legacy set has unexpected files');
   }
   const totalBytes = dirBytes(out);
-  if (totalBytes > maxBytes) return fail(`packaged Pages artifact is ${totalBytes} byte(s), above the ${maxBytes}-byte cap`);
+  if (totalBytes > cap) return fail(`packaged Pages artifact is ${totalBytes} byte(s), above the ${cap}-byte cap`);
   return {
     ok: true,
     digest: final.digest,
@@ -341,10 +365,12 @@ export function packPagesRelease({
  * Inspect a release directory. With sourceRoot it also proves the active
  * runtime and generated index exactly match the current source (tamper and
  * missing files fail). Retained old version directories are allowed when
- * allowRetained is true and are validated on their own. allowLegacy accepts
- * the one bounded unversioned set an old cached index may still request.
+ * allowRetained is true and are validated on their own, against their own
+ * verified path order (versionAssetPaths) or, without it, against the files
+ * they actually contain. allowLegacy accepts the one bounded unversioned set
+ * an old cached index may still request.
  */
-export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = true, allowLegacy = false }) {
+export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = true, allowLegacy = false, versionAssetPaths = null }) {
   const errors = [];
   const result = {
     ok: false,
@@ -462,15 +488,25 @@ export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = tr
       continue;
     }
     const dir = path.join(runtimeRoot, name);
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+      errors.push(`retained runtime ${RUNTIME_DIR}/${name} directory is missing`);
+      continue;
+    }
     const present = walkFiles(dir);
     const presentSet = new Set(present);
-    const missing = expectedAssets.filter((rel) => !presentSet.has(rel));
+    // A retained graph is checked against its own verified path order; when
+    // that metadata is not supplied, the directory's own files define it.
+    const expectedPaths = versionAssetPaths && versionAssetPaths.has(name)
+      ? versionAssetPaths.get(name)
+      : orderRuntimePaths(present);
+    const expectedSet = new Set(expectedPaths);
+    const missing = expectedPaths.filter((rel) => !presentSet.has(rel));
     const extra = present.filter((rel) => !expectedSet.has(rel));
     for (const rel of missing) errors.push(`retained runtime ${RUNTIME_DIR}/${name} is missing ${rel}`);
     for (const rel of extra) errors.push(`retained runtime ${RUNTIME_DIR}/${name} has unexpected ${rel}`);
     if (missing.length === 0 && extra.length === 0) {
-      const buffers = new Map(expectedAssets.map((rel) => [rel, fs.readFileSync(path.join(dir, rel))]));
-      const computed = digestForBuffers(buffers);
+      const buffers = new Map(expectedPaths.map((rel) => [rel, fs.readFileSync(path.join(dir, rel))]));
+      const computed = digestForBuffers(buffers, expectedPaths);
       if (computed !== name) {
         errors.push(`retained runtime ${RUNTIME_DIR}/${name} content digest is ${computed}`);
       } else {

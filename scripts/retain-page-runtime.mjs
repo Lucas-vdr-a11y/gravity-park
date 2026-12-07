@@ -5,17 +5,20 @@
  * Pages serves the index with max-age=600, so a client can keep using the
  * previous index for up to 10 minutes after a deployment. This step keeps the
  * active graph plus at most MAX_RETAINED_RUNTIME_GRAPHS previous distinct
- * runtime graphs so that cached index still resolves every CSS/ES module.
- * During the first versioned deployment exactly one legacy unversioned set is
- * retained instead, and it counts against the same cap. Old index.html files
- * are never deployed: only runtime leaves and the one active index.
+ * runtime graphs; the whole artifact must obey the same 1,000,000 decimal-byte
+ * cap as the active runtime. During the first versioned deployment exactly
+ * one legacy unversioned set is retained instead, and it counts against the
+ * same bound. Old index.html files are never deployed: only runtime leaves
+ * and the one active index.
  *
  * History is read from first-parent Git revisions with `git show`/`git ls-tree`
  * only: no checkout, no worktree and no old source is executed. A revision is
  * treated as versioned when its tree contains scripts/release-runtime.mjs;
  * otherwise it is the legacy unversioned layout. The walk is bounded by
  * MAX_FIRST_PARENTS (matching the workflow checkout depth) and fails closed
- * when a shallow checkout cannot reach a required previous graph.
+ * when a shallow checkout cannot reach the required previous graph: the
+ * retention needs the second prior runtime graph or a real legacy terminus
+ * before it may package.
  *
  * Node 22, no dependencies.
  */
@@ -142,25 +145,31 @@ function main() {
   const parents = revisions.slice(1);
 
   const graphs = [];
+  let terminus = false;
   for (const revision of parents) {
     const graph = readGraph(repo, revision);
     if (graph.kind === 'legacy') {
       // Only the newest legacy set can still be cached; nothing older can be versioned.
       if (!graphs.some((item) => item.kind === 'legacy')) graphs.push(graph);
+      terminus = true;
       break;
     }
     if (graph.digest === active.digest) continue;
     if (graphs.some((item) => item.kind === 'versioned' && item.digest === graph.digest)) continue;
     graphs.push(graph);
-    if (graphs.length >= options.maxRetained) break;
+    if (graphs.length >= options.maxRetained) {
+      terminus = true;
+      break;
+    }
   }
 
   if (parents.length === 0 && shallow) {
     throw new Error('shallow checkout has no first parent; set the Pages checkout fetch-depth to at least 2');
   }
-  if (graphs.length === 0 && parents.length > 0 && shallow) {
+  if (shallow && !terminus) {
     throw new Error(
-      `no distinct previous runtime graph within ${parents.length} first parent(s) of a shallow checkout; increase fetch-depth`
+      `shallow checkout can only reach ${parents.length} first parent(s); ` +
+      `it cannot establish the second prior runtime graph or a real legacy terminus; increase fetch-depth`
     );
   }
 
