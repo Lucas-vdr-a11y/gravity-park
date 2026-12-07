@@ -30,6 +30,8 @@
  *   session. A group that throws (for example a CDP timeout) is receipted as
  *   incomplete, the run continues, and the exit status stays non-zero.
  * - --group <name>: one group only (implies --groups).
+ * - --url <url>: the app under test. A non-loopback URL is probed as given
+ *   (full path, HTTPS included) and is never replaced by a local dev server.
  * - --reference-pack: the ten reference captures, unchanged.
  * - --static-dir <dir>: serve a built dist instead of starting the dev server.
  *
@@ -46,6 +48,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -102,27 +105,44 @@ function findChrome() {
   throw new Error('Chrome not found');
 }
 
-function httpGet(url) {
+function httpGet(url, timeoutMs = 0) {
   return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
-      let d = '';
-      res.on('data', (c) => (d += c));
-      res.on('end', () => resolve({ status: res.statusCode, body: d }));
+    const target = new URL(url);
+    const transport = target.protocol === 'https:' ? https : target.protocol === 'http:' ? http : null;
+    if (!transport) {
+      reject(new Error(`unsupported URL protocol for ${url}: ${target.protocol}`));
+      return;
+    }
+    const options = timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {};
+    transport.get(target, options, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+      res.on('error', reject);
     }).on('error', reject);
   });
 }
 
 async function waitForServer(url, timeoutMs = 30000) {
-  const origin = new URL(url).origin;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const r = await httpGet(origin);
-      if (r.status < 500) return true;
+      // Probe the full application URL (path and query included) over the
+      // transport its scheme names, with each attempt bounded by the budget.
+      const r = await httpGet(url, Math.max(1, deadline - Date.now()));
+      if (r.status >= 200 && r.status < 400) return true;
     } catch {}
+    if (Date.now() >= deadline) break;
     await sleep(400);
   }
   return false;
+}
+
+function isLoopbackUrl(url) {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' ||
+    host === '0.0.0.0' || (net.isIPv4(host) && host.startsWith('127.'));
 }
 
 async function getFreePort() {
@@ -356,7 +376,13 @@ async function main() {
     urlArg = `${served.url}/`;
     log('serving static dir', STATIC_DIR, 'at', urlArg);
   } else if (!RELEASE_CACHE) {
-    if (!(await waitForServer(urlArg, 2000))) {
+    const loopback = isLoopbackUrl(urlArg);
+    const probeMs = loopback ? 2000 : 5000;
+    if (!(await waitForServer(urlArg, probeMs))) {
+      if (!loopback) {
+        console.error(`[browser-regressions] target not reachable at ${urlArg}; not starting a local dev server for a non-loopback URL`);
+        process.exit(1);
+      }
       log('starting dev server on', new URL(urlArg).port || '5173');
       const port = new URL(urlArg).port || '5173';
       devProc = spawn('npm', ['run', 'dev', '--', '--port', String(port)], { cwd: ROOT, stdio: 'ignore', detached: false });
@@ -2307,6 +2333,117 @@ async function main() {
         /keep the initial station/i.test(protectedStation.statusText)
     );
 
+  }
+
+  async function groupDialogHistory() {
+    // Real repro: Clear track, open How to play, press Ctrl+Z while the modal
+    // Close button has focus. Undo/redo must not mutate the paid track behind
+    // the dialog; Escape must still close it natively; undo works after close.
+    await resetApp(urlArg);
+    const starter = await snap();
+    const rawSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    const dialogState = () => evFn(() => {
+      const d = document.getElementById('help-dialog');
+      const active = document.activeElement;
+      return {
+        open: !!d?.open,
+        activeAction: active?.dataset?.action || null,
+        activeId: active?.id || null,
+        activeInDialog: !!(d && active && d.contains(active)),
+      };
+    });
+
+    const clearClick = await clickSelector('[data-action="clear"]');
+    const cleared = await snap();
+    const clearedSave = await rawSave();
+    record(
+      'clear track leaves one station and refunds to 8700 €',
+      'trusted Clear track on a fresh game leaves only the station and cash at 8700 €',
+      `click=${JSON.stringify(clearClick)} track=${JSON.stringify(cleared.track)} cash=${cleared.cash} saveBytes=${(clearedSave || '').length}`,
+      clearClick.ok && cleared.track.length === 1 && cleared.track[0] === 'station' && cleared.cash === 8700 && typeof clearedSave === 'string' && clearedSave.includes('"cash":8700')
+    );
+
+    const helpClick = await clickSelector('[data-action="help"]');
+    await sleep(200);
+    const opened = await dialogState();
+    const beforeKey = await snap();
+    const beforeKeySave = await rawSave();
+
+    await pressKey('z', 'KeyZ', 90, undefined, 2);
+    await sleep(200);
+    const afterUndoKey = await snap();
+    const afterUndoKeySave = await rawSave();
+    const afterUndoDialog = await dialogState();
+    record(
+      'Ctrl+Z does not undo while the How to play dialog is open',
+      'while the modal Close button is focused, Ctrl+Z leaves the cleared track, cash and save unchanged and leaves the dialog open',
+      `helpClick=${JSON.stringify(helpClick)} opened=${JSON.stringify(opened)} before=${JSON.stringify({ track: beforeKey.track, cash: beforeKey.cash, saveBytes: (beforeKeySave || '').length })} after=${JSON.stringify({ track: afterUndoKey.track, cash: afterUndoKey.cash, saveBytes: (afterUndoKeySave || '').length })} dialog=${JSON.stringify(afterUndoDialog)}`,
+      helpClick.ok && opened.open && opened.activeAction === 'close-help' && opened.activeInDialog &&
+        beforeKey.track.length === 1 && beforeKey.track[0] === 'station' && beforeKey.cash === 8700 &&
+        afterUndoKey.track.length === 1 && afterUndoKey.track[0] === 'station' && afterUndoKey.cash === 8700 &&
+        afterUndoKeySave === beforeKeySave && afterUndoDialog.open
+    );
+
+    await pressKey('Escape', 'Escape', 27);
+    await sleep(200);
+    const afterEscape = await dialogState();
+    record(
+      'Escape closes the How to play dialog without being prevented',
+      'pressing Escape closes the native modal dialog',
+      `dialog=${JSON.stringify(afterEscape)}`,
+      afterEscape.open === false
+    );
+
+    const beforePostCloseUndo = await snap();
+    await pressKey('z', 'KeyZ', 90, undefined, 2);
+    await sleep(250);
+    const afterUndo = await snap();
+    const afterUndoSave = await rawSave();
+    record(
+      'Ctrl+Z undoes the cleared track after the dialog closes',
+      'after the dialog closes, Ctrl+Z restores the starter track and starter cash from the cleared state',
+      `before=${JSON.stringify({ track: beforePostCloseUndo.track, cash: beforePostCloseUndo.cash })} after=${JSON.stringify({ track: afterUndo.track, cash: afterUndo.cash })} saveHas8700=${(afterUndoSave || '').includes('"cash":8700')} saveHas2500=${(afterUndoSave || '').includes('"cash":2500')}`,
+      beforePostCloseUndo.track.length === 1 && beforePostCloseUndo.cash === 8700 &&
+        afterUndo.track.join() === starter.track.join() && afterUndo.cash === starter.cash &&
+        typeof afterUndoSave === 'string' && afterUndoSave.includes('"cash":2500') && !afterUndoSave.includes('"cash":8700')
+    );
+
+    // Redo is now available (undo restored starter). Open dialog and prove the
+    // same guard blocks redo; then close and prove redo works.
+    const helpClick2 = await clickSelector('[data-action="help"]');
+    await sleep(200);
+    const opened2 = await dialogState();
+    const beforeRedoKey = await snap();
+    const beforeRedoSave = await rawSave();
+    await pressKey('y', 'KeyY', 89, undefined, 2);
+    await sleep(200);
+    const afterRedoKey = await snap();
+    const afterRedoKeySave = await rawSave();
+    const afterRedoDialog = await dialogState();
+    record(
+      'Ctrl+Y does not redo while the How to play dialog is open',
+      'while the modal dialog is focused, Ctrl+Y leaves the restored starter track, cash and save unchanged and leaves the dialog open',
+      `helpClick=${JSON.stringify(helpClick2)} opened=${JSON.stringify(opened2)} before=${JSON.stringify({ track: beforeRedoKey.track, cash: beforeRedoKey.cash })} after=${JSON.stringify({ track: afterRedoKey.track, cash: afterRedoKey.cash })} dialog=${JSON.stringify(afterRedoDialog)}`,
+      helpClick2.ok && opened2.open && opened2.activeAction === 'close-help' && opened2.activeInDialog &&
+        afterRedoKey.track.join() === starter.track.join() && afterRedoKey.cash === starter.cash &&
+        afterRedoKeySave === beforeRedoSave && afterRedoDialog.open
+    );
+
+    await pressKey('Escape', 'Escape', 27);
+    await sleep(200);
+    const afterEscape2 = await dialogState();
+    await pressKey('y', 'KeyY', 89, undefined, 2);
+    await sleep(250);
+    const afterRedo = await snap();
+    const afterRedoSave = await rawSave();
+    record(
+      'Ctrl+Y redoes after the dialog closes',
+      'after Escape closes the dialog, Ctrl+Y reapplies the cleared track and refunded cash',
+      `dialogClosed=${JSON.stringify(afterEscape2)} track=${JSON.stringify(afterRedo.track)} cash=${afterRedo.cash} saveHas8700=${(afterRedoSave || '').includes('"cash":8700')}`,
+      afterEscape2.open === false &&
+        afterRedo.track.length === 1 && afterRedo.track[0] === 'station' && afterRedo.cash === 8700 &&
+        typeof afterRedoSave === 'string' && afterRedoSave.includes('"cash":8700')
+    );
   }
 
   async function groupStarterDay() {
@@ -5488,6 +5625,7 @@ async function main() {
     { name: 'chart-accessibility', run: groupChartAccessibility },
     { name: 'turns', run: groupTurns },
     { name: 'timeline', run: groupTimeline },
+    { name: 'dialog-history', run: groupDialogHistory },
     { name: 'starter-day', run: groupStarterDay },
     { name: 'share', run: groupShare },
     { name: 'shared-edit-receipt', run: groupSharedEditReceipt },

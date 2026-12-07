@@ -322,3 +322,16 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 ## Focus bij delen met een geweigerd klembord · 7 december 2026, 03:21 CET
 
 - Enter op Share track behoudt de focus nadat de browser de gewone klembordtoegang weigert. Wie vóór de vertraagde weigering naar Help tabt, houdt daar de focus. Vóór de fix verdwenen beide focusposities. Alle zes gerichte browsercontroles slagen nu. De link blijft hetzelfde en de opslagbytes blijven gelijk. [Desktop](docs/screenshots/share-keyboard-focus.png) · [Telefoon](docs/screenshots/mobile-share-keyboard-focus.png).
+
+- Merge 53 `562fb46` staat live. Alle zes Share-controles slagen ook tegen de openbare HTTPS-site, met behoud van de exacte opslagbytes. Het volledige uitrolpakket meet 847.372 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47735083133).
+
+## Browserproeven op de openbare site · 7 december 2026, 03:28 CET
+
+- De bestaande Chrome-proeven kunnen nu de volledige HTTPS-URL van de gepubliceerde game controleren. Een onbereikbare externe URL levert een fout op zonder lokale ontwikkelserver te starten. De controletests voor een lokaal doel blijven groen.
+- De openbare controles tellen vijf geslaagde stappen voor gedeelde bewerkingen, twee voor bezoekstops, acht voor de padmelding en zes voor Share. De brede lokale gecombineerde proef omvat 143 geslaagde controles in 30 groepen en alle 129 controles uit de vorige set.
+
+- Merge 54 `ca31d3a` staat live. De app laadt dezelfde runtime `5e67c9ded33ab90d`. Het volledige pakket blijft 847.372 bytes en bevat twee eerdere runtimes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47736384567).
+
+## Sneltoetsen wanneer Help openstaat · 7 december 2026, 03:35 CET
+
+- Ctrl+Z en Ctrl+Y veranderen het park niet zolang How to play openstaat. De gewone Escape sluit Help. Daarna werken de sneltoetsen weer. De drie controles die op de oude bouw faalden, slagen nu. De zeven gerichte browsercontroles vergelijken onder meer de baan, kas, opslagbytes en focus. [Desktop](docs/screenshots/help-keyboard-focus.png) · [Telefoon](docs/screenshots/mobile-help-keyboard-focus.png).
