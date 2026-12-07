@@ -1098,7 +1098,6 @@ function renderSummary() {
     setText($('chart-caption'), caption);
     $('chart-caption')?.setAttribute('title', conflict?.detail || '');
   }
-
 }
 
 function renderParkDetails() {
