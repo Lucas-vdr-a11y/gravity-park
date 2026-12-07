@@ -36,7 +36,7 @@ The Airtime Goal is visible before the first run. Test a design you built or ado
 ## Controls
 
 - **Tabs:** Build / Test / Park.
-- **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step.
+- **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step. Use Tab to reach a timeline step. Enter keeps focus on it, and deleting a focused step moves focus to the next available step. [Desktop timeline](docs/screenshots/timeline-keyboard-focus.png) · [Mobile timeline](docs/screenshots/mobile-timeline-keyboard-focus.png).
 - **Test:** Run test, then click or drag the G chart to pause and pick a point. Use `Left/Right`, `PageUp/PageDown` or `Home/End` to move between samples. `Space` toggles playback. [Desktop chart](docs/screenshots/telemetry-scrub.png) · [Mobile chart](docs/screenshots/mobile-telemetry-scrub.png).
 - **Park:** choose a facility, then move the selected tile with the arrow keys or pointer. Press `Enter`/`Space` or click to place it. Press `Escape` to cancel placement. Drag the model with a mouse or pen to pan. On the focused map, use `+`/`−` to zoom, arrows to pan when no facility is selected and `0` to reset. [Zoomed map](docs/screenshots/map-camera-inspect.png) · [Mobile fit](docs/screenshots/mobile-map-fit.png). [Keyboard placement](docs/screenshots/keyboard-park-placement.png) · [Mobile placement](docs/screenshots/mobile-park-placement.png).
 - **General:** all controls are keyboard reachable; the Help dialog explains the basics.
@@ -53,10 +53,18 @@ Requires Node 22+ for the built-in test runner used by this project.
 ```sh
 npm run dev    # local static dev server (default http://127.0.0.1:5173)
 npm test       # node --test
-npm run build  # copies the runtime to dist/ and enforces the 1 MB budget
+npm run build  # builds a single versioned runtime under the 1 MB budget
 ```
 
 There are no runtime dependencies. Useful references: [technical contracts](docs/CONTRACT.md), [nightly log](NIGHTLY.md), [status](docs/NIGHT-STATUS.md).
+
+### Pages release
+
+The built page loads its stylesheet and every JavaScript module from one content-versioned directory. Pages keeps up to two previous runtime graphs for cached pages, including the unversioned files during the first transition. The complete uploaded artifact must fit within 1,000,000 bytes. The retention walk starts at the previous main commit reported by GitHub for the push. Each retained graph uses the file list from its own revision. After building, run `node scripts/browser-regressions.mjs --release-cache --static-dir dist --port 0` to verify two releases on the same origin with a warm Chrome cache.
+
+### Browser regressions
+
+Run `npm run build`, then run `node scripts/browser-regressions.mjs --groups --static-dir dist --port 0`. Each group opens a fresh Chrome process with a separate profile. The final report identifies the served runtime and records every group, check, and browser error. A missing or failed group makes the command exit unsuccessfully. To rerun one group, use `--group camera` in place of `--groups`.
 
 ### Reference captures
 

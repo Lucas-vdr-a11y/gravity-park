@@ -11,7 +11,9 @@
  * same bound. Old index.html files are never deployed: only runtime leaves
  * and the one active index.
  *
- * History is read from first-parent Git revisions with `git show`/`git ls-tree`
+ * History starts at the previous main tip supplied by Pages CI. Subsequent
+ * candidates follow its first parents. Git reads repository blobs with
+ * `git show`/`git ls-tree`
  * only: no checkout, no worktree and no old source is executed. A revision is
  * treated as versioned when its tree contains scripts/release-runtime.mjs;
  * otherwise it is the legacy unversioned layout. The walk is bounded by
@@ -37,7 +39,7 @@ import {
 const MAX_FIRST_PARENTS = 32;
 
 function usage() {
-  return 'usage: node scripts/retain-page-runtime.mjs [--repo DIR] [--dist DIR] [--out DIR] [--max-bytes N] [--max-retained N] [--max-first-parents N]';
+  return 'usage: node scripts/retain-page-runtime.mjs [--repo DIR] [--dist DIR] [--out DIR] [--previous-head SHA] [--max-bytes N] [--max-retained N] [--max-first-parents N]';
 }
 
 function parseCount(name, value) {
@@ -50,6 +52,7 @@ function parseArgs(argv) {
     repo: process.cwd(),
     dist: null,
     out: null,
+    previousHead: null,
     maxBytes: MAX_PAGES_BYTES,
     maxRetained: MAX_RETAINED_RUNTIME_GRAPHS,
     maxFirstParents: MAX_FIRST_PARENTS,
@@ -64,14 +67,21 @@ function parseArgs(argv) {
     if (arg === '--repo') options.repo = take();
     else if (arg === '--dist') options.dist = take();
     else if (arg === '--out') options.out = take();
+    else if (arg === '--previous-head') options.previousHead = take();
     else if (arg === '--max-bytes') options.maxBytes = parseCount(arg, take());
     else if (arg === '--max-retained') options.maxRetained = parseCount(arg, take());
     else if (arg === '--max-first-parents') options.maxFirstParents = parseCount(arg, take());
     else if (arg === '--help' || arg === '-h') { console.log(usage()); process.exit(0); }
     else throw new Error(`unknown argument ${arg}`);
   }
+  if (options.previousHead !== null && !/^[0-9a-f]{40}$/.test(options.previousHead)) {
+    throw new Error('--previous-head expects a full Git commit SHA');
+  }
   if (options.maxFirstParents < 1) throw new Error('--max-first-parents must be at least 1');
   if (options.maxRetained < 1) throw new Error('--max-retained must be at least 1');
+  if (options.maxRetained > MAX_RETAINED_RUNTIME_GRAPHS) {
+    throw new Error(`--max-retained must be at most ${MAX_RETAINED_RUNTIME_GRAPHS}`);
+  }
   return options;
 }
 
@@ -116,14 +126,32 @@ function parseRuntimeFiles(source) {
 function readGraph(repo, revision) {
   const index = gitShow(repo, revision, 'index.html');
   const versioned = gitHas(repo, revision, 'scripts/release-runtime.mjs');
-  const leaves = new Map([['style.css', gitShow(repo, revision, 'style.css')]]);
-  for (const rel of gitTree(repo, revision, 'src')) {
-    if (rel.endsWith('.js')) leaves.set(rel, gitShow(repo, revision, rel));
-  }
-  const assetPaths = versioned
+  const assetPaths = versioned || gitHas(repo, revision, 'scripts/runtime-files.mjs')
     ? parseRuntimeFiles(gitShow(repo, revision, 'scripts/runtime-files.mjs')).filter((rel) => rel !== 'index.html')
     : null;
+  const paths = assetPaths ?? ['style.css', ...gitTree(repo, revision, 'src').filter((rel) => rel.endsWith('.js'))];
+  const leaves = new Map();
+  for (const rel of paths) {
+    if (!gitHas(repo, revision, rel)) {
+      throw new Error(`missing runtime leaf ${rel} at ${revision.slice(0, 12)}`);
+    }
+    leaves.set(rel, gitShow(repo, revision, rel));
+  }
   return verifyRuntimeGraph({ revision, versioned, index, leaves, assetPaths });
+}
+
+function previousRevisions(repo, head, options) {
+  const { previousHead, maxFirstParents } = options;
+  if (previousHead === '0'.repeat(40)) return [];
+  if (previousHead !== null) {
+    if (previousHead === head) throw new Error('previous main head must differ from the current head');
+    git(repo, ['merge-base', '--is-ancestor', previousHead, head]);
+  }
+  const limit = maxFirstParents + (previousHead === null ? 1 : 0);
+  const revisions = gitText(repo, ['rev-list', '--first-parent', `--max-count=${limit}`, previousHead ?? head])
+    .split('\n')
+    .filter(Boolean);
+  return previousHead === null ? revisions.slice(1) : revisions;
 }
 
 function main() {
@@ -139,10 +167,8 @@ function main() {
 
   const head = gitText(repo, ['rev-parse', 'HEAD']);
   const shallow = gitText(repo, ['rev-parse', '--is-shallow-repository']) === 'true';
-  const revisions = gitText(repo, ['rev-list', '--first-parent', `--max-count=${options.maxFirstParents + 1}`, head])
-    .split('\n')
-    .filter(Boolean);
-  const parents = revisions.slice(1);
+  const parents = previousRevisions(repo, head, options);
+  const firstPush = options.previousHead === '0'.repeat(40);
 
   const graphs = [];
   let terminus = false;
@@ -163,10 +189,10 @@ function main() {
     }
   }
 
-  if (parents.length === 0 && shallow) {
+  if (parents.length === 0 && shallow && !firstPush) {
     throw new Error('shallow checkout has no first parent; set the Pages checkout fetch-depth to at least 2');
   }
-  if (shallow && !terminus) {
+  if (shallow && !terminus && !firstPush) {
     throw new Error(
       `shallow checkout can only reach ${parents.length} first parent(s); ` +
       `it cannot establish the second prior runtime graph or a real legacy terminus; increase fetch-depth`

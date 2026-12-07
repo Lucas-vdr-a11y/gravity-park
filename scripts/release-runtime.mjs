@@ -200,10 +200,14 @@ function normalizeRuntimeLeaves(leaves) {
   const normalized = new Map();
   for (const [rel, data] of source) {
     if (rel === 'index.html') throw new Error('runtime leaves must not include index.html');
-    if (rel !== 'style.css' && !/^src\/[^/]+\.js$/.test(rel)) throw new Error(`unexpected runtime leaf ${rel}`);
+    const segments = rel.split('/');
+    const modulePath = segments.length >= 2 && segments[0] === 'src' && rel.endsWith('.js') &&
+      segments.every((segment) => segment && !segment.startsWith('.') && !/[\\\u0000-\u001f\u007f]/.test(segment));
+    if (rel !== 'style.css' && !modulePath) throw new Error(`unexpected runtime leaf ${rel}`);
     normalized.set(rel, asBuffer(data, rel));
   }
   if (!normalized.has('style.css')) throw new Error('runtime leaves must include style.css');
+  if (!normalized.has('src/app.js')) throw new Error('runtime leaves must include src/app.js');
   return normalized;
 }
 
@@ -224,7 +228,6 @@ export function verifyRuntimeGraph({ revision = null, versioned, index, leaves, 
     if (styleCount !== 1 || entryCount !== 1 || indexText.includes('./runtime/')) {
       throw new Error(`legacy index${where} must reference ./style.css and ./src/app.js exactly once`);
     }
-    if (!normalized.has('src/app.js')) throw new Error(`legacy runtime${where} is missing src/app.js`);
     return { revision, kind: 'legacy', digest: null, index: indexBuffer, leaves: normalized, assetPaths: null };
   }
   const paths = assetPaths ? [...assetPaths] : runtimeAssetPaths();
@@ -245,6 +248,7 @@ function walkFiles(dir, base = dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) files.push(...walkFiles(full, base));
     else if (entry.isFile()) files.push(path.relative(base, full).split(path.sep).join('/'));
+    else throw new Error(`unsupported release entry: ${path.relative(base, full)}`);
   }
   return files.sort();
 }
@@ -316,6 +320,9 @@ export function buildRelease({ sourceRoot, outRoot, maxBytes = MAX_RELEASE_BYTES
  * CLI-provided limit may tighten that cap but cannot bypass it.
  */
 function resolvePagesByteCap(maxBytes) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    throw new Error('Pages byte cap must be a nonnegative safe integer');
+  }
   return Math.min(maxBytes, MAX_RELEASE_BYTES);
 }
 
@@ -338,6 +345,9 @@ export function packPagesRelease({
   if (dist === out) throw new Error('dist and Pages output must differ');
   if (out.startsWith(dist + path.sep) || dist.startsWith(out + path.sep)) {
     throw new Error('dist and Pages output must not contain each other');
+  }
+  if (!Number.isInteger(maxRetained) || maxRetained < 0 || maxRetained > MAX_RETAINED_RUNTIME_GRAPHS) {
+    throw new Error(`Pages retention bound must be between 0 and ${MAX_RETAINED_RUNTIME_GRAPHS}`);
   }
   if (graphs.length > maxRetained) {
     throw new Error(`${graphs.length} runtime graph(s) exceed the retention bound of ${maxRetained}`);
@@ -451,8 +461,16 @@ export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = tr
     totalBytes: 0,
     errors,
   };
-  if (!fs.existsSync(distRoot) || !fs.statSync(distRoot).isDirectory()) {
+  if (!fs.lstatSync(distRoot, { throwIfNoEntry: false })?.isDirectory()) {
     errors.push(`release root is not a directory: ${distRoot}`);
+    return result;
+  }
+
+  let releaseFiles;
+  try {
+    releaseFiles = walkFiles(distRoot);
+  } catch (error) {
+    errors.push(error.message);
     return result;
   }
 
@@ -610,7 +628,7 @@ export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = tr
     }
   }
 
-  for (const rel of walkFiles(distRoot)) {
+  for (const rel of releaseFiles) {
     if (rel === 'index.html') continue;
     const parts = rel.split('/');
     if (parts[0] === RUNTIME_DIR && parts.length >= 3 && isRuntimeVersionName(parts[1])) continue;

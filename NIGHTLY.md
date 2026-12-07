@@ -236,3 +236,29 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 39 `6566576` staat live met **Return to my park**. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47724944022).
 - De laatste gespeelde dag blijft in Finances staan bij een prijswijziging, onderhoud en herladen. De factuur van de lancering noemt nog steeds €14,04 capaciteit en €579,42 dagwinst. Het onderhoud van €60,68 gaat in het cumulatieve overzicht, met €518,74 totale winst. [Desktop](docs/screenshots/last-operating-day.png) · [Telefoon](docs/screenshots/mobile-last-operating-day.png).
 - Twee gerichte controles faalden vóór de wijziging en slagen nu, ook voor een oudere opslag die de oorspronkelijke dagafrekening nog bevat. De geïntegreerde bouw bevat 291.250 bytes en alle 185 Node-tests zijn groen.
+
+## Eén runtimeversie per uitrol · 7 december 2026, 02:02 CET
+
+- Merge 40 `30cbb8b` met de dagafrekening staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47725218701).
+- Een warme openbare browsertab kreeg de nieuwe HTML en hergebruikte de oude versies van `app.js` en `park.js`. Daardoor ontbrak de nieuwe dagafrekening. De nieuwe HTML wijst alle stijl- en moduleverzoeken naar één inhoudsversie.
+- De Chrome-proef wisselt twee builds op hetzelfde adres zonder de cache te wissen. Alleen een wijziging in een afhankelijkheid volstaat om alle actieve URL’s te vernieuwen. De proef laadt ook de vorige versie en de oudere ongenummerde HTML uit het nieuwe pakket. 13 browsercontroles en 206 Node-tests geslaagd.
+- De actieve build bevat 291.300 bytes. De eerste overgang bevat 556.043 bytes inclusief de vorige ongenummerde bestanden, gecontroleerd met een lokale Git-kloon op diepte 32. De hele uitrol past binnen 1.000.000 bytes en het pakket weigert ontbrekende historie, ongeldige koppelingen of beschadigde bestanden.
+- Tien nieuwe referentiebeelden komen van build `f18345c4c22b905c`, met nul browserfouten. [Bouwen](docs/screenshots/build.png) · [Testrit](docs/screenshots/test.png) · [Parkdag](docs/screenshots/park.png) · [Telefoongrafiek](docs/screenshots/mobile-test-plot.png).
+
+## Herstartbare browsertests · 7 december 2026, 02:21 CET
+
+- Merge 41 `2e1c0b0` staat live. Een warme Chrome-tab laadde alle tien onderdelen van runtime `f18345c4c22b905c`. De vorige ongenummerde module bleef beschikbaar. Op 390 px slaagden een echte testrit en terugkeer naar het opgeslagen park. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47727653054).
+- De huidige browserproef verdeelt 109 unieke controles over 22 afzonderlijke Chrome-sessies. Alle groepen zijn groen. De uitslag bevat de runtimeversie en HTML-hash. Een afgebroken sessie zet de eindstatus op rood. De nieuwe gedwongen debuggerfout laat zien dat het eigen Chrome-proces wordt opgeruimd. Alle 207 Node-tests zijn groen.
+- De productieproef verwerkte 5.000 synthetische bezoekers over 720 normale animatieframes bij 60,01 fps en 0,70 ms p95 tekentijd. De zeven openbare startproeven hadden een echte testklik na mediaan 433,6 ms en maximaal 1.052,4 ms. Alle ritten leverden 885 meetpunten.
+
+## Toetsenbordfocus in de tijdlijn · 7 december 2026, 02:25 CET
+
+- Merge 42 `33d41b7` met 109 browsercontroles in 22 afzonderlijke sessies staat live. Ook de 13 cachecontroles en de set van tien referentiebeelden zijn groen. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47728742011).
+- Enter houdt de focus op het geselecteerde baanonderdeel. Delete verwijdert het onderdeel en focust de rij die zijn plaats inneemt. Na het laatste verwijderbare onderdeel blijft het eerste station bereikbaar en beschermd. [Desktopfocus](docs/screenshots/timeline-keyboard-focus.png) · [Telefoon na verwijderen](docs/screenshots/mobile-timeline-keyboard-focus.png).
+- Vóór de wijziging faalden de twee nieuwe focuscontroles. Nu slagen alle zes browsercontroles voor de tijdlijn, zonder browserfouten. De geïntegreerde bouw van 291.826 bytes slaagt voor alle 207 Node-tests.
+
+## Historische Pages-bestanden uit de juiste uitrol · 7 december 2026, 02:29 CET
+
+- Merge 43 `64ba6af` met toetsenbordfocus staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47728989398).
+- Pages bewaart bestanden vanaf de vorige GitHub-tip van main. In een lokale Git-proef miste een oudere ongenummerde pagina haar bestanden wanneer meerdere tussencommits tegelijk werden gepusht. Die vorige versie blijft nu beschikbaar.
+- Een oude build levert alleen bestanden uit zijn eigen modulelijst, ook als daarin een submap staat. De twee nieuwe Git-proeven faalden vóór de reparatie. Nu slagen alle 209 Node-tests en 13 Chrome-cachecontroles. De actieve build blijft 291.826 bytes.

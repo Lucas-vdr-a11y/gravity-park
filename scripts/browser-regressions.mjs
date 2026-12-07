@@ -24,7 +24,22 @@
  * - mobile viewport: facility tap + canvas tap still places a facility
  * - no page console/runtime errors
  *
- * Exit code is non-zero when any check fails.
+ * Modes:
+ * - default: one Chrome session; the ordered groups run back-to-back.
+ * - --groups: the same ordered groups, each in a fresh Chrome profile and
+ *   session. A group that throws (for example a CDP timeout) is receipted as
+ *   incomplete, the run continues, and the exit status stays non-zero.
+ * - --group <name>: one group only (implies --groups).
+ * - --reference-pack: the ten reference captures, unchanged.
+ * - --static-dir <dir>: serve a built dist instead of starting the dev server.
+ *
+ * Aggregate receipt (one command):
+ *   node scripts/browser-regressions.mjs --groups --static-dir dist
+ * GROUPS_JSON= in stdout carries per-group status/counts; RESULTS_JSON= carries
+ * the individual checks.
+ *
+ * Exit code is non-zero when any check fails, when any grouped run is
+ * incomplete, or when a grouped run records a duplicate check.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -58,6 +73,8 @@ const REFERENCE_OUT = path.resolve(ROOT, argValue('--reference-out') || '.night/
 const CANDIDATE_OUT = argValue('--candidate-out') ? path.resolve(ROOT, argValue('--candidate-out')) : null;
 const STATIC_DIR = argValue('--static-dir') ? path.resolve(ROOT, argValue('--static-dir')) : null;
 const STATIC_PORT = Number(argValue('--port') || 0) || 0;
+const GROUP_FILTER = argValue('--group');
+const GROUPED = hasFlag('--groups') || GROUP_FILTER !== null;
 
 let urlArg = (() => {
   const i = args.indexOf('--url');
@@ -248,6 +265,12 @@ function record(name, expected, actual, ok, detail = '') {
 }
 
 async function main() {
+  if ([REFERENCE_PACK, RELEASE_CACHE, GROUPED].filter(Boolean).length > 1) {
+    throw new Error('Choose one of --reference-pack, --release-cache, or grouped browser checks');
+  }
+  const groupedRuntime = GROUPED && STATIC_DIR
+    ? inspectRelease({ distRoot: STATIC_DIR, allowLegacy: true })
+    : null;
   // The release-cache check needs an isolated, initially cold profile so the
   // A warm-up proof is real; it is never cleared between A and B.
   if (RELEASE_CACHE) fs.rmSync(PROFILE, { recursive: true, force: true });
@@ -345,86 +368,134 @@ async function main() {
     }
   }
 
-  const port = await getFreePort();
-  const chrome = findChrome();
-  log('chrome', chrome, 'debug port', port);
-  const chromeProc = spawn(chrome, [
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${PROFILE}`,
-    '--headless=new',
-    '--disable-gpu',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-extensions',
-  ], { stdio: 'ignore' });
-
-  let wsUrl = null;
-  const deadline = Date.now() + 20000;
-  while (Date.now() < deadline && !wsUrl) {
-    try {
-      const r = await httpGet(`http://127.0.0.1:${port}/json/version`);
-      wsUrl = JSON.parse(r.body).webSocketDebuggerUrl;
-    } catch {}
-    await sleep(300);
-  }
-  if (!wsUrl) {
-    console.error('[browser-regressions] chrome debug endpoint unavailable');
-    chromeProc.kill();
-    if (devProc) devProc.kill();
-    process.exit(1);
-  }
-
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-
+  // ---- Chrome session lifecycle ----
+  // One session is one Chrome process with its own profile and CDP socket.
+  // Normal mode keeps a single session for the whole suite; grouped mode opens
+  // a fresh session per group so a stuck CDP command cannot take down the run.
+  let chromeProc = null;
+  let ws = null;
+  let pending = new Map();
   let msgId = 1;
-  const pending = new Map();
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      pending.get(msg.id)(msg);
-      pending.delete(msg.id);
-    }
-  };
-  function send(method, params = {}, sessionId = null) {
+  let sessionId = null;
+  const pageErrors = [];
+
+  function send(method, params = {}, session = null) {
     return new Promise((resolve, reject) => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        reject(new Error(`CDP socket is not open: ${method}`));
+        return;
+      }
       const id = msgId++;
       const payload = { id, method, params };
-      if (sessionId) payload.sessionId = sessionId;
+      if (session) payload.sessionId = session;
       const timeout = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`CDP command timed out: ${method}`));
       }, 15000);
-      pending.set(id, (response) => {
-        clearTimeout(timeout);
-        resolve(response);
-      });
+      pending.set(id, { resolve, reject, timeout });
       ws.send(JSON.stringify(payload));
     });
   }
 
-  const target = await send('Target.createTarget', { url: 'about:blank' });
-  const sessionId = (await send('Target.attachToTarget', { targetId: target.result.targetId, flatten: true })).result.sessionId;
-  await send('Page.enable', {}, sessionId);
-  await send('Runtime.enable', {}, sessionId);
-  await send('Log.enable', {}, sessionId);
+  async function openBrowserSession(profileDir, label = 'browser') {
+    fs.mkdirSync(profileDir, { recursive: true });
+    const port = await getFreePort();
+    const chrome = findChrome();
+    log(`chrome (${label})`, chrome, 'debug port', port, 'profile', path.relative(ROOT, profileDir));
+    const proc = spawn(chrome, [
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profileDir}`,
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-extensions',
+    ], { stdio: 'ignore' });
+    chromeProc = proc;
+    proc.once('exit', (code, signal) => {
+      // During a normal close chromeProc is already null; anything else is a
+      // real browser exit and explains a following CDP connection error.
+      if (chromeProc === proc) log(`chrome (${label}) exited unexpectedly`, { code, signal });
+    });
 
-  const pageErrors = [];
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.sessionId !== sessionId) return;
-    if (msg.method === 'Runtime.exceptionThrown') {
-      const d = msg.params?.exceptionDetails;
-      pageErrors.push(d?.exception?.description || d?.text || 'exception');
-    } else if (msg.method === 'Log.entryAdded') {
-      const e = msg.params?.entry;
-      if (e && e.level === 'error') pageErrors.push(`[log] ${e.text}`);
-    } else if (msg.method === 'Runtime.consoleAPICalled') {
-      if (msg.params?.type === 'error') {
-        pageErrors.push(`[console.error] ${(msg.params.args || []).map((a) => a.value || a.description || '').join(' ')}`);
-      }
+    let wsUrl = null;
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline && !wsUrl) {
+      if (proc.exitCode !== null) break;
+      try {
+        const r = await httpGet(`http://127.0.0.1:${port}/json/version`);
+        wsUrl = JSON.parse(r.body).webSocketDebuggerUrl;
+      } catch {}
+      await sleep(300);
     }
-  });
+    if (!wsUrl) {
+      await closeBrowserSession();
+      throw new Error(`chrome debug endpoint unavailable (${label})`);
+    }
+
+    ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`CDP websocket open timed out (${label})`)), 10000);
+      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = (err) => { clearTimeout(timer); reject(err); };
+    });
+    pending = new Map();
+    msgId = 1;
+    const sessionPending = pending;
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && sessionPending.has(msg.id)) {
+        const entry = sessionPending.get(msg.id);
+        sessionPending.delete(msg.id);
+        clearTimeout(entry.timeout);
+        entry.resolve(msg);
+      }
+    };
+    ws.onclose = () => {
+      for (const entry of sessionPending.values()) {
+        clearTimeout(entry.timeout);
+        entry.reject(new Error('CDP connection closed'));
+      }
+      sessionPending.clear();
+    };
+
+    const target = await send('Target.createTarget', { url: 'about:blank' });
+    sessionId = (await send('Target.attachToTarget', { targetId: target.result.targetId, flatten: true })).result.sessionId;
+    await send('Page.enable', {}, sessionId);
+    await send('Runtime.enable', {}, sessionId);
+    await send('Log.enable', {}, sessionId);
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.sessionId !== sessionId) return;
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const d = msg.params?.exceptionDetails;
+        pageErrors.push(d?.exception?.description || d?.text || 'exception');
+      } else if (msg.method === 'Log.entryAdded') {
+        const e = msg.params?.entry;
+        if (e && e.level === 'error') pageErrors.push(`[log] ${e.text}`);
+      } else if (msg.method === 'Runtime.consoleAPICalled') {
+        if (msg.params?.type === 'error') {
+          pageErrors.push(`[console.error] ${(msg.params.args || []).map((a) => a.value || a.description || '').join(' ')}`);
+        }
+      }
+    });
+  }
+
+  // Kills only the Chrome process this harness started, never a browser that
+  // was already running on the machine.
+  async function closeBrowserSession() {
+    const proc = chromeProc;
+    chromeProc = null;
+    try { ws?.close(); } catch {}
+    ws = null;
+    sessionId = null;
+    if (proc && proc.exitCode === null && !proc.killed) {
+      proc.kill();
+      const deadline = Date.now() + 5000;
+      while (proc.exitCode === null && Date.now() < deadline) await sleep(50);
+      if (proc.exitCode === null) proc.kill('SIGKILL');
+    }
+  }
 
   async function evaluate(expr) {
     const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId);
@@ -910,6 +981,12 @@ async function main() {
       text: (el.textContent || '').trim(),
     };
   });
+  // Shared across groups: one track encoder and one part-cost model, so a
+  // group never redeclares a fixture body that another group already owns.
+  const saveModule = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
+  const { encodeTrack, decodeTrack } = saveModule;
+  const PART_COST = { station: 1200, lift: 900, drop: 700, hill: 600, curve: 800, loop: 1500, launch: 1800, brake: 400, straight: 250, 'curve-left': 800, 'curve-right': 800 };
+  const costOf = (ids) => ids.reduce((sum, id) => sum + (PART_COST[id] || 0), 0);
 
   async function runReferencePack() {
     const outDir = REFERENCE_OUT;
@@ -1375,17 +1452,7 @@ async function main() {
     }
   }
 
-  try {
-    if (RELEASE_CACHE) {
-      await runReleaseCacheCheck();
-      return;
-    }
-    if (REFERENCE_PACK) {
-      await runReferencePack();
-      return;
-    }
-    await resetApp(urlArg);
-
+  async function groupBoot() {
     // --- boot ---
     const boot = await evFn(() => {
       const partButtons = Array.from(document.querySelectorAll('[data-part]'));
@@ -1448,6 +1515,9 @@ async function main() {
       !ovDesk.overflow && !ovMob.overflow && !ovNarrow.overflow
     );
 
+  }
+
+  async function groupContrast() {
     // --- contrast: Run test button + selected Test tab (normal + hover) ---
     {
       await setViewport(1366, 900);
@@ -1515,6 +1585,9 @@ async function main() {
       );
     }
 
+  }
+
+  async function groupChart() {
     // --- telemetry chart: hover is not scrub; intentional input still is ---
     await resetApp(urlArg);
     await evFn(() => document.getElementById('telemetry-canvas')?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }));
@@ -1778,6 +1851,9 @@ async function main() {
         legacyShellRide.rideStatus === 'complete' && /test ride: complete/i.test(legacyShellRide.statusText)
     );
 
+  }
+
+  async function groupTurns() {
     // --- explicit left/right turn variants in the builder ---
     // Runs on a clean page and restores a clean page afterwards so the legacy
     // starter-track checks below keep their original coverage.
@@ -1858,9 +1934,8 @@ async function main() {
       link: window.__gravityPark.lastShareLink || null,
       status: (document.getElementById('status')?.textContent || '').trim(),
     }));
-    const { decodeTrack: decodeTurnTrack } = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
     const shareEnc = shareState.link ? new URL(shareState.link).searchParams.get('track') : null;
-    const sharedTurnIds = shareEnc ? decodeTurnTrack(shareEnc) : null;
+    const sharedTurnIds = shareEnc ? decodeTrack(shareEnc) : null;
     await navigate(shareState.link || urlArg);
     await sleep(800);
     const sTurnShare = await snap();
@@ -1880,6 +1955,9 @@ async function main() {
     );
     await resetApp(urlArg);
 
+  }
+
+  async function groupTimeline() {
     // --- closed route rejects appends (starter ends with station) ---
     await resetApp(urlArg);
     const sStart = await snap();
@@ -1927,6 +2005,59 @@ async function main() {
       undoOk && redoOk
     );
 
+    const timelineFocus = () => evFn(() => {
+      const button = document.activeElement;
+      return {
+        inTimeline: !!button?.closest('#timeline'),
+        index: button?.dataset.selectIndex ?? null,
+        label: button?.getAttribute('aria-label') ?? null,
+      };
+    });
+    await resetApp(urlArg);
+    const focusTrack = ['station', 'launch', 'hill', 'brake', 'station'];
+    const focusUrl = new URL(urlArg);
+    focusUrl.searchParams.set('track', encodeTrack(focusTrack));
+    await navigate(focusUrl.toString());
+    await evFn(() => document.querySelector('#timeline [data-select-index="2"]')?.focus());
+    await pressEnter();
+    const selectedStep = await snap();
+    const selectedFocus = await timelineFocus();
+    await pressKey('Delete', 'Delete', 46);
+    const deletedStep = await snap();
+    const deleteFocus = await timelineFocus();
+    record(
+      'timeline Enter keeps focus on the selected step so Delete can remove it',
+      'Enter keeps step 3 focused; Delete removes the hill, settles the preview at €5300 and focuses the brake now at step 3',
+      `selected=${JSON.stringify(selectedFocus)} status="${selectedStep.statusText}" track=${deletedStep.track.join()} cash=${deletedStep.cash} after=${JSON.stringify(deleteFocus)}`,
+      selectedFocus.inTimeline && selectedFocus.index === '2' && /air-time hill/i.test(selectedFocus.label) &&
+        /press Delete to remove it/i.test(selectedStep.statusText) &&
+        deletedStep.track.join() === 'station,launch,brake,station' && deletedStep.cash === 5300 &&
+        deleteFocus.inTimeline && deleteFocus.index === '2' && /brake/i.test(deleteFocus.label)
+    );
+
+    await resetApp(urlArg);
+    const lastRemovableUrl = new URL(urlArg);
+    lastRemovableUrl.searchParams.set('track', encodeTrack(['station', 'hill']));
+    await navigate(lastRemovableUrl.toString());
+    await evFn(() => document.querySelector('#timeline button[data-action="remove"][data-index="1"]')?.focus());
+    await pressEnter();
+    const afterRemove = await snap();
+    const finalFocus = await timelineFocus();
+    await pressKey('Delete', 'Delete', 46);
+    const protectedStation = await snap();
+    record(
+      'removing the last removable step focuses and protects the initial station',
+      'activating the last Remove button refunds the route down to one station, focuses that station, and Delete leaves it and cash untouched',
+      `track=${afterRemove.track.join()} focus=${JSON.stringify(finalFocus)} cash=${afterRemove.cash}→${protectedStation.cash} status="${protectedStation.statusText}"`,
+      afterRemove.track.join() === 'station' && afterRemove.cash === 8700 &&
+        finalFocus.inTimeline && finalFocus.index === '0' && /select step 1, station/i.test(finalFocus.label) &&
+        protectedStation.track.join() === 'station' && protectedStation.cash === afterRemove.cash &&
+        /keep the initial station/i.test(protectedStation.statusText)
+    );
+
+  }
+
+  async function groupStarterDay() {
     // --- starter track: test, open, advance day ---
     await resetApp(urlArg);
     await clickSelector('[data-action="test"]');
@@ -1992,7 +2123,6 @@ async function main() {
     // replace last step (index len-1) with brake via timeline select + palette click
     const repIdx = sEdited.track.length - 1;
     const oldPart = sEdited.track[repIdx];
-    const PART_COST = { station: 1200, lift: 900, drop: 700, hill: 600, curve: 800, loop: 1500, launch: 1800, brake: 400, straight: 250, 'curve-left': 800, 'curve-right': 800 };
     await clickSelector(`#timeline button[data-select-index="${repIdx}"]`);
     await sleep(200);
     const cashPreReplace = (await snap()).cash;
@@ -2021,8 +2151,10 @@ async function main() {
       sRetest.rideStatus != null && sRetest.rideSamples > 10 && sRetest.metricsPopulated === 10
     );
 
+  }
+
+  async function groupShare() {
     // --- share link: preview only until explicit edit ---
-    const { encodeTrack } = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
     const sharedIds = ['station', 'lift', 'drop', 'hill', 'brake'];
     const sharedEnc = encodeTrack(sharedIds);
     const shareUrl = new URL(urlArg);
@@ -2033,13 +2165,18 @@ async function main() {
     await sleep(800);
     const sShare = await snap();
     const saveAfterImport = await savedState();
+    // Preview must not create or overwrite an autosave. A fresh group may have
+    // no save yet; then it must still have none after the preview.
+    const savedUntouched = savedBeforeShare
+      ? !!saveAfterImport && saveAfterImport.track.join() === savedBeforeShare.track.join()
+      : saveAfterImport === null;
     const previewOk = sShare.track.join() === sharedIds.join() &&
       sShare.cash === beforeShare.cash && sShare.day === beforeShare.day && sShare.guests === beforeShare.guests &&
-      saveAfterImport && saveAfterImport.track.join() === beforeShare.track.join();
+      savedUntouched;
     record(
       'share link previews track without overwriting saved park',
       'opening a share URL shows the shared track while local park state and the autosave stay untouched until an edit',
-      `imported=${JSON.stringify(sShare.track)} sharedImport=${sShare.sharedImport} park cash=${sShare.cash} day=${sShare.day} guests=${sShare.guests}; saved track=${JSON.stringify(saveAfterImport?.track)} status="${sShare.statusText}"`,
+      `imported=${JSON.stringify(sShare.track)} sharedImport=${sShare.sharedImport} park cash=${sShare.cash} day=${sShare.day} guests=${sShare.guests}; saved before=${JSON.stringify(savedBeforeShare?.track ?? null)} after=${JSON.stringify(saveAfterImport?.track ?? null)} status="${sShare.statusText}"`,
       previewOk
     );
     // reload without editing: preview must not persist
@@ -2061,7 +2198,6 @@ async function main() {
     await sleep(300);
     const sApplied = await snap();
     const saveApplied = await savedState();
-    const costOf = (ids) => ids.reduce((sum, id) => sum + (PART_COST[id] || 0), 0);
     const netAdoptDelta = costOf([...sharedIds, 'straight']) - costOf(beforeShare.track);
     const applyOk = sApplied.track.join() === [...sharedIds, 'straight'].join() &&
       sApplied.cash === round2(cashPreApply - netAdoptDelta) &&
@@ -2088,6 +2224,9 @@ async function main() {
       `status="${sUndoAdopt.statusText}"`
     );
 
+  }
+
+  async function groupOverpriced() {
     // --- overpriced shared track: preview/test allowed, adoption fails without mutation ---
     const overpricedIds = ['station', 'lift', 'drop', 'drop', 'drop', 'loop', 'loop', 'loop', 'drop', 'curve', 'station'];
     const overpricedEnc = encodeTrack(overpricedIds);
@@ -2122,6 +2261,9 @@ async function main() {
       `status="${sOverOpen.statusText}"`
     );
 
+  }
+
+  async function groupSafePreview() {
     // Opening a safe shared design adopts it at the net construction cost.
     await resetApp(urlArg);
     const paidBeforeOpen = await snap();
@@ -2336,6 +2478,9 @@ async function main() {
       `status="${returnedNoSave.statusText}"`
     );
 
+  }
+
+  async function groupClearance() {
     // --- rail clearance: safe vs conflicting real catalog route ---
     await resetApp(urlArg);
     const safeRouteIds = ['station', 'lift', 'drop', 'curve-left', 'hill', 'curve-left', 'straight', 'straight', 'curve-left', 'hill', 'curve-left', 'station'];
@@ -2457,6 +2602,9 @@ async function main() {
         conflictMarker.distance < 0.01
     );
 
+  }
+
+  async function groupFacilityPointer() {
     // --- keyboard facility placement at a real coordinate ---
     await resetApp(urlArg);
     // Wait for the renderer and chart to initialize before moving the pointer.
@@ -2512,6 +2660,9 @@ async function main() {
       !!kbResult && kbResult.selected && kbResult.placed && kbResult.after === kbResult.before + 1 && kbResult.cashAfter === round2(kbResult.cashBefore - 10)
     );
 
+  }
+
+  async function groupFacilityKeys() {
     // --- keyboard-only facility placement: arrows choose the tile, Enter places ---
     await resetApp(urlArg);
     for (let i = 0; i < 50; i += 1) {
@@ -2921,6 +3072,9 @@ async function main() {
         crowdAfterCut.tileGone === true && crowdAfterCut.hasNode10 === false
     );
 
+  }
+
+  async function groupMobileFacility() {
     // --- mobile viewport: tap facility, tap canvas tile still places ---
     await resetApp(urlArg);
     await setViewport(390, 844);
@@ -3003,6 +3157,9 @@ async function main() {
     );
     await setViewport(1366, 900);
 
+  }
+
+  async function groupCrowd() {
     // --- crowd: open->next day without Park tab, motion, reload, edit clears, path uses new path ---
     await resetApp(urlArg);
     for (let i = 0; i < 50; i += 1) {
@@ -3147,6 +3304,9 @@ async function main() {
         && crowdAfterEdit.renderedVisitors === 0
     );
 
+  }
+
+  async function groupPathCrowd() {
     // connected path placement uses new path and motion
     // rebuild a valid open park with crowd, then place a connected path tile
     await resetApp(urlArg);
@@ -3377,6 +3537,9 @@ async function main() {
       a11y.length === 4 && a11y.some((b) => b.facility === 'demolish') && a11y.every((b) => b.tag === 'button' && b.tabIndex === 0 && !b.disabled && b.label)
     );
 
+  }
+
+  async function groupTablist() {
     // --- tablist keyboard contract (roving tabindex, arrows wrap, Home/End) ---
     await resetApp(urlArg);
     const tabState = () => evFn(() => Array.from(document.querySelectorAll('#tab-bar button[data-tab]')).map((b) => ({
@@ -3445,6 +3608,9 @@ async function main() {
         modeProg === 'park' && tabContractOk(tabsProg, 'park', { focusFollows: false })
     );
 
+  }
+
+  async function groupTicketPrice() {
     // --- ticket price range matches the park model, incl. legacy saves ---
     await resetApp(urlArg);
     await evFn(() => {
@@ -3489,6 +3655,9 @@ async function main() {
       priceEnd.model === 100 && Number(priceEnd.value) === 100 && priceEnd.saved === 100
     );
 
+  }
+
+  async function groupOverCapSaves() {
     // --- malformed-but-structural v1 save: over-cap daily guests normalize on load ---
     await resetApp(urlArg);
     await evFn(() => {
@@ -3559,6 +3728,9 @@ async function main() {
       overCapClosed.open === false && overCapClosed.guests <= 450 && !overCapClosed.hasCrowd
     );
 
+  }
+
+  async function groupCircuit() {
     // --- circuit readout: shared joined circuit ---
     const baseUrl = urlArg.split('?')[0];
     await navigate(`${baseUrl}?track=1snLLttttLLs`);
@@ -3660,6 +3832,9 @@ async function main() {
       !ovDeskC.overflow && !ovMobC.overflow
     );
 
+  }
+
+  async function groupAirtime() {
     // --- airtime challenge route: build, test, reload, and unpaid shared preview ---
     await resetApp(urlArg);
     await setViewport(1366, 900);
@@ -3747,8 +3922,7 @@ async function main() {
     await shot('airtime-paid-reload');
 
     // unpaid shared preview of the same route: measurements visible, no award
-    const saveModule = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
-    const airEnc = saveModule.encodeTrack(['station', 'lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']);
+    const airEnc = encodeTrack(['station', 'lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station']);
     await resetApp(urlArg);
     const paidSetupRemoved = await clickSelector('[data-action="remove"][data-index="8"]');
     const paidSetupRestored = await clickSelector('[data-part="station"]');
@@ -3834,6 +4008,9 @@ async function main() {
         !afterPreviewDay.completed.includes('airtime-goal') && /Adopt the shared design/.test(afterPreviewDay.status)
     );
 
+  }
+
+  async function groupTerminalGate() {
     // --- terminal route gate: opening needs a safe arrival at a terminal station ---
     async function buildTrackFromParts(parts) {
       await resetApp(urlArg);
@@ -4179,6 +4356,9 @@ async function main() {
         String(afterFixtureRun.parkMessage || '').startsWith('Park closed')
     );
 
+  }
+
+  async function groupCamera() {
     // --- camera pan / anchored zoom inspection (trusted pointer + keyboard) ---
     await resetApp(urlArg);
     for (let i = 0; i < 50; i += 1) {
@@ -4451,23 +4631,174 @@ async function main() {
         arrowPlaced.facilityList.some((f) => f.type === 'path' && f.x === 3 && f.z === 0) && arrowPlaced.cash === 2490
     );
 
+  }
+
+  // Strictly ordered groups. Normal mode runs them back-to-back in one Chrome
+  // session; --groups (or --group <name>) runs each in its own fresh profile.
+  //
+  // Group seams are intentionally narrow:
+  // - Shared track encoder/cost model live above this list, never in a group.
+  // - Grouped mode resets the fixture and the desktop viewport before each
+  //   group; normal mode keeps its original state hand-offs between groups.
+  // - Every group shares one base URL (static dist or dev server) per run.
+  const GROUPS = [
+    { name: 'boot', run: groupBoot },
+    { name: 'contrast', run: groupContrast },
+    { name: 'chart', run: groupChart },
+    { name: 'turns', run: groupTurns },
+    { name: 'timeline', run: groupTimeline },
+    { name: 'starter-day', run: groupStarterDay },
+    { name: 'share', run: groupShare },
+    { name: 'overpriced', run: groupOverpriced },
+    { name: 'safe-preview', run: groupSafePreview },
+    { name: 'clearance', run: groupClearance },
+    { name: 'facility-pointer', run: groupFacilityPointer },
+    { name: 'facility-keys', run: groupFacilityKeys },
+    { name: 'mobile-facility', run: groupMobileFacility },
+    { name: 'crowd', run: groupCrowd },
+    { name: 'path-crowd', run: groupPathCrowd },
+    { name: 'tablist', run: groupTablist },
+    { name: 'ticket-price', run: groupTicketPrice },
+    { name: 'over-cap-saves', run: groupOverCapSaves },
+    { name: 'circuit', run: groupCircuit },
+    { name: 'airtime', run: groupAirtime },
+    { name: 'terminal-gate', run: groupTerminalGate },
+    { name: 'camera', run: groupCamera },
+  ];
+  const selectedGroups = GROUP_FILTER ? GROUPS.filter((g) => g.name === GROUP_FILTER) : GROUPS;
+  if (GROUP_FILTER && selectedGroups.length === 0) {
+    throw new Error(`unknown group "${GROUP_FILTER}" (known: ${GROUPS.map((g) => g.name).join(', ')})`);
+  }
+
+  const groupReceipts = [];
+
+  // One fresh Chrome profile per group, strictly in GROUPS order. A group that
+  // throws (for example a CDP timeout) is receipted as incomplete and the run
+  // continues with the next group; it can never be summarized as green.
+  async function runGroupsSeparately() {
+    const profileRoot = path.join(SHOTS, 'chrome-profiles', `${process.pid}-${Date.now()}`);
+    try {
+      for (let i = 0; i < selectedGroups.length; i += 1) {
+        const group = selectedGroups[i];
+        const checksBefore = results.length;
+        const errorsBefore = pageErrors.length;
+        const startedAt = new Date().toISOString();
+        let error = null;
+        try {
+          await openBrowserSession(path.join(profileRoot, `${String(i + 1).padStart(2, '0')}-${group.name}`), group.name);
+          // Fresh profile and fresh page: every group starts from the same
+          // fixture, including the desktop viewport that normal mode inherits
+          // from the boot group (device metrics are per CDP target).
+          await resetApp(urlArg);
+          await setViewport(1366, 900);
+          await group.run();
+        } catch (err) {
+          error = err?.message || String(err);
+          console.error(`[browser-regressions] group ${group.name} incomplete: ${error}`);
+        } finally {
+          await closeBrowserSession();
+        }
+        const checks = results.slice(checksBefore);
+        const receipt = {
+          index: i + 1,
+          name: group.name,
+          status: error ? 'incomplete' : 'complete',
+          checks: checks.length,
+          pass: checks.filter((c) => c.ok).length,
+          fail: checks.filter((c) => !c.ok).length,
+          consoleErrors: pageErrors.length - errorsBefore,
+          error,
+          startedAt,
+          finishedAt: new Date().toISOString(),
+        };
+        groupReceipts.push(receipt);
+        console.log(`[browser-regressions] group ${receipt.index}/${selectedGroups.length} ${receipt.name}: ${receipt.status} (${receipt.checks} checks, ${receipt.pass} pass, ${receipt.fail} fail${error ? `, error: ${error}` : ''})`);
+      }
+    } finally {
+      try { fs.rmSync(profileRoot, { recursive: true, force: true }); } catch {}
+    }
+  }
+
+  function recordPageErrors() {
+    const incomplete = groupReceipts.filter((g) => g.status !== 'complete');
     record(
       'page console/runtime errors',
       'no exceptions or console errors during the regression run',
-      pageErrors.length ? pageErrors.slice(0, 6).join(' || ') : '(none)',
-      pageErrors.length === 0
+      pageErrors.length ? pageErrors.slice(0, 6).join(' || ') : (incomplete.length ? `${incomplete.length} incomplete group(s); see GROUPS_JSON` : '(none)'),
+      pageErrors.length === 0 && incomplete.length === 0,
+      incomplete.length ? incomplete.map((g) => `${g.name}: ${g.error}`).join(' | ') : ''
     );
+  }
+
+  try {
+    if (RELEASE_CACHE) {
+      try {
+        await openBrowserSession(PROFILE, 'release-cache');
+        await runReleaseCacheCheck();
+      } finally {
+        await closeBrowserSession();
+      }
+      return;
+    }
+    if (REFERENCE_PACK) {
+      try {
+        await openBrowserSession(PROFILE, 'reference-pack');
+        await runReferencePack();
+      } finally {
+        await closeBrowserSession();
+      }
+      return;
+    }
+
+    if (GROUPED) {
+      await runGroupsSeparately();
+    } else {
+      try {
+        await openBrowserSession(PROFILE, 'normal');
+        await resetApp(urlArg);
+        for (const group of GROUPS) await group.run();
+      } finally {
+        await closeBrowserSession();
+      }
+    }
+    recordPageErrors();
   } finally {
-    if (!REFERENCE_PACK) {
+    if (!REFERENCE_PACK && (GROUPED || results.length > 0)) {
       const pass = results.filter((r) => r.ok).length;
       const failCount = results.length - pass;
+      const incomplete = groupReceipts.filter((g) => g.status !== 'complete').length;
       console.log('\n=== BROWSER REGRESSION SUMMARY ===');
       console.log(`total: ${results.length}  pass: ${pass}  fail: ${failCount}`);
+      if (GROUPED) {
+        const seen = new Map();
+        for (const r of results) seen.set(r.name, (seen.get(r.name) || 0) + 1);
+        const duplicates = [...seen].filter(([, count]) => count > 1).map(([name]) => name);
+        console.log(`groups: ${groupReceipts.length} ordered  complete: ${groupReceipts.length - incomplete}  incomplete: ${incomplete}`);
+        for (const g of groupReceipts) {
+          console.log(` - ${g.index}. ${g.name}: ${g.status} (${g.checks} checks, ${g.pass} pass, ${g.fail} fail)${g.error ? ` error: ${g.error}` : ''}`);
+        }
+        if (duplicates.length) console.log(`duplicate checks: ${duplicates.join(' | ')}`);
+        console.log('GROUPS_JSON=' + JSON.stringify({
+          ok: incomplete === 0 && failCount === 0 && duplicates.length === 0,
+          mode: GROUP_FILTER ? 'group' : 'groups',
+          url: urlArg,
+          staticDir: STATIC_DIR ? (path.relative(ROOT, STATIC_DIR) || '.') : null,
+          servedRuntimeDigest: groupedRuntime?.ok ? groupedRuntime.digest : null,
+          servedIndexSha256: groupedRuntime?.indexSha256 ?? null,
+          totalGroups: groupReceipts.length,
+          completeGroups: groupReceipts.length - incomplete,
+          incompleteGroups: incomplete,
+          checks: results.length,
+          pass,
+          fail: failCount,
+          duplicates,
+          groups: groupReceipts,
+        }));
+        if (incomplete > 0 || duplicates.length > 0) process.exitCode = 1;
+      }
       console.log('RESULTS_JSON=' + JSON.stringify(results));
       if (failCount > 0) process.exitCode = 1;
     }
-    try { ws.close(); } catch {}
-    chromeProc.kill();
     if (devProc) devProc.kill();
     if (staticServer) try { staticServer.close(); } catch {}
   }
