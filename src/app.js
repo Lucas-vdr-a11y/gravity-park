@@ -1302,6 +1302,7 @@ function renderChart() {
   ui.chartKey = key;
   state.chart.draw(state.rideSamples || [], state.progress);
   const readout = $('sample-readout');
+  if (!readout) return;
   const sample = state.rideSamples?.[state.progress];
   readout.hidden = !sample;
   setText(readout, sample

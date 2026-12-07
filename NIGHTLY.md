@@ -204,3 +204,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 34 `ada2efb` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47721885702).
 - De grafiek toont de afstand en beide getekende krachten bij de huidige cursor. Op desktop staat bij 158,5 m −1,12 G verticaal. Op telefoon staat bij 346,5 m +1,68 G verticaal en +0,09 G lateraal. Beide meetpunten komen uit de echte standaardrit. [Desktop](docs/screenshots/force-sample-test.png) · [Telefoon](docs/screenshots/mobile-force-sample-test.png).
 - Muis en pijltjestoetsen gebruiken hetzelfde meetpunt. Een nieuwe test gaat terug naar 0,0 m en een baanwijziging wist de uitlezing. De drie gerichte browsertests zijn groen op de geïntegreerde bouw van 287.245 bytes. 185 Node-tests en onafhankelijke code- en beeldreview groen.
+
+## Testrit met een oudere HTML-pagina · 7 december 2026, 01:30 CET
+
+- Merge 35 `7d12848` is uitgerold. In de eerder gebruikte browsertab kwam de HTML vers binnen terwijl Chrome JavaScript uit de cache gebruikte. De nieuwe uitlezing bleef leeg. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47722246445).
+- De omgekeerde combinatie is lokaal getest met de vorige HTML en de nieuwere JavaScript-bestanden. Vóór de fix gaf die combinatie fouten bij laden en testen. Met de uitlezing optioneel voltooit dezelfde echte klik de standaardrit met 885 meetpunten en verschijnt de bevestiging zonder browserfouten. Ook de permanente gedragstest is rood en daarna groen gedraaid.
+- De huidige pagina toont de uitlezing bij 320 px binnen het scherm. De compatibiliteitsfix laat die weergave intact. De releaseverpakking met één versiepad per bouw wordt apart geverifieerd.
