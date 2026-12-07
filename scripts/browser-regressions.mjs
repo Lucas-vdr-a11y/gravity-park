@@ -1998,6 +1998,56 @@ async function main() {
       undoOk && redoOk
     );
 
+    const timelineFocus = () => evFn(() => {
+      const button = document.activeElement;
+      return {
+        inTimeline: !!button?.closest('#timeline'),
+        index: button?.dataset.selectIndex ?? null,
+        label: button?.getAttribute('aria-label') ?? null,
+      };
+    });
+    await resetApp(urlArg);
+    const focusTrack = ['station', 'launch', 'hill', 'brake', 'station'];
+    const focusUrl = new URL(urlArg);
+    focusUrl.searchParams.set('track', encodeTrack(focusTrack));
+    await navigate(focusUrl.toString());
+    await evFn(() => document.querySelector('#timeline [data-select-index="2"]')?.focus());
+    await pressEnter();
+    const selectedStep = await snap();
+    const selectedFocus = await timelineFocus();
+    await pressKey('Delete', 'Delete', 46);
+    const deletedStep = await snap();
+    const deleteFocus = await timelineFocus();
+    record(
+      'timeline Enter keeps focus on the selected step so Delete can remove it',
+      'Enter keeps step 3 focused; Delete removes the hill, settles the preview at €5300 and focuses the brake now at step 3',
+      `selected=${JSON.stringify(selectedFocus)} status="${selectedStep.statusText}" track=${deletedStep.track.join()} cash=${deletedStep.cash} after=${JSON.stringify(deleteFocus)}`,
+      selectedFocus.inTimeline && selectedFocus.index === '2' && /air-time hill/i.test(selectedFocus.label) &&
+        /press Delete to remove it/i.test(selectedStep.statusText) &&
+        deletedStep.track.join() === 'station,launch,brake,station' && deletedStep.cash === 5300 &&
+        deleteFocus.inTimeline && deleteFocus.index === '2' && /brake/i.test(deleteFocus.label)
+    );
+
+    await resetApp(urlArg);
+    const lastRemovableUrl = new URL(urlArg);
+    lastRemovableUrl.searchParams.set('track', encodeTrack(['station', 'hill']));
+    await navigate(lastRemovableUrl.toString());
+    await evFn(() => document.querySelector('#timeline button[data-action="remove"][data-index="1"]')?.focus());
+    await pressEnter();
+    const afterRemove = await snap();
+    const finalFocus = await timelineFocus();
+    await pressKey('Delete', 'Delete', 46);
+    const protectedStation = await snap();
+    record(
+      'removing the last removable step focuses and protects the initial station',
+      'activating the last Remove button refunds the route down to one station, focuses that station, and Delete leaves it and cash untouched',
+      `track=${afterRemove.track.join()} focus=${JSON.stringify(finalFocus)} cash=${afterRemove.cash}→${protectedStation.cash} status="${protectedStation.statusText}"`,
+      afterRemove.track.join() === 'station' && afterRemove.cash === 8700 &&
+        finalFocus.inTimeline && finalFocus.index === '0' && /select step 1, station/i.test(finalFocus.label) &&
+        protectedStation.track.join() === 'station' && protectedStation.cash === afterRemove.cash &&
+        /keep the initial station/i.test(protectedStation.statusText)
+    );
+
   }
 
   async function groupStarterDay() {
