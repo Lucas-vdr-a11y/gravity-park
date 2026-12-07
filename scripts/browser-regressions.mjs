@@ -2485,16 +2485,35 @@ async function main() {
     await shot('reg-park-day');
 
     // --- reload preserves open park ---
-    await evaluate(`(() => { location.reload(); return true; })()`);
+    const readRawSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    const saveBeforeReload = await readRawSave();
+    await send('Page.reload', {}, sessionId);
     await sleep(1800);
     const sReload = await snap();
+    const sameSave = saveBeforeReload !== null && saveBeforeReload === await readRawSave();
     record(
       'reload preserves open park state',
-      'after reload the park stays open with same day, guests, cash and track (local autosave)',
-      `day=${sReload.day} guests=${sReload.guests} cash=${sReload.cash} open=${sReload.open} trackLen=${sReload.track.length} (before day=${sDay.day} guests=${sDay.guests} cash=${sDay.cash} len=${sDay.track.length})`,
-      sReload.open === true && sReload.day === sDay.day && sReload.guests === sDay.guests && sReload.cash === sDay.cash && sReload.track.join() === sDay.track.join(),
-      `status="${sReload.statusText}"`
+      'reload acknowledges an open park and restores the same tested track, finances, guests, day and raw save',
+      `day=${sReload.day} guests=${sReload.guests} cash=${sReload.cash} ride=${sReload.rideStatus} samples=${sReload.rideSamples} open=${sReload.open} sameSave=${sameSave} status="${sReload.statusText}"`,
+      sReload.open === true && sReload.day === sDay.day && sReload.guests === sDay.guests && sReload.cash === sDay.cash && sReload.track.join() === sDay.track.join() &&
+        sReload.rideStatus === 'complete' && sReload.rideSamples === sTest.rideSamples && sameSave &&
+        JSON.stringify(sReload.ledger) === JSON.stringify(sDay.ledger) && sReload.statusText === 'Saved park restored. The park is open.'
     );
+
+    const invalidSharedUrl = new URL(urlArg);
+    invalidSharedUrl.searchParams.set('track', 'invalid-link');
+    await navigate(invalidSharedUrl.toString());
+    const restoredWithInvalidLink = await snap();
+    const invalidLinkKeepsSave = saveBeforeReload !== null && saveBeforeReload === await readRawSave();
+    record(
+      'invalid shared link keeps its warning while restoring the saved open park',
+      'the invalid link warning is visible and the safely restored open park still uses the same raw save and tested track',
+      `open=${restoredWithInvalidLink.open} preview=${restoredWithInvalidLink.sharedImport} sameSave=${invalidLinkKeepsSave} status="${restoredWithInvalidLink.statusText}"`,
+      restoredWithInvalidLink.open && !restoredWithInvalidLink.sharedImport && invalidLinkKeepsSave &&
+        restoredWithInvalidLink.track.join() === sDay.track.join() &&
+        restoredWithInvalidLink.statusText === 'The shared track link is invalid or unsupported.'
+    );
+    await navigate(urlArg);
 
     // --- edit invalidates stale open/test state; replace + retest ---
     const lastIdx2 = sReload.track.length - 1;
