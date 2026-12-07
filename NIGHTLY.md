@@ -186,3 +186,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Het sloopgereedschap vergoedt 50% op de gekozen tegel. Een pad van €10 geeft €5 terug. De kas gaat van €2.500 naar €2.490 en terug naar €2.495. Het saldo onder Other wordt €5. Het toegangspad is beschermd. [Tegel kiezen](docs/screenshots/demolition-target.png) · [Teruggave](docs/screenshots/demolition-salvage.png) · [Telefoon](docs/screenshots/mobile-demolition-tool.png).
 - De onafhankelijke reviewer keurde de bediening, boekhouding en beelden goed. De huidige combinatie heeft 185 geslaagde Node-tests en bouwt in 285.882 bytes.
 - Zestien gerichte browsercontroles slaagden, inclusief toetsenbord, telefoon, herladen en nul browserfouten. Met Demolish actief verschoof een echte sleepbeweging de kaart 48 px horizontaal en 24 px verticaal zonder financiële of bouwkundige wijziging. Een volgende klik sloopte het bedoelde pad en werkte de bezoekersroutes bij.
+
+## Veilige sluiting na herladen · 7 december 2026, 01:12 CET
+
+- Merge 32 `b98d734` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47720255173).
+- Een geopend park gebruikt bij herladen en opnieuw testen dezelfde controles op aankomstsnelheid, railafstand en G-belasting als bij openen. Een oude save met een gemeten aankomst van 12,11 m/s bewaart de sluiting met de reden. Baan, dag en €2.500 kas blijven gelijk. [Desktop](docs/screenshots/rejected-saved-park.png) · [Telefoon](docs/screenshots/mobile-rejected-saved-park.png).
+- Vóór de fix faalden drie van vijf browsercontroles. Op de huidige build slaagden alle zes gerichte controles, inclusief een geldig park dat open blijft en een airtimedoel dat de sluitingsmelding intact laat. 185 Node-tests, 285.970 bytes.
