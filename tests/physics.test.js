@@ -77,86 +77,124 @@ function assertRideShape(result, context) {
 
 function assertRidePhysics(result, context, options = {}) {
   const { samples, summary } = result;
+  const GEOM_KEYS = ['s', 'x', 'y', 'z', 'pitch', 'heading', 'bank', 'kVertical', 'kHorizontal'];
+  const ROW_KEYS = ['speed', 'time', 'verticalG', 'lateralG', 'longitudinalG', 'energy', 'work', 'braking'];
+  const FORCE_TOL = 1e-12;
+  const LONG_G_TOL = 1e-9;
+
   let maxObservedSpeed = 0;
-  let prevMechanicalEnergy = -Infinity;
-  let prevWork = -Infinity;
-  let prevBraking = -Infinity;
-  let prevTime = -Infinity;
-  let totalAirtime = 0;
+  let minObservedVerticalG = Infinity;
+  let maxObservedVerticalG = -Infinity;
+  let maxObservedLateralG = 0;
 
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     // Geometry fields must remain present.
-    for (const key of ['s', 'x', 'y', 'z', 'pitch', 'heading', 'bank', 'kVertical', 'kHorizontal']) {
-      assertFiniteNumber(s[key], `${context}: ride sample ${i}.${key}`);
+    for (let k = 0; k < GEOM_KEYS.length; k++) {
+      const key = GEOM_KEYS[k];
+      const v = s[key];
+      if (typeof v !== 'number' || !Number.isFinite(v)) assert.fail(`${context}: ride sample ${i}.${key} not finite`);
     }
-    for (const key of ['speed', 'time', 'verticalG', 'lateralG', 'longitudinalG', 'energy', 'work', 'braking']) {
-      assertFiniteNumber(s[key], `${context}: ride sample ${i}.${key}`);
+    for (let k = 0; k < ROW_KEYS.length; k++) {
+      const key = ROW_KEYS[k];
+      const v = s[key];
+      if (typeof v !== 'number' || !Number.isFinite(v)) assert.fail(`${context}: ride sample ${i}.${key} not finite`);
     }
 
-    assert.ok(s.speed >= -1e-6, `${context}: speed should not be meaningfully negative at ${i}`);
-    assert.ok(s.time >= -1e-6, `${context}: time should not be negative at ${i}`);
+    if (s.speed < -1e-6) assert.fail(`${context}: speed should not be meaningfully negative at ${i}: ${s.speed}`);
+    if (s.time < -1e-6) assert.fail(`${context}: time should not be negative at ${i}: ${s.time}`);
     if (i > 0) {
-      assert.ok(s.s >= samples[i - 1].s - 1e-6, `${context}: s should not go backwards at ${i}`);
-      assert.ok(s.time >= samples[i - 1].time - 1e-6, `${context}: time should not go backwards at ${i}`);
-    }
-    if (s.time > prevTime) prevTime = s.time;
-    if (s.speed > maxObservedSpeed) maxObservedSpeed = s.speed;
+      const prev = samples[i - 1];
+      if (s.s < prev.s - 1e-6) assert.fail(`${context}: s should not go backwards at ${i}: ${prev.s} -> ${s.s}`);
+      if (s.time < prev.time - 1e-6) assert.fail(`${context}: time should not go backwards at ${i}: ${prev.time} -> ${s.time}`);
 
-    // Mechanical energy should not rise except with powered work.
-    // Allow tiny numerical tolerance.
-    if (i > 0) {
-      const workDelta = s.work - samples[i - 1].work;
-      assert.ok(workDelta >= -1e-3, `${context}: powered work should not decrease at ${i}`);
-      const energyRise = s.energy - samples[i - 1].energy;
+      // Mechanical energy should not rise except with powered work.
+      const workDelta = s.work - prev.work;
+      if (workDelta < -1e-3) assert.fail(`${context}: powered work should not decrease at ${i}: ${workDelta}`);
+      const energyRise = s.energy - prev.energy;
       const allowedRise = Math.max(0, workDelta) + 1e-2;
-      assert.ok(energyRise <= allowedRise + 1e-3,
-        `${context}: mechanical energy rose without enough powered work at ${i} (rise=${energyRise}, workDelta=${workDelta})`);
+      if (energyRise > allowedRise + 1e-3) {
+        assert.fail(`${context}: mechanical energy rose without enough powered work at ${i} (rise=${energyRise}, workDelta=${workDelta})`);
+      }
+
+      // Braking dissipation should not decrease.
+      if (s.braking < prev.braking - 1e-3) assert.fail(`${context}: braking dissipation should not decrease at ${i}: ${prev.braking} -> ${s.braking}`);
     }
 
-    // Braking dissipation should not decrease.
-    if (i > 0) {
-      assert.ok(s.braking >= samples[i - 1].braking - 1e-3,
-        `${context}: braking dissipation should not decrease at ${i}`);
+    if (s.work < -1e-3) assert.fail(`${context}: work should not be negative at ${i}: ${s.work}`);
+    if (s.braking < -1e-3) assert.fail(`${context}: braking should not be negative at ${i}: ${s.braking}`);
+
+    if (s.speed > maxObservedSpeed) maxObservedSpeed = s.speed;
+    if (s.verticalG < minObservedVerticalG) minObservedVerticalG = s.verticalG;
+    if (s.verticalG > maxObservedVerticalG) maxObservedVerticalG = s.verticalG;
+    const absLateral = Math.abs(s.lateralG);
+    if (absLateral > maxObservedLateralG) maxObservedLateralG = absLateral;
+
+    // Signed vertical/lateral from inverse bank rotation of stored components.
+    const cosBank = Math.cos(s.bank);
+    const sinBank = Math.sin(s.bank);
+    const normal = s.verticalG * cosBank - s.lateralG * sinBank;
+    const side = s.verticalG * sinBank + s.lateralG * cosBank;
+    const expectedNormal = Math.cos(s.pitch) + (s.speed * s.speed * s.kVertical) / G;
+    const expectedSide = (s.speed * s.speed * s.kHorizontal) / G;
+    const normalResidual = Math.abs(normal - expectedNormal);
+    if (normalResidual > FORCE_TOL) {
+      assert.fail(`${context}: sample ${i} normal-G residual ${normalResidual} exceeds ${FORCE_TOL} (verticalG=${s.verticalG} lateralG=${s.lateralG} bank=${s.bank} pitch=${s.pitch} speed=${s.speed} kVertical=${s.kVertical})`);
+    }
+    const sideResidual = Math.abs(side - expectedSide);
+    if (sideResidual > FORCE_TOL) {
+      assert.fail(`${context}: sample ${i} side-G residual ${sideResidual} exceeds ${FORCE_TOL} (verticalG=${s.verticalG} lateralG=${s.lateralG} bank=${s.bank} speed=${s.speed} kHorizontal=${s.kHorizontal})`);
     }
 
-    if (s.work < -1e-3) assert.fail(`${context}: work should not be negative at ${i}`);
-    if (s.braking < -1e-3) assert.fail(`${context}: braking should not be negative at ${i}`);
-
-    prevMechanicalEnergy = s.energy;
-    prevWork = s.work;
-    prevBraking = s.braking;
+    // Proper longitudinal G from interval-specific mechanical energy.
+    if (i === 0) {
+      if (s.longitudinalG !== 0) {
+        assert.fail(`${context}: first sample longitudinalG should be 0, got ${s.longitudinalG}`);
+      }
+    } else {
+      const prev = samples[i - 1];
+      const ds = s.s - prev.s;
+      if (ds > 1e-6) {
+        const expectedLongG = (((s.speed * s.speed - prev.speed * prev.speed) / (2 * G)) + (s.y - prev.y)) / ds;
+        const longResidual = Math.abs(s.longitudinalG - expectedLongG);
+        if (longResidual > LONG_G_TOL) {
+          assert.fail(`${context}: sample ${i} longitudinalG residual ${longResidual} exceeds ${LONG_G_TOL} (got=${s.longitudinalG} expected=${expectedLongG} ds=${ds})`);
+        }
+      } else if (s.longitudinalG !== 0) {
+        assert.fail(`${context}: held/stationary interval at ${i} should have longitudinalG 0, got ${s.longitudinalG} ds=${ds}`);
+      }
+    }
   }
 
-  // Summary consistency.
-  assert.ok(summary.maxSpeed >= maxObservedSpeed - 0.5,
-    `${context}: summary.maxSpeed should reflect observed max speed`);
-  if (samples.length > 1) {
-    const duration = samples[samples.length - 1].time - samples[0].time;
-    assert.ok(Math.abs(summary.duration - duration) < 2 || summary.duration >= 0,
-      `${context}: summary.duration should be consistent with sample times`);
-  }
-
-  // Airtime from samples: moments where verticalG is near/below 0 count as airtime.
-  // We don't enforce exact threshold but check summary is plausible.
-  const airtimeSamples = samples.filter((s) => s.verticalG < 0.05);
-  if (airtimeSamples.length === 0) {
-    // No obvious airtime samples; summary airtime should be small or zero.
-    assert.ok(summary.airtime >= 0, `${context}: airtime should be non-negative`);
+  // Summary consistency from observed rows.
+  if (samples.length === 0) {
+    if (summary.maxSpeed !== 0) assert.fail(`${context}: empty ride maxSpeed should be 0, got ${summary.maxSpeed}`);
+    if (summary.minG !== 0) assert.fail(`${context}: empty ride minG should be 0, got ${summary.minG}`);
+    if (summary.maxG !== 0) assert.fail(`${context}: empty ride maxG should be 0, got ${summary.maxG}`);
+    if (summary.maxLateralG !== 0) assert.fail(`${context}: empty ride maxLateralG should be 0, got ${summary.maxLateralG}`);
+    if (summary.duration !== 0) assert.fail(`${context}: empty ride duration should be 0, got ${summary.duration}`);
   } else {
-    assert.ok(summary.airtime >= 0, `${context}: airtime should be reported`);
+    if (summary.maxSpeed !== maxObservedSpeed) {
+      assert.fail(`${context}: summary.maxSpeed ${summary.maxSpeed} != observed ${maxObservedSpeed}`);
+    }
+    if (summary.minG !== minObservedVerticalG) {
+      assert.fail(`${context}: summary.minG ${summary.minG} != observed ${minObservedVerticalG}`);
+    }
+    if (summary.maxG !== maxObservedVerticalG) {
+      assert.fail(`${context}: summary.maxG ${summary.maxG} != observed ${maxObservedVerticalG}`);
+    }
+    if (summary.maxLateralG !== maxObservedLateralG) {
+      assert.fail(`${context}: summary.maxLateralG ${summary.maxLateralG} != observed ${maxObservedLateralG}`);
+    }
+    const expectedDuration = samples[samples.length - 1].time - samples[0].time;
+    if (summary.duration !== expectedDuration) {
+      assert.fail(`${context}: summary.duration ${summary.duration} != observed ${expectedDuration}`);
+    }
   }
 
-  // G consistency: min/max should bound observed values.
-  const verticalGs = samples.map((s) => s.verticalG);
-  const lateralGs = samples.map((s) => s.lateralG).map((v) => Math.abs(v));
-  if (verticalGs.length > 0) {
-    assert.ok(summary.minG <= Math.min(...verticalGs) + 0.2,
-      `${context}: summary.minG should bound observed verticalG`);
-    assert.ok(summary.maxG >= Math.max(...verticalGs) - 0.2,
-      `${context}: summary.maxG should bound observed verticalG`);
-    assert.ok(summary.maxLateralG >= Math.max(...lateralGs) - 0.2,
-      `${context}: summary.maxLateralG should bound observed lateralG`);
+  if (summary.airtime < 0) assert.fail(`${context}: airtime should be non-negative: ${summary.airtime}`);
+  if (summary.airtime > summary.duration + 1e-6) {
+    assert.fail(`${context}: airtime ${summary.airtime} exceeds duration ${summary.duration}`);
   }
 }
 
