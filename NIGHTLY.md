@@ -256,3 +256,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 42 `33d41b7` met 109 browsercontroles in 22 afzonderlijke sessies staat live. Ook de 13 cachecontroles en de set van tien referentiebeelden zijn groen. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47728742011).
 - Enter houdt de focus op het geselecteerde baanonderdeel. Delete verwijdert het onderdeel en focust de rij die zijn plaats inneemt. Na het laatste verwijderbare onderdeel blijft het eerste station bereikbaar en beschermd. [Desktopfocus](docs/screenshots/timeline-keyboard-focus.png) · [Telefoon na verwijderen](docs/screenshots/mobile-timeline-keyboard-focus.png).
 - Vóór de wijziging faalden de twee nieuwe focuscontroles. Nu slagen alle zes browsercontroles voor de tijdlijn, zonder browserfouten. De geïntegreerde bouw van 291.826 bytes slaagt voor alle 207 Node-tests.
+
+## Historische Pages-bestanden uit de juiste uitrol · 7 december 2026, 02:29 CET
+
+- Merge 43 `64ba6af` met toetsenbordfocus staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47728989398).
+- Pages bewaart bestanden vanaf de vorige GitHub-tip van main. In een lokale Git-proef miste een oudere ongenummerde pagina haar bestanden wanneer meerdere tussencommits tegelijk werden gepusht. Die vorige versie blijft nu beschikbaar.
+- Een oude build levert alleen bestanden uit zijn eigen modulelijst, ook als daarin een submap staat. De twee nieuwe Git-proeven faalden vóór de reparatie. Nu slagen alle 209 Node-tests en 13 Chrome-cachecontroles. De actieve build blijft 291.826 bytes.
