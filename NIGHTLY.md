@@ -262,3 +262,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 43 `64ba6af` met toetsenbordfocus staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47728989398).
 - Pages bewaart bestanden vanaf de vorige GitHub-tip van main. In een lokale Git-proef miste een oudere ongenummerde pagina haar bestanden wanneer meerdere tussencommits tegelijk werden gepusht. Die vorige versie blijft nu beschikbaar.
 - Een oude build levert alleen bestanden uit zijn eigen modulelijst, ook als daarin een submap staat. De twee nieuwe Git-proeven faalden vóór de reparatie. Nu slagen alle 209 Node-tests en 13 Chrome-cachecontroles. De actieve build blijft 291.826 bytes.
+
+## Terugkoppeling op kleine telefoons · 7 december 2026, 02:34 CET
+
+- Merge 44 `435bbc2` met de historische modulelijst staat live. Via de openbare site houdt Enter op 390 px de focus op het gekozen baanonderdeel in de gedeelde preview. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47729406667).
+- De bestaande statusbalk blijft zichtbaar tijdens scrollen. Op 390 en 320 px behouden echte tikken op Demolish de opgeslagen parkgegevens. De snelheidsmelding op 320 px toont 12,11 m/s op twee regels.
+- Een echte scroll naar het pagina-einde liet de Goal-kaart vóór de tweede correctie deels achter de balk. Nu ligt de hele kaart erboven, met 57 px ruimte. Vier gerichte browsercontroles en 209 Node-tests zijn groen. De actieve bouw bevat 292.186 bytes. [Demolish op telefoon](docs/screenshots/mobile-park-action-status.png) · [Openingsmelding en Goal op 320 px](docs/screenshots/mobile-terminal-action-status.png).

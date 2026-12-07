@@ -1666,6 +1666,22 @@ button[disabled] {
 }
 
 @media (max-width: 780px) {
+  html {
+    --status-space: calc(7rem + env(safe-area-inset-bottom));
+    scroll-padding-bottom: var(--status-space);
+  }
+
+  body {
+    padding-bottom: var(--status-space);
+  }
+
+  #status {
+    position: fixed;
+    inset: auto 12px max(8px, env(safe-area-inset-bottom));
+    z-index: 40;
+    overflow-wrap: anywhere;
+  }
+
   .topbar {
     grid-template-columns: 1fr;
     gap: 7px;
@@ -1813,7 +1829,8 @@ button[disabled] {
 
 @media (max-width: 480px) {
   body {
-    padding: 7px;
+    padding-block-start: 7px;
+    padding-inline: 7px;
     font-size: 13px;
   }
 
