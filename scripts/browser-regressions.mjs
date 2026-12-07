@@ -34,10 +34,14 @@
  *   (full path, HTTPS included) and is never replaced by a local dev server.
  * - --reference-pack: the ten reference captures, unchanged.
  * - --static-dir <dir>: serve a built dist instead of starting the dev server.
+ * - --expected-runtime-digest <16 lower hex>: grouped runs only. A complete
+ *   group whose observed same-origin CSS/JS runtime graph is different, missing,
+ *   or mixed cannot report green under this expectation.
  *
  * Aggregate receipt (one command):
  *   node scripts/browser-regressions.mjs --groups --static-dir dist
- * GROUPS_JSON= in stdout carries per-group status/counts; RESULTS_JSON= carries
+ * GROUPS_JSON= in stdout carries per-group status/counts, per-group runtime
+ * observation, and top-level observed digest consensus; RESULTS_JSON= carries
  * the individual checks.
  *
  * Exit code is non-zero when any check fails, when any grouped run is
@@ -78,6 +82,7 @@ const STATIC_DIR = argValue('--static-dir') ? path.resolve(ROOT, argValue('--sta
 const STATIC_PORT = Number(argValue('--port') || 0) || 0;
 const GROUP_FILTER = argValue('--group');
 const GROUPED = hasFlag('--groups') || GROUP_FILTER !== null;
+const EXPECTED_RUNTIME_DIGEST = argValue('--expected-runtime-digest');
 
 let urlArg = (() => {
   const i = args.indexOf('--url');
@@ -288,6 +293,12 @@ async function main() {
   if ([REFERENCE_PACK, RELEASE_CACHE, GROUPED].filter(Boolean).length > 1) {
     throw new Error('Choose one of --reference-pack, --release-cache, or grouped browser checks');
   }
+  if (EXPECTED_RUNTIME_DIGEST !== null || hasFlag('--expected-runtime-digest')) {
+    if (!/^[0-9a-f]{16}$/.test(EXPECTED_RUNTIME_DIGEST ?? '')) {
+      throw new Error('--expected-runtime-digest requires a 16-character lowercase hex digest');
+    }
+    if (!GROUPED) throw new Error('--expected-runtime-digest requires --groups or --group <name>');
+  }
   const groupedRuntime = GROUPED && STATIC_DIR
     ? inspectRelease({ distRoot: STATIC_DIR, allowLegacy: true })
     : null;
@@ -449,10 +460,12 @@ async function main() {
     while (Date.now() < deadline && !wsUrl) {
       if (proc.exitCode !== null) break;
       try {
-        const r = await httpGet(`http://127.0.0.1:${port}/json/version`);
+        const remaining = Math.max(1, deadline - Date.now());
+        const r = await httpGet(`http://127.0.0.1:${port}/json/version`, Math.min(2000, remaining));
         wsUrl = JSON.parse(r.body).webSocketDebuggerUrl;
       } catch {}
-      await sleep(300);
+      const remaining = deadline - Date.now();
+      if (!wsUrl && remaining > 0) await sleep(Math.min(300, remaining));
     }
     if (!wsUrl) {
       await closeBrowserSession();
@@ -544,8 +557,9 @@ async function main() {
     await send('Page.bringToFront', {}, sessionId);
   }
 
-  async function resetApp(url = urlArg) {
+  async function resetApp(url = urlArg, afterFirstLoad) {
     await navigate(url);
+    if (afterFirstLoad) await afterFirstLoad();
     await evFn(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} });
     await navigate(url);
     await sleep(600);
@@ -832,6 +846,39 @@ async function main() {
         JSON.stringify(transitionB),
         transitionB?.marker === 'B'
       );
+
+      activeRoot = distA;
+      let firstObservation;
+      await resetApp(`${origin}/?observe-first-load=1`, async () => {
+        firstObservation = await observeRuntimeGraph();
+        activeRoot = pagesB;
+      });
+      const resetObservation = await observeRuntimeGraph();
+      const [digestB] = prefixB.match(/[0-9a-f]{16}/);
+      record(
+        'runtime receipts distinguish the first navigation from the reset',
+        `first=${graphA.digest} reset=${digestB} with all canonical assets on both loads`,
+        `first=${firstObservation?.digest} reset=${resetObservation.digest}`,
+        firstObservation?.digest === graphA.digest && resetObservation.digest === digestB
+      );
+
+      const chartPath = expectedB.find((assetPath) => assetPath.endsWith('/src/chart.js'));
+      await send('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
+      await send('Network.setBlockedURLs', { urls: [`${origin}${chartPath}`] }, sessionId);
+      try {
+        await gotoHeld(`${origin}/?observe-blocked-dependency=1`, '/');
+        const blockedObservation = await observeRuntimeGraph();
+        record(
+          'a network-blocked runtime dependency cannot attest its version',
+          'the runtime receipt identifies the failed or missing chart module and reports no digest',
+          JSON.stringify(blockedObservation),
+          blockedObservation.kind === 'incomplete' && blockedObservation.digest === null &&
+            (blockedObservation.failedPaths.includes(chartPath) || blockedObservation.missingPaths?.includes(chartPath))
+        );
+      } finally {
+        await send('Network.setBlockedURLs', { urls: [] }, sessionId);
+        await send('Network.setCacheDisabled', { cacheDisabled: false }, sessionId);
+      }
     } finally {
       ws.removeEventListener('message', capture);
       served.server.close();
@@ -1013,6 +1060,36 @@ async function main() {
   const { encodeTrack, decodeTrack } = saveModule;
   const PART_COST = { station: 1200, lift: 900, drop: 700, hill: 600, curve: 800, loop: 1500, launch: 1800, brake: 400, straight: 250, 'curve-left': 800, 'curve-right': 800 };
   const costOf = (ids) => ids.reduce((sum, id) => sum + (PART_COST[id] || 0), 0);
+
+  // Observe what the group's first page load requested, including when the
+  // deployment lives under a project path such as /gravity-park/ on Pages.
+  async function observeRuntimeGraph() {
+    const resources = await evFn(() => performance.getEntriesByType('resource').flatMap((entry) => {
+      const url = new URL(entry.name, location.href);
+      return url.origin === location.origin && /\.(?:css|js)$/.test(url.pathname)
+        ? [{ path: url.pathname, status: entry.responseStatus }]
+        : [];
+    }));
+    const paths = [...new Set(resources.map(({ path }) => path))].sort();
+    const failedPaths = [...new Set(resources.filter(({ status }) =>
+      !((status >= 200 && status < 300) || status === 304)
+    ).map(({ path }) => path))].sort();
+    const matches = paths.map((path) => path.match(/^(.*?\/runtime\/([0-9a-f]{16})\/).+$/));
+    const version = matches.find(Boolean);
+    const report = { paths, failedPaths, digest: null };
+    if (!paths.length) return { ...report, kind: 'incomplete' };
+    if (!version) return { ...report, kind: 'unversioned' };
+
+    const [, prefix, digest] = version;
+    if (!matches.every((match) => match?.[1] === prefix)) return { ...report, kind: 'mixed' };
+    const expectedPaths = RUNTIME_FILES.filter((file) => file !== 'index.html').map((file) => `${prefix}${file}`);
+    const missingPaths = expectedPaths.filter((path) => !paths.includes(path));
+    const unexpectedPaths = paths.filter((path) => !expectedPaths.includes(path));
+    if (failedPaths.length || missingPaths.length || unexpectedPaths.length) {
+      return { ...report, missingPaths, unexpectedPaths, kind: 'incomplete' };
+    }
+    return { ...report, kind: 'versioned', digest };
+  }
 
   async function runReferencePack() {
     const outDir = REFERENCE_OUT;
@@ -5695,14 +5772,27 @@ async function main() {
         const errorsBefore = pageErrors.length;
         const startedAt = new Date().toISOString();
         let error = null;
+        let runtimeObservation = null;
+        let resetRuntimeObservation = null;
         try {
           await openBrowserSession(path.join(profileRoot, `${String(i + 1).padStart(2, '0')}-${group.name}`), group.name);
           // Fresh profile and fresh page: every group starts from the same
           // fixture, including the desktop viewport that normal mode inherits
           // from the boot group (device metrics are per CDP target).
-          await resetApp(urlArg);
+          await resetApp(urlArg, async () => {
+            runtimeObservation = await observeRuntimeGraph();
+          });
           await setViewport(1366, 900);
+          resetRuntimeObservation = await observeRuntimeGraph();
           await group.run();
+          if (EXPECTED_RUNTIME_DIGEST !== null) {
+            record(
+              `runtime digest matches expected (${group.name})`,
+              `the first and reset page loads both load the complete runtime graph under ${EXPECTED_RUNTIME_DIGEST}`,
+              `first=${JSON.stringify(runtimeObservation)} reset=${JSON.stringify(resetRuntimeObservation)}`,
+              runtimeObservation.digest === EXPECTED_RUNTIME_DIGEST && resetRuntimeObservation.digest === EXPECTED_RUNTIME_DIGEST
+            );
+          }
         } catch (err) {
           error = err?.message || String(err);
           console.error(`[browser-regressions] group ${group.name} incomplete: ${error}`);
@@ -5719,6 +5809,8 @@ async function main() {
           fail: checks.filter((c) => !c.ok).length,
           consoleErrors: pageErrors.length - errorsBefore,
           error,
+          runtimeObservation,
+          resetRuntimeObservation,
           startedAt,
           finishedAt: new Date().toISOString(),
         };
@@ -5789,6 +5881,11 @@ async function main() {
           console.log(` - ${g.index}. ${g.name}: ${g.status} (${g.checks} checks, ${g.pass} pass, ${g.fail} fail)${g.error ? ` error: ${g.error}` : ''}`);
         }
         if (duplicates.length) console.log(`duplicate checks: ${duplicates.join(' | ')}`);
+        const firstDigest = groupReceipts[0]?.runtimeObservation?.digest ?? null;
+        const observedRuntimeDigest = incomplete === 0 &&
+          groupReceipts.every((group) => group.runtimeObservation?.digest === firstDigest &&
+            group.resetRuntimeObservation?.digest === firstDigest)
+          ? firstDigest : null;
         console.log('GROUPS_JSON=' + JSON.stringify({
           ok: incomplete === 0 && failCount === 0 && duplicates.length === 0,
           mode: GROUP_FILTER ? 'group' : 'groups',
@@ -5796,6 +5893,8 @@ async function main() {
           staticDir: STATIC_DIR ? (path.relative(ROOT, STATIC_DIR) || '.') : null,
           servedRuntimeDigest: groupedRuntime?.ok ? groupedRuntime.digest : null,
           servedIndexSha256: groupedRuntime?.indexSha256 ?? null,
+          expectedRuntimeDigest: EXPECTED_RUNTIME_DIGEST,
+          observedRuntimeDigest,
           totalGroups: groupReceipts.length,
           completeGroups: groupReceipts.length - incomplete,
           incompleteGroups: incomplete,
