@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, estimateGridFee, SCENARIOS } from './park.js';
+import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, estimateGridFee, SCENARIOS, rideIsSafe } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -457,6 +457,31 @@ function auditTrackSamples(samples) {
   };
 }
 
+function testedOpeningIssue(result, clearance) {
+  if (result.status !== 'complete') return 'The tested ride did not complete.';
+  const terminalIssue = terminalRouteIssue(result.samples);
+  if (terminalIssue) return `The tested route cannot open the park: ${terminalIssue}.`;
+  if (!clearance.ok) return clearance.reason;
+  if (!rideIsSafe(result.summary)) return 'The tested ride is too extreme to open.';
+  return null;
+}
+
+function rejectOpenPark(issue) {
+  const message = `Park closed. ${issue}`;
+  state.park = { ...state.park, open: false, message };
+  state.crowd = null;
+  stopCrowdRaf();
+  return message;
+}
+
+function updateParkAfterTest(summary, issue) {
+  if (summary && !state.sharedImport) {
+    const park = issue ? { ...state.park, open: false } : state.park;
+    state.park = scenarioProgress(park, summary);
+  }
+  return issue ? rejectOpenPark(issue) : null;
+}
+
 function runTest() {
   const checked = validateCandidate(state.track);
   if (!checked.ok) {
@@ -475,22 +500,12 @@ function runTest() {
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  if ((result.status !== 'complete' || !clearance.ok) && state.park.open && !state.sharedImport) {
-    state.park = {
-      ...state.park,
-      open: false,
-      message: clearance.ok ? 'Park closed because the latest test did not complete.' : clearance.reason,
-    };
-    state.crowd = null;
-    stopCrowdRaf();
-  }
-  if (result.summary && !state.sharedImport) {
-    state.park = scenarioProgress(state.park, result.summary);
-  }
+  const issue = state.park.open && !state.sharedImport ? testedOpeningIssue(result, clearance) : null;
+  const closure = updateParkAfterTest(result.summary, issue);
   setWorkspaceMode('test', { render: false });
   renderAll();
-  if (!clearance.ok) status(`Test ride: ${result.status}. ${clearance.detail}`);
-  else status(`Test ride: ${result.status}.`);
+  const detail = closure || (!clearance.ok ? clearance.detail : '');
+  status(`Test ride: ${result.status}.${detail ? ` ${detail}` : ''}`);
   if (!state.sharedImport) autosave();
 }
 
@@ -498,11 +513,8 @@ function recoverTestedRide() {
   if (!state.park.open) return;
   const checked = validateCandidate(state.track);
   if (!checked.ok) {
-    state.park = {
-      ...state.park,
-      open: false,
-      message: 'Park closed because the saved track is invalid.',
-    };
+    status(rejectOpenPark('The saved track is invalid.'));
+    autosave();
     return;
   }
   const result = ride(checked.samples, {});
@@ -516,22 +528,11 @@ function recoverTestedRide() {
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  const terminalIssue = result.status === 'complete' ? terminalRouteIssue(result.samples) : null;
-  if (result.status !== 'complete' || terminalIssue || !clearance.ok) {
-    state.park = {
-      ...state.park,
-      open: false,
-      message: result.status !== 'complete'
-        ? 'Park closed because the restored test did not complete.'
-        : terminalIssue
-          ? `Park closed because the tested route cannot open the park: ${terminalIssue}.`
-          : `Park closed. ${clearance.reason}`,
-    };
-    state.crowd = null;
-    stopCrowdRaf();
-  }
-  if (result.summary && !state.sharedImport) {
-    state.park = scenarioProgress(state.park, result.summary);
+  const issue = testedOpeningIssue(result, clearance);
+  const closure = updateParkAfterTest(result.summary, issue);
+  if (closure) {
+    status(closure);
+    autosave();
   }
 }
 
