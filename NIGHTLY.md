@@ -230,3 +230,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Een echte tik op 390 px herstelt dag 2, €3.303,53, 75 bezoekers en het geopende park. De bestaande opslagbytes blijven gelijk, de overige URL-parameters en het fragment blijven behouden. Ook 320 px toont de volledige knop. Twee gedragstests faalden vóór de wijziging. Beide slagen nu, inclusief nul browserfouten. 185 Node-tests, 290.814 bytes.
 
 - Release 38 zelf haalde met 5.000 synthetische bezoekers 60,00 fps over 720 frames, 44–45 bezette cellen en 0,60 ms p95-tekentijd. Geen gemiste frames, lange taken of browserfouten. De zeven openbare startproeven hadden een mediaan van 452,3 ms tot de echte testklik. De eerste klik kwam na 1.047 ms. Alle zeven ritten eindigden met 885 meetpunten.
+
+## Laatste dagafrekening behouden · 7 december 2026, 01:51 CET
+
+- Merge 39 `6566576` staat live met **Return to my park**. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47724944022).
+- De laatste gespeelde dag blijft in Finances staan bij een prijswijziging, onderhoud en herladen. De factuur van de lancering noemt nog steeds €14,04 capaciteit en €579,42 dagwinst. Het onderhoud van €60,68 gaat in het cumulatieve overzicht, met €518,74 totale winst. [Desktop](docs/screenshots/last-operating-day.png) · [Telefoon](docs/screenshots/mobile-last-operating-day.png).
+- Twee gerichte controles faalden vóór de wijziging en slagen nu, ook voor een oudere opslag die de oorspronkelijke dagafrekening nog bevat. De geïntegreerde bouw bevat 291.250 bytes en alle 185 Node-tests zijn groen.
