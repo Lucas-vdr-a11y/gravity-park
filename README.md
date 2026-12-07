@@ -46,6 +46,8 @@ Start from a fresh park with €2,500.
 
 ## Controls
 
+When a path cut leaves a snack stand or thrill ride disconnected, Facilities names the first affected tile and counts any others. Connect it to the entrance with paths to restore service. [Desktop notice](docs/screenshots/disconnected-amenity.png) · [Mobile notice](docs/screenshots/mobile-disconnected-amenity.png).
+
 - **Tabs:** Build / Test / Park.
 - **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step. Use Tab to reach a timeline step. Enter keeps focus on it, and deleting a focused step moves focus to the next available step. [Desktop timeline](docs/screenshots/timeline-keyboard-focus.png) · [Mobile timeline](docs/screenshots/mobile-timeline-keyboard-focus.png).
 - **Test:** Run test, then click or drag the G chart to pause and pick a point. Use `Left/Right`, `PageUp/PageDown` or `Home/End` to move between samples. `Space` toggles playback. [Desktop chart](docs/screenshots/telemetry-scrub.png) · [Mobile chart](docs/screenshots/mobile-telemetry-scrub.png).
@@ -56,6 +58,8 @@ Start from a fresh park with €2,500.
 
 - Park state is autosaved locally in browser `localStorage` (versioned save). Corrupt or unsupported saves are ignored safely.
 - Share creates a URL with the track design only. Test a preview for free. Choose **Return to my park** to reopen your saved park, or the starter park if you have no save. Editing the preview or opening the park adopts the design at the net construction cost. The first edit reports the settled park charge or refund. [Refund on clearing](docs/screenshots/shared-edit-refund.png) · [Charge on mobile](docs/screenshots/mobile-shared-edit-charge.png). [Desktop preview](docs/screenshots/shared-preview-return.png) · [Mobile preview](docs/screenshots/mobile-shared-preview-return.png). Adopt the preview to advance the day, maintain the ride, change the ticket price, or edit facilities. [Maintenance refusal](docs/screenshots/shared-preview-operations.png) · [Mobile controls](docs/screenshots/mobile-shared-preview-controls.png) · [Mobile demolition refusal](docs/screenshots/mobile-park-action-status.png). Park action feedback stays visible on phones as you scroll. [Wrapped opening refusal at 320 px](docs/screenshots/mobile-terminal-action-status.png).
+
+When the browser denies clipboard access, sharing uses its fallback and returns keyboard focus to the control you were using. [Desktop focus](docs/screenshots/share-keyboard-focus.png) · [Phone focus](docs/screenshots/mobile-share-keyboard-focus.png).
 
 ## Development
 

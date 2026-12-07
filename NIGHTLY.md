@@ -309,3 +309,16 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 
 - Sommige bezoekers houden kort stil op een verbonden pad naast een kraampje of attractie die bij hun groep past. Het verwijderen van het kraampje laat de huidige bezoekers verder gaan. Terugplaatsen herstelt de stops. [Desktop](docs/screenshots/visitor-amenity-stop.png) · [Telefoon](docs/screenshots/mobile-visitor-amenity-stop.png).
 - De browserproef behield dezelfde 75 bezoekers en betaalde de normale €125 bij sloop en €250 bij nieuwbouw. De geïntegreerde bouw slaagt voor 217 Node-tests. In de brede test met echte animatieframes telden alle 5.000 synthetische bezoekers mee in elk van 720 frames bij 60,01 fps. De p95-tekentijd was 0,50 ms, met nul gemiste frames en lange taken.
+
+- Merge 51 `cf012d7` staat live. Op 390 px stopten twee van de 60 bezoekers tegelijk bij het bereikbare kraampje. Het opgeslagen park bleef op dag 3 met €3.896,59. De volledige uitrol meet 835.435 bytes. Dertien cachecontroles en tien referentiebeelden zijn groen. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47732439049).
+
+## Onderbroken route naar een voorziening · 7 december 2026, 03:08 CET
+
+- Facilities noemt de eerste onbereikbare voorziening met haar tegel en telt eventuele andere. Na het terugleggen van een pad naar de ingang verdwijnt de melding. [Desktop](docs/screenshots/disconnected-amenity.png) · [Telefoon](docs/screenshots/mobile-disconnected-amenity.png).
+- De browsertest verwijdert pad (2, 0), laat het snackkraampje op (2, 1) staan en vindt dezelfde melding na herladen. De volgende parkdag na herstel geeft hetzelfde bezoek en dezelfde dagkosten als de ononderbroken controle. Sloop en herstel kosten netto €5. Vijf controles faalden op de vorige bouw. Op de nieuwe bouw slagen alle acht, inclusief leesbaarheid bij 1440 en 390 px en nul browserfouten.
+
+- Merge 52 `4d600a9` staat live met 217 geslaagde Node-tests. De acht browsertests slagen ook op de openbare HTTPS-site. Het volledige Pages-pakket meet 841.406 bytes. De openbare telefoonweergave op 390 px laadde het gespeelde park op dag 3 met €3.896,59 en 60 bezoekers. De verbonden voorzieningen leverden geen waarschuwing op. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47734742442).
+
+## Focus bij delen met een geweigerd klembord · 7 december 2026, 03:21 CET
+
+- Enter op Share track behoudt de focus nadat de browser de gewone klembordtoegang weigert. Wie vóór de vertraagde weigering naar Help tabt, houdt daar de focus. Vóór de fix verdwenen beide focusposities. Alle zes gerichte browsercontroles slagen nu. De link blijft hetzelfde en de opslagbytes blijven gelijk. [Desktop](docs/screenshots/share-keyboard-focus.png) · [Telefoon](docs/screenshots/mobile-share-keyboard-focus.png).
