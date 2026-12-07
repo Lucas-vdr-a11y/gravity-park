@@ -44,6 +44,20 @@ export function isRuntimeVersionName(name) {
   return DIGEST_DIR_RE.test(name);
 }
 
+export function runtimeModulePaths() {
+  return runtimeAssetPaths().filter((rel) => rel.endsWith('.js'));
+}
+
+function modulePreloadHref(digest, rel) {
+  return `./${RUNTIME_DIR}/${digest}/${rel}`;
+}
+
+function renderModulePreloads(digest) {
+  return runtimeModulePaths()
+    .map((rel) => `  <link rel="modulepreload" href="${modulePreloadHref(digest, rel)}">`)
+    .join('\n');
+}
+
 export function sha256(data) {
   return createHash('sha256').update(data).digest('hex');
 }
@@ -88,7 +102,7 @@ export function computeRuntimeDigest(sourceRoot) {
 }
 
 /** Rewrite exactly the stylesheet and ES entry references in the root index. */
-export function renderIndex(sourceIndex, digest) {
+export function renderIndex(sourceIndex, digest, modulePaths = runtimeModulePaths()) {
   if (!DIGEST_DIR_RE.test(String(digest))) throw new Error(`invalid runtime digest: ${digest}`);
   const text = Buffer.isBuffer(sourceIndex) ? sourceIndex.toString('utf8') : String(sourceIndex);
   const styleRef = 'href="./style.css"';
@@ -99,27 +113,79 @@ export function renderIndex(sourceIndex, digest) {
       throw new Error(`index.html must reference the ${label} exactly once via ${needle} (found ${count})`);
     }
   }
+  const modules = [...modulePaths];
+  for (const rel of modules) {
+    if (rel !== 'style.css' && !/^src\/[^/]+\.js$/.test(rel)) throw new Error(`unexpected runtime module path ${rel}`);
+  }
+  const modulePreloads = modules
+    .map((rel) => `  <link rel="modulepreload" href="${modulePreloadHref(digest, rel)}">`)
+    .join('\n');
+  const versionedStyleRef = `href="./${RUNTIME_DIR}/${digest}/style.css"`;
+  const versionedEntry = `src="./${RUNTIME_DIR}/${digest}/src/app.js"`;
+  const styleTag = `<link rel="stylesheet" ${styleRef}>`;
+  if (!text.includes(styleTag)) {
+    throw new Error(`index.html must contain an exact stylesheet link tag (${styleTag})`);
+  }
   return text
-    .replace(styleRef, `href="./${RUNTIME_DIR}/${digest}/style.css"`)
-    .replace(entryRef, `src="./${RUNTIME_DIR}/${digest}/src/app.js"`);
+    .replace(styleTag, `<link rel="stylesheet" ${versionedStyleRef}>\n${modulePreloads}`)
+    .replace(entryRef, versionedEntry);
 }
 
-/** Parse and validate the two versioned references in a built root index. */
+/** Parse and validate versioned references in a built root index. */
 export function readIndexReferences(indexText) {
   const text = String(indexText);
   const style = [...text.matchAll(/href="(\.\/runtime\/([0-9a-f]{16,64})\/style\.css)"/g)];
   const entry = [...text.matchAll(/src="(\.\/runtime\/([0-9a-f]{16,64})\/src\/app\.js)"/g)];
+  const preloads = [...text.matchAll(/<link\s+rel="modulepreload"\s+href="(\.\/runtime\/([0-9a-f]{16,64})\/(src\/[^"]+\.js))"\s*>/g)];
   const mentions = [...text.matchAll(/\.\/runtime\//g)];
+
   if (style.length !== 1) throw new Error(`root index must reference exactly one runtime stylesheet (found ${style.length})`);
   if (entry.length !== 1) throw new Error(`root index must reference exactly one runtime ES entry (found ${entry.length})`);
-  if (mentions.length !== 2) throw new Error(`root index must mention ./runtime/ exactly twice (found ${mentions.length})`);
   if (style[0][2] !== entry[0][2]) {
     throw new Error(`root index mixes runtime versions: css=${style[0][2]} entry=${entry[0][2]}`);
   }
+
+  const digest = style[0][2];
+  const expectedModules = runtimeModulePaths();
+  const expectedHrefs = expectedModules.map((rel) => modulePreloadHref(digest, rel));
+  const preloadHrefs = preloads.map((match) => match[1]);
+  const modulePreloads = [];
+
+  if (preloads.length > 0) {
+    for (const match of preloads) {
+      if (match[2] !== digest) {
+        throw new Error(`root index mixes runtime versions: preload=${match[2]} active=${digest}`);
+      }
+    }
+    if (new Set(preloadHrefs).size !== preloadHrefs.length) {
+      throw new Error('root index must not repeat modulepreload hrefs');
+    }
+    if (preloadHrefs.length !== expectedHrefs.length) {
+      throw new Error(`root index must modulepreload every JS module exactly once (found ${preloadHrefs.length}, expected ${expectedHrefs.length})`);
+    }
+    for (let i = 0; i < expectedHrefs.length; i++) {
+      if (preloadHrefs[i] !== expectedHrefs[i]) {
+        throw new Error(`root index modulepreload ${i} must be ${expectedHrefs[i]} (found ${preloadHrefs[i] || '(missing)'})`);
+      }
+      modulePreloads.push(preloadHrefs[i]);
+    }
+    const entryPos = text.indexOf(`src="./runtime/${digest}/src/app.js"`);
+    const firstPreload = text.indexOf('<link rel="modulepreload"');
+    if (firstPreload === -1 || firstPreload > entryPos) {
+      throw new Error('root index must emit modulepreloads before the entry module script');
+    }
+  }
+
+  const expectedMentions = 2 + modulePreloads.length;
+  if (mentions.length !== expectedMentions) {
+    throw new Error(`root index must mention ./runtime/ exactly ${expectedMentions} time(s) (found ${mentions.length})`);
+  }
+
   return {
-    digest: style[0][2],
+    digest,
     styleUrl: style[0][1],
     entryUrl: entry[0][1],
+    modulePreloads,
   };
 }
 

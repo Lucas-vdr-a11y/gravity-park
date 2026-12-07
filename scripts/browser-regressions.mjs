@@ -496,7 +496,11 @@ async function main() {
       .filter((url) => /\.(?:css|js)$/.test(url));
     const prefixFor = (index) => {
       const refs = refsFor(index);
-      const prefixes = new Set(refs.map((url) => url.replace(/(?:style\.css|src\/app\.js)$/, '')));
+      const prefixes = new Set(refs.map((url) => {
+        const versioned = url.match(/^(\.\/runtime\/[0-9a-f]{16,64}\/)/);
+        if (versioned) return versioned[1];
+        return url.replace(/(?:style\.css|src\/app\.js)$/, '');
+      }));
       return prefixes.size === 1 ? [...prefixes][0] : null;
     };
     const prefixA = prefixFor(indexA);

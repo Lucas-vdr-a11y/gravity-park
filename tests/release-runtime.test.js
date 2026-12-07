@@ -124,6 +124,84 @@ test('build emits one deterministic versioned runtime with a rewritten root inde
   assert.deepEqual(second.activeFiles, first.activeFiles, 'two builds of the same source must be byte-identical');
 });
 
+test('build emits modulepreload hints for every JS module from the canonical runtime list', async (t) => {
+  const root = scratch();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  copySource(root);
+  runBuild(root);
+
+  const dist = path.join(root, 'dist');
+  const { inspectRelease, readIndexReferences, runtimeAssetPaths } = await releaseModule();
+  const release = inspectRelease({ distRoot: dist, sourceRoot: root });
+  assert.equal(release.ok, true, release.errors.join('\n'));
+
+  const jsModules = runtimeAssetPaths().filter((rel) => rel.endsWith('.js'));
+  assert.ok(jsModules.length >= 2, 'test expects multiple JS modules');
+  const index = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+  const preloads = [...index.matchAll(/<link\s+rel="modulepreload"\s+href="(\.\/runtime\/([0-9a-f]{16,64})\/(src\/[^"]+\.js))"\s*>/g)];
+
+  assert.equal(preloads.length, jsModules.length, 'one modulepreload per JS module');
+  assert.deepEqual(preloads.map((m) => m[3]), jsModules, 'preloads follow the canonical JS module list in order');
+  assert.equal(new Set(preloads.map((m) => m[1])).size, preloads.length, 'preload hrefs are unique');
+  for (const m of preloads) assert.equal(m[2], release.digest, 'preload digest must match the active runtime');
+  assert.ok(!index.match(/<link\s+rel="modulepreload"[^>]*href="[^"]*style\.css"/), 'stylesheet is not a modulepreload');
+
+  const entrySrc = `src="./runtime/${release.digest}/src/app.js"`;
+  const firstPreload = index.indexOf('<link rel="modulepreload"');
+  const entryPos = index.indexOf(entrySrc);
+  const headEnd = index.indexOf('</head>');
+  assert.ok(firstPreload > -1 && firstPreload < entryPos, 'preloads must appear before the entry module script');
+  assert.ok(headEnd > -1 && firstPreload < headEnd, 'preloads must be discovered in the head');
+
+  // Source dev index stays unversioned and has no modulepreloads.
+  const sourceIndex = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.ok(!sourceIndex.includes('modulepreload'), 'source index must not contain modulepreloads');
+  assert.ok(sourceIndex.includes('src="./src/app.js"'));
+  assert.ok(sourceIndex.includes('href="./style.css"'));
+
+  // References remain strict and expose the preload set.
+  const refs = readIndexReferences(index);
+  assert.equal(refs.digest, release.digest);
+  assert.deepEqual(refs.modulePreloads, jsModules.map((rel) => `./runtime/${release.digest}/${rel}`));
+});
+
+test('release index parser accepts legacy no-preload indexes but rejects malformed or cross-version preloads', async (t) => {
+  const root = scratch();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  copySource(root);
+  runBuild(root);
+
+  const dist = path.join(root, 'dist');
+  const { readIndexReferences, renderIndex, runtimeAssetPaths } = await releaseModule();
+  const sourceIndex = fs.readFileSync(path.join(root, 'index.html'));
+  const digest = readIndexReferences(fs.readFileSync(path.join(dist, 'index.html'), 'utf8')).digest;
+  const jsModules = runtimeAssetPaths().filter((rel) => rel.endsWith('.js'));
+
+  // Legacy versioned built indexes without preloads remain readable for historical compatibility.
+  const legacy = renderIndex(sourceIndex, digest).replace(/\s*<link rel="modulepreload"[^>]*>\n?/g, '');
+  const legacyRefs = readIndexReferences(legacy);
+  assert.equal(legacyRefs.digest, digest);
+  assert.deepEqual(legacyRefs.modulePreloads, []);
+
+  const good = renderIndex(sourceIndex, digest);
+  const other = '0'.repeat(digest.length);
+  const badCases = [
+    ['cross-version preload', good.replace(`href="./runtime/${digest}/${jsModules[1]}"`, `href="./runtime/${other}/${jsModules[1]}"`)],
+    ['duplicate preload', good.replace('</head>', `  <link rel="modulepreload" href="./runtime/${digest}/${jsModules[0]}">\n</head>`)],
+    ['missing preload', good.replace(/\s*<link rel="modulepreload"[^>]*src\/chart\.js"[^>]*>\n?/, '\n')],
+    ['arbitrary runtime ref', good.replace('</head>', `  <link rel="modulepreload" href="./runtime/${digest}/src/extra.js">\n</head>`)],
+    ['unclosed preload tag', good.replace(`href="./runtime/${digest}/${jsModules[0]}">`, `href="./runtime/${digest}/${jsModules[0]}"`)],
+    ['non-canonical preload order', good.replace(
+      `  <link rel="modulepreload" href="./runtime/${digest}/${jsModules[0]}">\n  <link rel="modulepreload" href="./runtime/${digest}/${jsModules[1]}">`,
+      `  <link rel="modulepreload" href="./runtime/${digest}/${jsModules[1]}">\n  <link rel="modulepreload" href="./runtime/${digest}/${jsModules[0]}">`
+    )],
+  ];
+  for (const [name, broken] of badCases) {
+    assert.throws(() => readIndexReferences(broken), /runtime|modulepreload|digest|mention/i, name);
+  }
+});
+
+
 test('changing one dependency invalidates the whole runtime directory, not a single file', async (t) => {
   const rootA = scratch();
   const rootB = scratch();
