@@ -345,6 +345,8 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - De zeven nieuwe of aangescherpte controles voor betaalde bewerkingen, delen en de lanceerafrekening faalden op de oude bouw. De vernieuwde kandidaat slaagt voor 139 browsercontroles in 29 groepen. Alle 220 Node-tests zijn groen op de latere integratie met Help en de HTTPS-proeven.
 - De exacte samengestelde runtime `09cbf3f62d878a50` slaagt voor 145 controles in 30 groepen. De bestaande undo-controle voor gedeelde banen vergelijkt nu ook het grootboek. De referentieproef heeft tien actuele beelden en nul browserfouten. Het geteste Pages-pakket meet 849.777 bytes inclusief twee oudere runtimes.
 
+- Merge 56 `7046b35` staat live. Alle 31 bestanden van de uitrol komen byte voor byte overeen met de preflight. De openbare tijdlijnproef slaagt voor zeven controles en de terminalproef voor 21. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47739686010).
+
 ## Openingsvoorwaarde direct bij de testrit · 7 december 2026, 04:04 CET
 
 - Een voltooide testrit meldt meteen waarom het park gesloten moet blijven. De gedeelde lanceerbaan finisht met 12,11 m/s bij een grens van 3 m/s. Een andere voltooide baan meldt dat de G-belasting te hoog is. De meting en de afspeelknop blijven beschikbaar. [Desktop](docs/screenshots/test-before-opening-refusal.png) · [Telefoon](docs/screenshots/mobile-test-before-opening-refusal.png).
