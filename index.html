@@ -265,7 +265,7 @@
       <!-- Centre: hero park view -->
       <section class="stage" aria-labelledby="viewport-title">
         <div id="park-view" class="viewport park-view" data-view="park">
-          <canvas id="park-canvas" class="viewport__canvas" aria-label="Isometric park model. Drag to pan. Click to place an amenity. Use +, -, 0, arrow keys, or F to inspect.">Your browser cannot draw the park model.</canvas>
+          <canvas id="park-canvas" class="viewport__canvas" aria-label="Isometric park model. Drag to pan. Use +, -, 0, arrow keys, or F to inspect.">Your browser cannot draw the park model.</canvas>
           <div class="viewport__overlay">
             <div class="viewport__heading">
               <p class="viewport__eyebrow">Isometric model</p>
@@ -300,7 +300,7 @@
           <section class="palette palette--facility" aria-labelledby="facility-title">
             <div class="section-head">
               <h3 class="section-head__title" id="facility-title">Facilities</h3>
-              <p class="section-head__hint">Click or use arrow keys</p>
+              <p class="section-head__hint">Select a tool, then click or use arrow keys</p>
             </div>
             <div id="facility-palette" class="palette__grid facility-palette" role="group" aria-label="Park facilities">
               <p class="empty">Loading facilities…</p>
@@ -375,6 +375,7 @@
       <section id="summary" class="summary" aria-labelledby="summary-title">
         <h2 class="section-head__title" id="summary-title">Ride summary</h2>
         <p class="summary__goal" data-airtime-goal aria-live="polite"></p>
+        <p class="summary__estimate" data-grid-estimate aria-live="polite" hidden></p>
         <dl class="summary__grid">
           <div class="metric"><dt>Duration (s)</dt><dd data-metric="duration">—</dd></div>
           <div class="metric"><dt>Top speed (m/s)</dt><dd data-metric="maxSpeed">—</dd></div>
