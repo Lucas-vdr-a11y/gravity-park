@@ -2577,19 +2577,29 @@ async function main() {
         JSON.stringify(sReload.ledger) === JSON.stringify(sDay.ledger) && sReload.statusText === 'Saved park restored. The park is open.'
     );
 
-    const invalidSharedUrl = new URL(urlArg);
-    invalidSharedUrl.searchParams.set('track', 'invalid-link');
-    await navigate(invalidSharedUrl.toString());
-    const restoredWithInvalidLink = await snap();
-    const invalidLinkKeepsSave = saveBeforeReload !== null && saveBeforeReload === await readRawSave();
-    record(
-      'invalid shared link keeps its warning while restoring the saved open park',
-      'the invalid link warning is visible and the safely restored open park still uses the same raw save and tested track',
-      `open=${restoredWithInvalidLink.open} preview=${restoredWithInvalidLink.sharedImport} sameSave=${invalidLinkKeepsSave} status="${restoredWithInvalidLink.statusText}"`,
-      restoredWithInvalidLink.open && !restoredWithInvalidLink.sharedImport && invalidLinkKeepsSave &&
-        restoredWithInvalidLink.track.join() === sDay.track.join() &&
-        restoredWithInvalidLink.statusText === 'The shared track link is invalid or unsupported.'
-    );
+    for (const [label, encoded] of [['invalid', 'invalid-link'], ['empty', '']]) {
+      const link = new URL(urlArg);
+      link.searchParams.set('track', encoded);
+      link.searchParams.set('keep', '1');
+      link.hash = 'frag';
+      await navigate(link.toString());
+      const restored = await snap();
+      const sameSave = saveBeforeReload !== null && saveBeforeReload === await readRawSave();
+      const actualUrl = await evFn(() => location.href);
+      record(
+        `${label} shared link keeps its warning while restoring the saved open park`,
+        'the invalid link warning is visible, the query and fragment stay intact, and the open park still uses the same save and tested track',
+        `open=${restored.open} preview=${restored.sharedImport} sameSave=${sameSave} url=${actualUrl} status="${restored.statusText}"`,
+        restored.open && !restored.sharedImport && sameSave && actualUrl === link.toString() &&
+          restored.track.join() === sDay.track.join() && restored.rideSamples === sDay.rideSamples &&
+          restored.statusText === 'The shared track link is invalid or unsupported.'
+      );
+    }
+    await setViewport(1440, 900, { dpr: 2 });
+    await shot('empty-shared-link-desktop');
+    await setViewport(390, 844, { dpr: 2, mobile: true });
+    await shot('empty-shared-link-mobile');
+    await setViewport(1366, 900);
     await navigate(urlArg);
 
     // --- edit invalidates stale open/test state; replace + retest ---

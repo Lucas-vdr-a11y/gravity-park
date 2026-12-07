@@ -74,6 +74,8 @@ When a path cut leaves a snack stand or thrill ride disconnected, Facilities nam
 
 When the browser denies clipboard access, sharing uses its fallback and returns keyboard focus to the control you were using. [Desktop focus](docs/screenshots/share-keyboard-focus.png) · [Phone focus](docs/screenshots/mobile-share-keyboard-focus.png).
 
+An empty or malformed shared link displays a warning while the saved park loads. [Desktop warning](docs/screenshots/empty-shared-link-desktop.png) · [Phone warning](docs/screenshots/empty-shared-link-mobile.png).
+
 ## Development
 
 Requires Node 22+ for the built-in test runner used by this project.
