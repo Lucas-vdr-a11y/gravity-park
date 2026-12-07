@@ -2591,6 +2591,70 @@ async function main() {
       `status="${sUndoAdopt.statusText}"`
     );
 
+    const expectedShareUrl = new URL(urlArg);
+    expectedShareUrl.searchParams.set('track', encodeTrack(sUndoAdopt.track));
+    const focusShare = () => evFn(() => document.querySelector('[data-action="share"]').focus());
+    const readShare = () => evFn(() => ({
+      action: document.activeElement?.dataset?.action ?? null,
+      clipboardCalls: window.__shareClipboardProbe.calls,
+      status: document.getElementById('status').textContent.trim(),
+      shareLink: window.__gravityPark.lastShareLink,
+      save: localStorage.getItem('gravity-park.save'),
+    }));
+    await evFn(() => {
+      const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      const probe = {
+        calls: 0,
+        defer: false,
+        restore() {
+          if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor);
+          else delete navigator.clipboard;
+          delete window.__shareClipboardProbe;
+        },
+      };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText() {
+            probe.calls++;
+            const error = new DOMException('Fixture denies clipboard write', 'NotAllowedError');
+            if (!probe.defer) return Promise.reject(error);
+            return new Promise((_, reject) => { probe.reject = () => reject(error); });
+          },
+        },
+      });
+      window.__shareClipboardProbe = probe;
+    });
+    try {
+      await focusShare();
+      const beforeShareKey = await readShare();
+      await pressEnter();
+      const afterShareKey = await readShare();
+
+      await evFn(() => { window.__shareClipboardProbe.defer = true; });
+      await focusShare();
+      await pressEnter();
+      await pressKey('Tab', 'Tab', 9);
+      const beforeDeferredRejection = await readShare();
+      await evFn(() => window.__shareClipboardProbe.reject());
+      const afterDeferredRejection = await readShare();
+
+      const expectedShareLink = expectedShareUrl.toString();
+      const matches = (sample, expectedAction, calls) =>
+        sample.action === expectedAction && sample.clipboardCalls === calls &&
+        sample.shareLink === expectedShareLink && sample.save === beforeShareKey.save &&
+        (/^Share link copied\./.test(sample.status) || sample.status === `Copy this share link: ${expectedShareLink}`);
+      record(
+        'keyboard Share preserves focus and paid save when the clipboard fallback runs',
+        'a trusted Enter with a denied clipboard keeps focus on Share, or on Help if Tab moved there before rejection',
+        `focus=${beforeShareKey.action}→${afterShareKey.action}; delayed=${beforeDeferredRejection.action}→${afterDeferredRejection.action}; attempts=${afterDeferredRejection.clipboardCalls}; saveSame=${beforeShareKey.save === afterDeferredRejection.save}; link=${afterDeferredRejection.shareLink}`,
+        beforeShareKey.action === 'share' && typeof beforeShareKey.save === 'string' &&
+          matches(afterShareKey, 'share', 1) && beforeDeferredRejection.action === 'help' &&
+          matches(afterDeferredRejection, 'help', 2)
+      );
+    } finally {
+      await evFn(() => window.__shareClipboardProbe.restore());
+    }
   }
 
   async function groupOverpriced() {
@@ -3439,6 +3503,160 @@ async function main() {
         crowdAfterCut.tileGone === true && crowdAfterCut.hasNode10 === false
     );
 
+  }
+
+  async function groupDisconnectedFacilitiesNotice() {
+    const measureNotice = () => evFn(() => {
+      const el = document.getElementById('facility-notice');
+      if (!el) return { present: false, hidden: true, text: '', visible: false };
+      const rect = el.getBoundingClientRect();
+      const status = document.getElementById('status');
+      const bottom = getComputedStyle(status).position === 'fixed'
+        ? status.getBoundingClientRect().top
+        : innerHeight;
+      return {
+        present: true,
+        hidden: el.hidden,
+        text: el.textContent.trim(),
+        visible: !el.hidden && rect.width > 0 && rect.height > 0 &&
+          rect.top >= 0 && rect.bottom <= bottom && el.scrollWidth <= el.clientWidth,
+      };
+    });
+    // Reference economics: healthy starter park, day 1 then day 2.
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    await clickSelector('[data-action="next-day"]');
+    await sleep(400);
+    const refDay1 = await snap();
+    await clickSelector('[data-action="next-day"]');
+    await sleep(400);
+    const refDay2 = await snap();
+
+    // Operate a starter day, then cut (2,0) so existing snack (2,1) persists.
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    await clickSelector('[data-action="next-day"]');
+    await sleep(400);
+    const day1 = await snap();
+    const noticeHealthy = await measureNotice();
+
+    await evFn(() => document.querySelector('[data-facility="demolish"]').focus());
+    await pressEnter();
+    await sleep(250);
+    for (const key of ['ArrowRight', 'ArrowRight']) {
+      await pressKey(key, key, 39);
+      await sleep(80);
+    }
+    await pressEnter();
+    await sleep(350);
+    const afterCut = await snap();
+    const noticeAfterCut = await measureNotice();
+    const snackStillThere = afterCut.facilityList.some((f) => f.type === 'snack' && f.x === 2 && f.z === 1);
+    const path20Gone = !afterCut.facilityList.some((f) => f.type === 'path' && f.x === 2 && f.z === 0);
+    const econ = (s) => ({ guests: s.guests, revenue: s.ledger.revenue, energy: s.ledger.energy, maintenance: s.ledger.maintenance, profit: s.ledger.profit, wear: s.wear, reputation: s.reputation });
+    record(
+      'starter day economics unchanged before disconnection cut',
+      'the operated starter day matches the healthy reference before any facility is disconnected',
+      `ref=${JSON.stringify(econ(refDay1))} actual=${JSON.stringify(econ(day1))} noticeHidden=${noticeHealthy.hidden}`,
+      JSON.stringify(econ(refDay1)) === JSON.stringify(econ(day1)) && noticeHealthy.hidden
+    );
+    record(
+      'cutting path (2,0) keeps snack (2,1) and shows a disconnected Facilities notice',
+      'demolishing the bridge path leaves the snack in place and shows a persistent notice naming the disconnected snack tile with reconnection wording',
+      `snack=${snackStillThere} path20Gone=${path20Gone} hidden=${noticeAfterCut.hidden} notice="${noticeAfterCut.text}"`,
+      snackStillThere && path20Gone && !noticeAfterCut.hidden &&
+        /disconnected/i.test(noticeAfterCut.text) && /snack stand/i.test(noticeAfterCut.text) &&
+        /\(2,\s*1\)/.test(noticeAfterCut.text) && /reconnect/i.test(noticeAfterCut.text) &&
+        !/demolish/i.test(noticeAfterCut.text) && !/tap to inspect/i.test(noticeAfterCut.text)
+    );
+
+    // Desktop screenshot with notice + finances/scene visible.
+    await setViewport(1440, 900, { dpr: 2 });
+    const desktopNotice = await measureNotice();
+    const desktopCapture = await shot('disconnected-facility-desktop');
+    record(
+      'disconnected notice is visible on desktop',
+      'at 1440x900 the Facilities notice fits alongside the park scene',
+      `desktop=${JSON.stringify(desktopNotice)} shot=${desktopCapture?.file}`,
+      desktopNotice.visible && Boolean(desktopCapture)
+    );
+
+    // Phone (390) shows notice.
+    await setViewport(390, 844, { dpr: 2 });
+    await evFn(() => {
+      const el = document.getElementById('facility-notice') || document.getElementById('facility-palette');
+      if (el) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    });
+    await sleep(150);
+    const noticePhone = await measureNotice();
+    const mobileCapture = await shot('disconnected-facility-phone');
+    record(
+      'disconnected notice is visible at 390px',
+      'at 390x844 the Facilities notice is shown with the disconnected snack details',
+      `phone=${JSON.stringify(noticePhone)} shot=${mobileCapture?.file}`,
+      noticePhone.visible && noticePhone.text === noticeAfterCut.text && Boolean(mobileCapture)
+    );
+
+    // Reload restores notice.
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    for (let i = 0; i < 50; i += 1) {
+      const ready = await evFn(() => !!(window.__gravityPark && window.__gravityPark.renderer));
+      if (ready) break;
+      await sleep(200);
+    }
+    const afterReload = await snap();
+    const noticeReload = await measureNotice();
+    record(
+      'disconnected Facilities notice restores on reload',
+      'after reload the snack remains disconnected and the same notice is shown',
+      `hidden=${noticeReload.hidden} notice="${noticeReload.text}" facilities=${afterReload.facilities}`,
+      !noticeReload.hidden && /snack stand/i.test(noticeReload.text) && /\(2,\s*1\)/.test(noticeReload.text) &&
+        afterReload.facilityList.some((f) => f.type === 'snack' && f.x === 2 && f.z === 1) &&
+        !afterReload.facilityList.some((f) => f.type === 'path' && f.x === 2 && f.z === 0)
+    );
+
+    // Rebuild path (2,0), notice clears, following day uses same economics.
+    await setViewport(1366, 900);
+    await evFn(() => document.querySelector('[data-facility="path"]').focus());
+    await pressEnter();
+    await sleep(250);
+    for (const key of ['ArrowRight', 'ArrowRight']) {
+      await pressKey(key, key, 39);
+      await sleep(80);
+    }
+    await pressEnter();
+    await sleep(350);
+    const afterRebuild = await snap();
+    const noticeRebuilt = await measureNotice();
+    record(
+      'rebuilding the path clears the disconnected Facilities notice',
+      'placing a path back at (2,0) reconnects the snack and hides the notice',
+      `hidden=${noticeRebuilt.hidden} notice="${noticeRebuilt.text}" path20Back=${afterRebuild.facilityList.some((f) => f.type === 'path' && f.x === 2 && f.z === 0)}`,
+      noticeRebuilt.present && noticeRebuilt.hidden && noticeRebuilt.text === '' &&
+        afterRebuild.facilityList.some((f) => f.type === 'path' && f.x === 2 && f.z === 0)
+    );
+
+    // Following day uses same economics as healthy reference day 2.
+    await clickSelector('[data-action="next-day"]');
+    await sleep(400);
+    const day2 = await snap();
+    const opsEcon = (s) => ({ guests: s.guests, revenue: s.ledger.revenue, energy: s.ledger.energy, maintenance: s.ledger.maintenance, wear: s.wear, reputation: s.reputation });
+    record(
+      'following day after reconnect uses same economics as healthy park',
+      'after rebuilding the disconnected path, the next operating day matches the healthy reference operating economics (guests, revenue, energy, maintenance, wear, reputation)',
+      `refDay2=${JSON.stringify(opsEcon(refDay2))} actual=${JSON.stringify(opsEcon(day2))} cashDelta=${round2(day2.cash - refDay2.cash)} profitRef=${refDay2.ledger.profit} profitActual=${day2.ledger.profit}`,
+      JSON.stringify(opsEcon(refDay2)) === JSON.stringify(opsEcon(day2)) &&
+        day2.open === true && day2.guests > 0 && round2(day2.cash - refDay2.cash) === -5
+    );
+
+    await setViewport(1366, 900);
   }
 
   async function groupMobileFacility() {
@@ -5306,6 +5524,7 @@ async function main() {
     { name: 'clearance', run: groupClearance },
     { name: 'facility-pointer', run: groupFacilityPointer },
     { name: 'facility-keys', run: groupFacilityKeys },
+    { name: 'disconnected-facilities-notice', run: groupDisconnectedFacilitiesNotice },
     { name: 'mobile-facility', run: groupMobileFacility },
     { name: 'mobile-status', run: groupMobileStatus },
     { name: 'crowd', run: groupCrowd },
