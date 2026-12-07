@@ -2156,9 +2156,9 @@ async function main() {
     const turnVariant = ['station', 'lift', 'drop', 'hill', 'curve-left', 'hill', 'curve-right', 'hill', 'station'];
     const cases = [
       { name: 'clearing a shared draft', preview: ['station', 'lift', 'drop', 'hill', 'brake', 'station'],
-        controls: ['[data-action="clear"]'], result: station, amount: '6200.00 € refunded', cash: 8700 },
+        controls: ['[data-action="clear"]'], result: station, amount: '6200.00 € refunded', cash: 8700, shot: 'shared-edit-refund-desktop' },
       { name: 'adding a station to a shared draft', preview: expensive,
-        controls: ['[data-part="station"]'], result: [...expensive, 'station'], amount: '1500.00 € charged', cash: 1000 },
+        controls: ['[data-part="station"]'], result: [...expensive, 'station'], amount: '1500.00 € charged', cash: 1000, shot: 'shared-edit-charge-mobile' },
       { name: 'removing a station from a shared draft', preview: [...expensive, 'station'],
         controls: ['#timeline [data-action="remove"][data-index="9"]'], result: expensive, amount: '300.00 € charged', cash: 2200 },
       { name: 'replacing a shared draft part', preview: turnVariant,
@@ -2167,6 +2167,8 @@ async function main() {
     ];
     for (const fixture of cases) {
       await resetApp(urlArg);
+      if (fixture.shot?.endsWith('-mobile')) await setViewport(390, 844, { dpr: 2 });
+      else await setViewport(1440, 900, { dpr: 2 });
       const baseline = await snap();
       const url = new URL(urlArg);
       url.searchParams.set('track', encodeTrack(fixture.preview));
@@ -2186,7 +2188,9 @@ async function main() {
           final.cash === fixture.cash && saved?.cash === fixture.cash && saved?.track?.join() === track &&
           final.statusText.includes(fixture.amount)
       );
+      if (fixture.shot) await shot(fixture.shot);
     }
+    await setViewport(1366, 900);
   }
 
   async function groupShare() {
