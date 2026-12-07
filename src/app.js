@@ -779,17 +779,28 @@ function setWorkspaceMode(mode, options = {}) {
   syncCrowdRaf();
 }
 
+const SAVE_WARNING = "Park changes couldn't be saved. Keep this tab open, check browser storage, then make another change to retry.";
+let lastStatusMessage;
+let saveFailed = false;
+
 function status(message) {
-  setText($('status'), message);
+  lastStatusMessage = message;
+  const text = saveFailed && !state.sharedImport ? `${message} ${SAVE_WARNING}`.trim() : message;
+  setText($('status'), text);
 }
 
 function autosave() {
   if (state.sharedImport) return false;
+  let saved = false;
   try {
-    return savePark({ park: state.park, track: state.track, name: state.name });
-  } catch {
-    return false;
+    saved = savePark({ park: state.park, track: state.track, name: state.name });
+  } catch {}
+  const failed = !saved;
+  if (saveFailed !== failed) {
+    saveFailed = failed;
+    status(lastStatusMessage ?? $('status')?.textContent ?? '');
   }
+  return saved;
 }
 
 function renderAll() {
