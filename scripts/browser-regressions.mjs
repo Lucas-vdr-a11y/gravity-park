@@ -1891,6 +1891,121 @@ async function main() {
         afterPaidMaintain.save !== afterOperationsAdoption.save && /maintenance completed/i.test(afterPaidMaintain.status)
     );
 
+    // --- return to my park from shared preview restores the paid save ---
+    await resetApp(urlArg);
+    await setViewport(1366, 900);
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    await clickSelector('[data-action="next-day"]');
+    await sleep(400);
+    const paidBeforeReturn = await snap();
+    const rawSaveBeforeReturn = await evFn(() => localStorage.getItem('gravity-park.save'));
+    const crowdBeforeReturn = await evFn(() => {
+      const s = window.__gravityPark || {};
+      return { count: s.crowd?.count ?? null, hasCrowd: !!s.crowd, name: s.name || '' };
+    });
+    const otherTrack = ['station', 'lift', 'drop', 'hill', 'brake', 'station'];
+    const otherUrl = new URL(urlArg);
+    otherUrl.searchParams.set('track', encodeTrack(otherTrack));
+    otherUrl.searchParams.set('keep', '1');
+    otherUrl.hash = '#preview-check';
+    await navigate(otherUrl.toString());
+    await sleep(800);
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const previewBeforeReturn = await snap();
+    const returnSelector = '[data-action="return-to-my-park"]';
+    const buttonAtDesktop = await rectOf(returnSelector);
+    await setViewport(320, 844);
+    const buttonAt320 = await rectOf(returnSelector);
+    await setViewport(390, 844);
+    const buttonAt390 = await rectOf(returnSelector);
+    const clickReturn = buttonAt390?.clickable && buttonAt390.inViewport
+      ? await tapAt(Math.round(buttonAt390.x), Math.round(buttonAt390.y))
+      : { ok: false };
+    await sleep(1800);
+    const returned = await snap();
+    const rawSaveAfterReturn = await evFn(() => localStorage.getItem('gravity-park.save'));
+    const returnedState = await evFn(() => {
+      const s = window.__gravityPark || {};
+      const url = new URL(window.location.href);
+      const btn = document.querySelector('[data-action="return-to-my-park"]');
+      return {
+        name: s.name || '',
+        hasCrowd: !!s.crowd,
+        crowdCount: s.crowd?.count ?? null,
+        search: url.search,
+        hash: url.hash,
+        keep: url.searchParams.get('keep'),
+        trackParam: url.searchParams.get('track'),
+        returnButtonHidden: btn ? btn.hidden : null,
+      };
+    });
+    const rawSavePreserved = rawSaveBeforeReturn != null && rawSaveAfterReturn === rawSaveBeforeReturn;
+    record(
+      'Return to my park leaves shared preview and restores the paid save',
+      'after Test/Open/Next Day, visiting another shared design and testing it shows Return to my park (visible at 320/390/desktop); clicking it reloads without track but preserves other params/hash and restores the exact paid raw save/state including crowd',
+      `preview shared=${previewBeforeReturn.sharedImport} track=${JSON.stringify(previewBeforeReturn.track)} tested=${previewBeforeReturn.rideStatus}; button desktop=${JSON.stringify(buttonAtDesktop)} 390=${JSON.stringify(buttonAt390)} 320=${JSON.stringify(buttonAt320)}; click=${JSON.stringify(clickReturn)}; returned shared=${returned.sharedImport} open=${returned.open} day=${returned.day} cash=${returned.cash} guests=${returned.guests} wear=${returned.wear} track=${JSON.stringify(returned.track)} name=${returnedState.name} url=${JSON.stringify({ search: returnedState.search, hash: returnedState.hash, keep: returnedState.keep, track: returnedState.trackParam })} rawSame=${rawSavePreserved} crowd=${JSON.stringify({ before: crowdBeforeReturn, after: { hasCrowd: returnedState.hasCrowd, count: returnedState.crowdCount } })}`,
+      clickReturn.ok &&
+        previewBeforeReturn.sharedImport === true &&
+        previewBeforeReturn.track.join() === otherTrack.join() &&
+        previewBeforeReturn.rideStatus === 'complete' &&
+        paidBeforeReturn.open && paidBeforeReturn.day === 2 && paidBeforeReturn.guests > 0 &&
+        buttonAtDesktop?.clickable && buttonAtDesktop.inViewport &&
+        buttonAt390?.clickable && buttonAt390.inViewport &&
+        buttonAt320?.clickable && buttonAt320.inViewport &&
+        returned.sharedImport === false &&
+        returned.open === paidBeforeReturn.open &&
+        returned.day === paidBeforeReturn.day &&
+        returned.cash === paidBeforeReturn.cash &&
+        returned.guests === paidBeforeReturn.guests &&
+        returned.wear === paidBeforeReturn.wear &&
+        returned.parkMessage === paidBeforeReturn.parkMessage &&
+        JSON.stringify(returned.ledger) === JSON.stringify(paidBeforeReturn.ledger) &&
+        JSON.stringify(returned.facilityList) === JSON.stringify(paidBeforeReturn.facilityList) &&
+        returned.track.join() === paidBeforeReturn.track.join() &&
+        returnedState.name === crowdBeforeReturn.name &&
+        returnedState.trackParam == null &&
+        returnedState.keep === '1' &&
+        returnedState.hash === '#preview-check' &&
+        rawSavePreserved &&
+        returnedState.hasCrowd === crowdBeforeReturn.hasCrowd &&
+        returnedState.crowdCount === crowdBeforeReturn.count &&
+        returnedState.returnButtonHidden === true,
+      `status="${returned.statusText}"`
+    );
+
+    // No saved park: return from preview restores starter defaults.
+    await setViewport(1366, 900);
+    await resetApp(urlArg);
+    await navigate(otherUrl.toString());
+    await sleep(800);
+    const noSavePreview = await snap();
+    const clickReturnNoSave = await clickSelector(returnSelector);
+    await sleep(1800);
+    const returnedNoSave = await snap();
+    const noSaveUrl = await evFn(() => {
+      const url = new URL(window.location.href);
+      return { keep: url.searchParams.get('keep'), track: url.searchParams.get('track'), hash: url.hash };
+    });
+    record(
+      'Return to my park with no saved park restores starter',
+      'when no paid save exists, Return to my park leaves the preview and reloads to the starter park without the track query while preserving other params/hash',
+      `preview shared=${noSavePreview.sharedImport} trackLen=${noSavePreview.track.length}; click=${JSON.stringify(clickReturnNoSave)}; returned shared=${returnedNoSave.sharedImport} open=${returnedNoSave.open} day=${returnedNoSave.day} cash=${returnedNoSave.cash} track=${JSON.stringify(returnedNoSave.track)} url=${JSON.stringify(noSaveUrl)}`,
+      clickReturnNoSave.ok &&
+        noSavePreview.sharedImport === true &&
+        returnedNoSave.sharedImport === false &&
+        returnedNoSave.open === false &&
+        returnedNoSave.day === 1 &&
+        returnedNoSave.cash === 2500 &&
+        returnedNoSave.guests === 0 &&
+        returnedNoSave.track.join() === 'station,lift,drop,hill,curve,hill,curve,hill,station' &&
+        noSaveUrl.track == null && noSaveUrl.keep === '1' && noSaveUrl.hash === '#preview-check',
+      `status="${returnedNoSave.statusText}"`
+    );
+
     // --- rail clearance: safe vs conflicting real catalog route ---
     await resetApp(urlArg);
     const safeRouteIds = ['station', 'lift', 'drop', 'curve-left', 'hill', 'curve-left', 'straight', 'straight', 'curve-left', 'hill', 'curve-left', 'station'];
