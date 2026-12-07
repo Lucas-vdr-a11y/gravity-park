@@ -198,3 +198,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 33 `16c6059` staat live met de controles bij herladen en hertesten. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47721170791).
 - In een gratis gedeelde proefrit blijft de betaalde parkdag behouden. Onderhoud, ticketprijs, bouwen en slopen vragen eerst om overname. De rit zelf blijft vrij te testen. [Onderhoud geweigerd](docs/screenshots/shared-preview-operations.png) · [Sloopmelding op telefoon](docs/screenshots/mobile-shared-preview-operations.png).
 - In dezelfde proef blijft de betaalde kas op €3.303,53 en slijtage op 16,95%. Na overname boekt de onderhoudsknop €62,29 en daalt de slijtage naar nul. Vijf controles faalden vóór de wijziging. Daarna slaagden zes van zes op de geïntegreerde build, inclusief nul browserfouten. 185 Node-tests, 286.539 bytes.
+
+## G-krachten op de gekozen plek · 7 december 2026, 01:22 CET
+
+- Merge 34 `ada2efb` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47721885702).
+- De grafiek toont de afstand en beide getekende krachten bij de huidige cursor. Op desktop staat bij 158,5 m −1,12 G verticaal. Op telefoon staat bij 346,5 m +1,68 G verticaal en +0,09 G lateraal. Beide meetpunten komen uit de echte standaardrit. [Desktop](docs/screenshots/force-sample-test.png) · [Telefoon](docs/screenshots/mobile-force-sample-test.png).
+- Muis en pijltjestoetsen gebruiken hetzelfde meetpunt. Een nieuwe test gaat terug naar 0,0 m en een baanwijziging wist de uitlezing. De drie gerichte browsertests zijn groen op de geïntegreerde bouw van 287.245 bytes. 185 Node-tests en onafhankelijke code- en beeldreview groen.
