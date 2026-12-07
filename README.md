@@ -46,6 +46,8 @@ Start from a fresh park with €2,500.
 
 ## Controls
 
+Close How to play with Escape or its close button before using track Undo or Redo. [Help with keyboard focus](docs/screenshots/help-keyboard-focus.png) · [On a phone](docs/screenshots/mobile-help-keyboard-focus.png).
+
 When a path cut leaves a snack stand or thrill ride disconnected, Facilities names the first affected tile and counts any others. Connect it to the entrance with paths to restore service. [Desktop notice](docs/screenshots/disconnected-amenity.png) · [Mobile notice](docs/screenshots/mobile-disconnected-amenity.png).
 
 - **Tabs:** Build / Test / Park.
