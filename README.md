@@ -62,6 +62,10 @@ There are no runtime dependencies. Useful references: [technical contracts](docs
 
 The built page loads its stylesheet and every JavaScript module from one content-versioned directory. Pages keeps up to two previous runtime graphs for cached pages, including the unversioned files during the first transition. The complete uploaded artifact must fit within 1,000,000 bytes. After building, run `node scripts/browser-regressions.mjs --release-cache --static-dir dist --port 0` to verify two releases on the same origin with a warm Chrome cache.
 
+### Browser regressions
+
+Run `npm run build`, then run `node scripts/browser-regressions.mjs --groups --static-dir dist --port 0`. Each group opens a fresh Chrome process with a separate profile. The final report identifies the served runtime and records every group, check, and browser error. A missing or failed group makes the command exit unsuccessfully. To rerun one group, use `--group camera` in place of `--groups`.
+
 ### Reference captures
 
 Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-pack --static-dir dist --port 0` with Chrome installed. The ten desktop and mobile screenshots and their manifest are written to `.night/reference-pack/`. The manifest verifies the built runtime against source, records the actual game state, and checks each screenshot's hash.
