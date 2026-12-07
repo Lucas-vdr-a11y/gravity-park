@@ -401,3 +401,16 @@ De afzonderlijke stressproef met diezelfde bouw liet alle 5.000 synthetische bez
 ## Lege gedeelde link · 7 december 2026
 
 Een URL met `?track=` meldt dezelfde ongeldige-linkwaarschuwing als een beschadigde code. Het eigen veilige park herstelt met de geteste baan en de oorspronkelijke opslagbytes. Op de vorige build slaagde de nieuwe controle niet, omdat die alleen de gewone herstelmelding liet zien. Alle elf controles slagen op de kandidaat, inclusief de gewone herlading en het behoud van de query en het fragment. [Desktop](docs/screenshots/empty-shared-link-desktop.png) · [Telefoon](docs/screenshots/empty-shared-link-mobile.png).
+
+- Merge 62 `99e5e4b` staat live. Alle 221 Node-tests, 51 gerichte lokale browsercontroles en 15 cachecontroles slagen. Op de openbare site slagen de elf starter-day-controles met runtime `b0c25f2da365caad`. Het openbare pakket telt 851.500 bytes en alle 31 bestanden komen overeen.
+- Op 390 px past de waarschuwing in beeld terwijl het opgeslagen park open blijft op dag 3, met 60 gasten, €3.896,59 en 315 meetpunten. Met de gewone URL verschijnt opnieuw de herstelmelding. De opslaghash is bij beide navigaties gelijk. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47745068887).
+
+De opstartmeting op `99e5e4b` gaf zeven geslaagde ritten per formaat op Pages en zeven per lokale bouw. Tot de echte testklik was de mediaan 307,7 ms op desktop en 305,1 ms op telefoon. De maxima waren 1.087,1 ms en 844,0 ms. De eerste desktopnavigatie gaf pas na 1.048 ms de eerste paint. Bij de zes volgende pogingen lag de klik tussen 296,4 en 315,4 ms. Lokaal bleven de maxima op 91,7 en 88,1 ms. Het doel van één seconde werd op Pages bij 13 van 14 klikken gemeten. De rapporten staan in `.night/startup-release62-desktop.json` en `.night/startup-release62-mobile.json`.
+
+Op dezelfde build verwerkte de normale kaartanimatie alle 5.000 synthetische bezoekers in elk van de 720 frames. De stressproef mat 60,01 fps, 0,90 ms p95-tekentijd, nul gemiste frames en nul lange taken. De normale parklimiet blijft 450 gasten. Het bewijs staat in `.night/guest-benchmark-release62.json`.
+
+## Opslagbewijs bij de vaste gedeelde opname · 7 december 2026
+
+De vaste gedeelde opname toont het betaalde kasbedrag van €3.100 en controleert alle 903 opslagbytes. In de proef met een tijdelijke bouw die één euro uit de opslag haalde, keurde de oude opnamescriptversie alle tien gevallen goed. De aangescherpte versie stopte bij dat geval, met negen eerdere geslaagde opnamen en de twee verschillende opslaghashes. Op de echte speelbouw slagen alle tien gevallen zonder browserfouten. De opname met de voorvertoning komt byte voor byte overeen met het gepubliceerde beeld. [Gedeeld ontwerp](docs/screenshots/shared-preview.png).
+
+De drie opnamen van de voorvertoning boven een betaald park tonen weer de actuele bediening. Op desktop staan Return to my park, de gemeten G-grafiek en de behouden factuur van dag 1 samen in beeld. Op de telefoon blijven de onderhoudsmelding en de sloopmelding leesbaar tijdens scrollen. Beide geweigerde acties behouden de betaalde opslagbytes. [Desktop](docs/screenshots/shared-preview-operations.png) · [Telefoonbediening](docs/screenshots/mobile-shared-preview-controls.png) · [Sloopmelding met grafiek](docs/screenshots/mobile-shared-preview-operations.png).

@@ -1446,9 +1446,17 @@ async function main() {
         await mustClick('[data-part="hill"]'); // costs 600
         await sleep(300);
         const paidSaveSnap = await snap();
+        const paidSaveEvidence = () => evFn(() => ({
+          raw: localStorage.getItem('gravity-park.save'),
+          cashText: document.getElementById('cash')?.textContent.trim() ?? '',
+        }));
+        const paid = await paidSaveEvidence();
         const paidSaved = await savedState();
-        if (!paidSaved || !Array.isArray(paidSaved.track)) fail('Expected paid save to be persisted in localStorage');
+        if (!paid.raw || !paidSaved || !Array.isArray(paidSaved.track)) fail('Expected paid save to be persisted in localStorage');
         if (JSON.stringify(paidSaved.track) === JSON.stringify(s0.track)) fail(`shared-preview-against-paid-save: paid save track did not change (${JSON.stringify(paidSaved.track)})`);
+        if (paidSaveSnap.sharedImport || paidSaved.cash === s0.cash || paidSaved.cash !== paidSaveSnap.cash || paid.cashText !== String(Math.round(paidSaveSnap.cash))) {
+          fail(`Expected a paid edit with matching saved and displayed cash; before=${s0.cash}, saved=${paidSaved.cash}, park=${paidSaveSnap.cash}, display=${paid.cashText}`);
+        }
         // Now navigate to share preview URL
         const u = new URL(urlArg);
         u.searchParams.set('track', '1shs');
@@ -1456,21 +1464,23 @@ async function main() {
         await sleep(800);
         await assertReady('shared-preview-against-paid-save: after preview load');
         const previewSnap = await snap();
-        const savedAfterPreview = await savedState();
-        // Assert: preview shows shared track, sharedImport true, and saved track unchanged (still paid save)
-        const { decodeTrack } = await import(pathToFileURL(path.join(ROOT, 'src', 'save.js')).href);
+        const preview = await paidSaveEvidence();
         const decodedShared = decodeTrack('1shs');
         if (!decodedShared) fail('Failed to decode shared track 1shs');
         if (!previewSnap.sharedImport) fail('Expected sharedImport true during share preview');
         if (JSON.stringify(previewSnap.track) !== JSON.stringify(decodedShared)) {
           fail(`Expected preview track ${JSON.stringify(decodedShared)}, got ${JSON.stringify(previewSnap.track)}`);
         }
-        if (!savedAfterPreview || JSON.stringify(savedAfterPreview.track) !== JSON.stringify(paidSaved.track)) {
-          fail(`Expected saved track to remain paid save ${JSON.stringify(paidSaved.track)}, got ${JSON.stringify(savedAfterPreview?.track)}`);
+        const paidSha = sha256(paid.raw);
+        if (preview.raw !== paid.raw) {
+          fail(`Raw paid save changed during preview; before=${paidSha}, after=${preview.raw === null ? 'missing' : sha256(preview.raw)}`);
+        }
+        if (previewSnap.cash !== paidSaveSnap.cash || preview.cashText !== paid.cashText) {
+          fail(`Expected preview cash to stay ${paidSaveSnap.cash} (${paid.cashText}); got ${previewSnap.cash} (${preview.cashText})`);
         }
         return {
           context: 'shared-preview-paid-save',
-          note: `Created paid save (track=${JSON.stringify(paidSaved.track)}, cash=${paidSaved.cash}) then opened ?track=1shs preview; asserted sharedImport and that local save unchanged.`,
+          note: `Created paid save (track=${JSON.stringify(paidSaved.track)}, cash=${paidSaved.cash}) and opened ?track=1shs. The preview left cash at ${preview.cashText} and preserved all ${Buffer.byteLength(paid.raw)} save bytes (SHA-256 ${paidSha}).`,
         };
       });
 
