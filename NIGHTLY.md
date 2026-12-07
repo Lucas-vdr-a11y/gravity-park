@@ -351,3 +351,11 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 
 - Een voltooide testrit meldt meteen waarom het park gesloten moet blijven. De gedeelde lanceerbaan finisht met 12,11 m/s bij een grens van 3 m/s. Een andere voltooide baan meldt dat de G-belasting te hoog is. De meting en de afspeelknop blijven beschikbaar. [Desktop](docs/screenshots/test-before-opening-refusal.png) · [Telefoon](docs/screenshots/mobile-test-before-opening-refusal.png).
 - Beide nieuwe controles faalden op de vorige runtime. De vernieuwde terminalproef slaagt voor alle 22 controles, inclusief veilige opening, geweigerde overname zonder geld- of opslagwijziging, oude onveilige saves en de bestaande toets voor stoppen.
+
+- Merge 57 `8bba768` staat live. De 23 openbare terminalcontroles slagen met runtime `38519662dd7e129c`. Op 390 px is de melding na Run test zichtbaar. Return to my park herstelt dag 3, 60 gasten en €3.896,59 met dezelfde opslagbytes. Alle 31 openbare spelbestanden komen overeen met het pakket van 850.403 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47740427780).
+
+## Openbare runtime en G-krachten onafhankelijk narekenen · 7 december 2026, 04:14 CET
+
+- De browsertest vergelijkt bij iedere groep zowel de eerste als de tweede paginalading met de volledige lijst spelbestanden. Een ontbrekende afhankelijkheid of een versiewissel tussen de twee ladingen levert een fout op. De cacheproef ging van 13 naar 15 geslaagde controles. Een Chrome-proces waarvan de debugger niet antwoordt wordt binnen de eigen tijdslimiet opgeruimd.
+- De herhaalbare 4.300-banenproef rekent nu de getekende verticale en laterale G terug naar de ongebankte assen en bepaalt de langsbelasting onafhankelijk uit snelheids- en hoogteverschillen. Alle 14.751.636 regels slagen. De grootste gemeten afwijking in de onafhankelijke controle was 1,3 × 10⁻¹³ G.
+- In de combinatie met de veertiendaagse speelproef slagen 154 browsercontroles in 31 groepen en 221 Node-tests. Alle 145 eerdere browsercontroles zijn behouden. De 31 groepen zagen bij beide navigeerstappen dezelfde volledige runtime.
