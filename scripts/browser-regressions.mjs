@@ -1957,6 +1957,7 @@ async function main() {
     // --- force chart slider semantics: role, value text, keyboard, clearing ---
     await send('Accessibility.enable', {}, sessionId);
     await resetApp(urlArg);
+    await setViewport(1440, 900, { dpr: 2 });
     await evFn(() => document.getElementById('telemetry-canvas')?.scrollIntoView({ block: 'center', behavior: 'instant' }));
 
     const axOf = async (selector) => {
@@ -2138,6 +2139,13 @@ async function main() {
         playPaused.now === String(playPaused.progress) && playPaused.text === playPaused.readoutText
     );
 
+    await shot('force-slider-accessibility-desktop');
+    await setViewport(390, 844, { dpr: 2 });
+    const phoneChart = await rectOf('#telemetry-canvas', 'center');
+    await tapAt(Math.round(phoneChart.x), Math.round(phoneChart.y));
+    await pressKey('ArrowDown', 'ArrowDown', 40);
+    await shot('force-slider-accessibility-mobile');
+
     await clickSelector('[data-action="clear"]');
     await sleep(150);
     const clearedSlider = await sliderSnapshot();
@@ -2154,6 +2162,7 @@ async function main() {
         clearedSlider.readoutHidden === true && clearedSlider.readoutText === '' &&
         clearedAx?.role === 'slider' && clearedAx.disabled === true && clearedAx.value === 0
     );
+    await setViewport(1366, 900);
   }
 
   async function groupTimeline() {
