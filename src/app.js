@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, isFacilityConnected, normalizePark, estimateGridFee, SCENARIOS, rideIsSafe, settleTrackDelta } from './park.js';
+import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, isFacilityConnected, normalizePark, estimateGridFee, SCENARIOS, rideSafetyExplanation, settleTrackDelta } from './park.js';
 import { createCrowd, updateCrowdAmenities } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -456,8 +456,7 @@ function testedOpeningIssue(result, clearance) {
   const terminalIssue = terminalRouteIssue(result.samples);
   if (terminalIssue) return `The tested route cannot open the park: ${terminalIssue}.`;
   if (!clearance.ok) return clearance.reason;
-  if (!rideIsSafe(result.summary)) return 'The tested ride is too extreme to open.';
-  return null;
+  return rideSafetyExplanation(result.summary, result.samples);
 }
 
 function rejectOpenPark(issue) {
@@ -646,7 +645,7 @@ function operateRide() {
       status(`Not enough cash to keep this shared design. Need ${formatMoney(delta)}.`);
       return;
     }
-    const result = operate(candidatePark, summary);
+    const result = operate(candidatePark, summary, state.rideSamples);
     if (!result || !result.open) {
       if (result?.message) status(result.message);
       return;
@@ -666,7 +665,7 @@ function operateRide() {
     return;
   }
 
-  const res = operate(state.park, summary);
+  const res = operate(state.park, summary, state.rideSamples);
   if (res) state.park = res;
   if (res?.message) status(res.message);
   rebuildCrowd();

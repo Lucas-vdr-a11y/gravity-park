@@ -1091,6 +1091,42 @@ async function main() {
     return { ...report, kind: 'versioned', digest };
   }
 
+  async function scrubPeak(label) {
+    const point = await evFn(() => {
+      const { chart, rideSamples } = window.__gravityPark;
+      const canvas = document.getElementById('telemetry-canvas');
+      canvas.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      const rect = canvas.getBoundingClientRect();
+      const index = rideSamples.reduce((peak, row, i) =>
+        Math.abs(row.verticalG) > Math.abs(rideSamples[peak].verticalG) ? i : peak, 0);
+      let left = rect.left;
+      let right = rect.right;
+      for (let i = 0; i < 32; i += 1) {
+        const x = (left + right) / 2;
+        const picked = chart.pick(x);
+        if (picked === index) return { index, x, y: rect.top + rect.height / 2, verticalG: rideSamples[index].verticalG };
+        if (picked == null ? x < (rect.left + rect.right) / 2 : picked < index) left = x;
+        else right = x;
+      }
+      return null;
+    });
+    if (!point) throw new Error(`${label}: no chart coordinate maps to the highest absolute vertical G sample`);
+    await mouseClickAt(point.x, point.y);
+    const { progress } = await snap();
+    const offset = point.index - progress;
+    if (!Number.isInteger(progress) || Math.abs(offset) > 6) {
+      throw new Error(`${label}: chart click selected sample ${progress}, outside the target area of sample ${point.index}`);
+    }
+    // A CSS pixel can cover several samples on the phone. Use the chart's
+    // single-sample arrow controls to reach the exact point after clicking.
+    for (let i = 0; i < Math.abs(offset); i += 1) {
+      if (offset > 0) await pressKey('ArrowRight', 'ArrowRight', 39);
+      else await pressKey('ArrowLeft', 'ArrowLeft', 37);
+    }
+    if ((await snap()).progress !== point.index) throw new Error(`${label}: chart arrow keys did not reach sample ${point.index}`);
+    return `Selected sample ${point.index} at ${point.verticalG.toFixed(3)} vertical G by click and ${Math.abs(offset)} arrow steps.`;
+  }
+
   async function runReferencePack() {
     const outDir = REFERENCE_OUT;
     fs.mkdirSync(outDir, { recursive: true });
@@ -1180,41 +1216,6 @@ async function main() {
       });
       if (!ready.hasState || !ready.ready || !(ready.trackLen > 0)) fail(`${label}: app not ready (${JSON.stringify(ready)})`);
       return ready;
-    };
-    const scrubPeak = async (label) => {
-      const point = await evFn(() => {
-        const { chart, rideSamples } = window.__gravityPark;
-        const canvas = document.getElementById('telemetry-canvas');
-        canvas.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-        const rect = canvas.getBoundingClientRect();
-        const index = rideSamples.reduce((peak, row, i) =>
-          Math.abs(row.verticalG) > Math.abs(rideSamples[peak].verticalG) ? i : peak, 0);
-        let left = rect.left;
-        let right = rect.right;
-        for (let i = 0; i < 32; i += 1) {
-          const x = (left + right) / 2;
-          const picked = chart.pick(x);
-          if (picked === index) return { index, x, y: rect.top + rect.height / 2, verticalG: rideSamples[index].verticalG };
-          if (picked == null ? x < (rect.left + rect.right) / 2 : picked < index) left = x;
-          else right = x;
-        }
-        return null;
-      });
-      if (!point) fail(`${label}: no chart coordinate maps to the highest absolute vertical G sample`);
-      await mouseClickAt(point.x, point.y);
-      const { progress } = await snap();
-      const offset = point.index - progress;
-      if (!Number.isInteger(progress) || Math.abs(offset) > 6) {
-        fail(`${label}: chart click selected sample ${progress}, outside the target area of sample ${point.index}`);
-      }
-      // A CSS pixel can cover several samples on the phone. Use the chart's
-      // single-sample arrow controls to reach the exact point after clicking.
-      for (let i = 0; i < Math.abs(offset); i += 1) {
-        if (offset > 0) await pressKey('ArrowRight', 'ArrowRight', 39);
-        else await pressKey('ArrowLeft', 'ArrowLeft', 37);
-      }
-      if ((await snap()).progress !== point.index) fail(`${label}: chart arrow keys did not reach sample ${point.index}`);
-      return `Selected sample ${point.index} at ${point.verticalG.toFixed(3)} vertical G by click and ${Math.abs(offset)} arrow steps.`;
     };
 
     // Write a red/pending manifest before any desktop work so an old green manifest
@@ -5228,12 +5229,85 @@ async function main() {
       !poweredEstimate.hidden && editedEstimate.hidden && editedEstimate.text === ''
     );
 
-
     await resetApp(urlArg);
     await clickSelector('[data-action="test"]');
     const paidTerminalPark = await snap();
     const paidTerminalSave = await savedState();
     const rawPaidTerminalSave = await evFn(() => localStorage.getItem('gravity-park.save'));
+    const paidTerminalEconomy = await evFn(() => ({
+      cash: window.__gravityPark.park.cash,
+      ledger: window.__gravityPark.park.ledger,
+    }));
+    const positiveExtremeExplanation = 'The tested ride is too extreme to open. Vertical G +6.212 at 187.5 m (step 5, Vertical loop). Limit +6 G.';
+    const negativeExtremeExplanation = 'The tested ride is too extreme to open. Vertical G -3.627 at 378.5 m (step 9, Air-time hill). Limit -2 G.';
+    const rawSaveNow = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    const extremeState = () => evFn(() => {
+      const s = window.__gravityPark;
+      return {
+        track: (s.track || []).slice(),
+        rideStatus: s.rideStatus ?? null,
+        rideSamples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+        terminalSpeed: s.rideSamples?.at(-1)?.speed ?? null,
+        clearance: s.clearanceAudit?.ok === true,
+        preview: s.sharedImport === true,
+        open: s.park.open === true,
+        cash: s.park.cash,
+        ledger: s.park.ledger,
+        statusText: (document.getElementById('status')?.textContent || '').trim(),
+        parkMessage: s.park.message || '',
+        sampleText: (document.getElementById('sample-readout')?.textContent || '').trim(),
+        chartLabel: document.getElementById('telemetry-canvas')?.getAttribute('aria-label') || '',
+      };
+    });
+    const runMeasuredExtremePreview = async ({ label, track, explanation }) => {
+      const previewUrl = new URL(urlArg);
+      previewUrl.searchParams.set('track', encodeTrack(track));
+      await navigate(previewUrl.toString());
+      await clickSelector('[data-action="test"]');
+      await sleep(900);
+      const tested = await extremeState();
+      const rawAfterTest = await rawSaveNow();
+      let desktop = null;
+      let phone = null;
+      if (label === 'positive') {
+        await setViewport(1440, 900, { dpr: 2 });
+        await evFn(() => document.querySelector('.telemetry')?.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        const peak = await scrubPeak('positive measured G refusal');
+        await sleep(180);
+        desktop = await shot('terminal-gate-positive-measured-desktop');
+        console.log(`[measured-g-capture] ${peak}`);
+        await setViewport(390, 844, { dpr: 2, mobile: true });
+        await evFn(() => document.querySelector('.telemetry')?.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await sleep(180);
+        phone = await shot('terminal-gate-positive-measured-mobile');
+        const { sampleText } = await extremeState();
+        if (!sampleText.startsWith('187.5 m · +6.21 G vertical')) {
+          throw new Error(`Expected the measured peak to remain selected in both captures, got "${sampleText}"`);
+        }
+        await setViewport(1366, 900);
+      }
+      await clickSelector('[data-action="open"]');
+      await sleep(350);
+      const opened = await extremeState();
+      const rawAfterOpen = await rawSaveNow();
+      const economyUnchanged = (state) => state.cash === paidTerminalEconomy.cash &&
+        JSON.stringify(state.ledger) === JSON.stringify(paidTerminalEconomy.ledger);
+      const invariants = (state) => state.track.join() === track.join() &&
+        state.rideStatus === 'complete' && state.terminalSpeed === 3 && state.clearance &&
+        state.preview && !state.open && state.rideSamples > 0 && economyUnchanged(state);
+      record(
+        `${label} measured extreme-G preview refuses Test and Open without touching the paid park`,
+        `complete catalog ride at 3 m/s with clearance; Test and Open both show exactly "${explanation}"; preview, measured samples, cash, ledger and byte-identical raw save remain`,
+        `test="${tested.statusText}" open="${opened.statusText}" terminal=${opened.terminalSpeed} clearance=${opened.clearance} samples=${tested.rideSamples}->${opened.rideSamples} rawTest=${rawAfterTest === rawPaidTerminalSave} rawOpen=${rawAfterOpen === rawPaidTerminalSave} cash=${paidTerminalEconomy.cash}->${opened.cash} desktop=${desktop?.file} mobile=${phone?.file}`,
+        tested.statusText === `Test ride: complete. ${explanation}` &&
+          opened.statusText === explanation &&
+          invariants(tested) && invariants(opened) &&
+          rawPaidTerminalSave != null && rawAfterTest === rawPaidTerminalSave && rawAfterOpen === rawPaidTerminalSave &&
+          (label !== 'positive' || (Boolean(desktop) && Boolean(phone) &&
+            /vertical and lateral G/i.test(tested.chartLabel) && /[+-]\d+\.\d{2} G vertical/.test(tested.sampleText)))
+      );
+      return { tested, opened, desktop, phone };
+    };
     const unsafePreviewUrl = new URL(urlArg);
     unsafePreviewUrl.searchParams.set('track', encodeTrack(['station', 'launch', 'station']));
     await navigate(unsafePreviewUrl.toString());
@@ -5265,20 +5339,16 @@ async function main() {
         JSON.stringify(saveAfterRefusal) === JSON.stringify(paidTerminalSave)
     );
 
-    const extremePreviewUrl = new URL(urlArg);
-    extremePreviewUrl.searchParams.set('track', encodeTrack(['station', 'lift', 'lift', 'launch', 'loop', 'brake', 'station']));
-    await navigate(extremePreviewUrl.toString());
-    await clickSelector('[data-action="test"]');
-    const extremePreviewTest = await snap();
-    record(
-      'completed extreme-G shared preview test reports the opening refusal before Open',
-      'a real extreme-G catalog route completes its test but the status already explains it is too extreme to open while samples remain available',
-      `status="${extremePreviewTest.statusText}" rideStatus=${extremePreviewTest.rideStatus} samples=${extremePreviewTest.rideSamples} preview=${extremePreviewTest.sharedImport} open=${extremePreviewTest.open}`,
-      extremePreviewTest.rideStatus === 'complete' && extremePreviewTest.rideSamples > 0 &&
-        extremePreviewTest.sharedImport === true && extremePreviewTest.open === false &&
-        extremePreviewTest.statusText.includes('Test ride: complete.') &&
-        /too extreme to open/i.test(extremePreviewTest.statusText)
-    );
+    await runMeasuredExtremePreview({
+      label: 'positive',
+      track: ['station', 'lift', 'lift', 'launch', 'loop', 'brake', 'station'],
+      explanation: positiveExtremeExplanation,
+    });
+    await runMeasuredExtremePreview({
+      label: 'negative',
+      track: ['station', 'straight', 'lift', 'curve-left', 'straight', 'curve', 'launch', 'drop', 'hill', 'straight', 'brake', 'station'],
+      explanation: negativeExtremeExplanation,
+    });
 
     await resetApp(urlArg);
     await clickSelector('[data-action="test"]');
@@ -5358,14 +5428,14 @@ async function main() {
     });
     record(
       'legacy open save with extreme G closes on recovery',
-      'a saved open park whose route completes/passes clearance but exceeds safe G is closed on load with a specific reason and persisted closed; track/cash/day unchanged',
+      `a saved open park whose route completes/passes clearance but exceeds safe G is closed on load with exactly "Park closed. ${positiveExtremeExplanation}" and persisted closed; track/cash/day unchanged`,
       `open=${sExtreme.open} savedOpen=${JSON.stringify(savedAfterExtreme?.open)} parkMessage="${sExtreme.parkMessage}" track=${JSON.stringify(sExtreme.track)} cash=${sExtreme.cash} day=${sExtreme.day} savedTrack=${JSON.stringify(savedAfterExtreme?.track)}`,
       sExtreme.open === false && savedAfterExtreme?.open === false &&
         sExtreme.track.join() === 'station,lift,lift,launch,loop,brake,station' &&
         JSON.stringify(savedAfterExtreme?.track) === JSON.stringify(['station','lift','lift','launch','loop','brake','station']) &&
         sExtreme.cash === savedAfterExtreme?.cash && sExtreme.day === savedAfterExtreme?.day &&
-        String(sExtreme.parkMessage || '').toLowerCase().includes('extreme') &&
-        String(sExtreme.parkMessage || '').startsWith('Park closed')
+        sExtreme.parkMessage === `Park closed. ${positiveExtremeExplanation}` &&
+        sExtreme.parkMessage.length < 160
     );
 
     // A paid airtime milestone can complete during recovery of an unsafe station arrival.
@@ -5446,13 +5516,13 @@ async function main() {
     });
     record(
       'repeated Run test closes signed-open unsafe state (explicit fixture)',
-      'a Run test on an explicitly fixtured signed-open state with an extreme-G complete route closes the park with a specific reason and persists the closure (no ordinary editing)',
+      `a Run test on an explicitly fixtured signed-open state with an extreme-G complete route closes the park with exactly "Park closed. ${positiveExtremeExplanation}" and persists the closure (no ordinary editing)`,
       `beforeOpen=${beforeFixtureRun.open} afterOpen=${afterFixtureRun.open} savedOpen=${JSON.stringify(savedAfterFixtureRun)} rideStatus=${afterFixtureRun.rideStatus} parkMessage="${afterFixtureRun.parkMessage}" track=${JSON.stringify(afterFixtureRun.track)}`,
       beforeFixtureRun.open === true && afterFixtureRun.open === false && savedAfterFixtureRun === false &&
         afterFixtureRun.rideStatus === 'complete' &&
         afterFixtureRun.track.join() === 'station,lift,lift,launch,loop,brake,station' &&
-        String(afterFixtureRun.parkMessage || '').toLowerCase().includes('extreme') &&
-        String(afterFixtureRun.parkMessage || '').startsWith('Park closed')
+        afterFixtureRun.parkMessage === `Park closed. ${positiveExtremeExplanation}` &&
+        afterFixtureRun.parkMessage.length < 160
     );
 
   }
