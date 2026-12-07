@@ -4050,6 +4050,116 @@ async function main() {
 
   }
 
+  async function groupMilestones() {
+    const click = async (selector) => {
+      const result = await clickSelector(selector);
+      if (!result.ok) throw new Error(result.reason);
+    };
+    const completed = () => evFn(() => window.__gravityPark.park.scenario.completed);
+    const rawSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    await resetApp(urlArg);
+    const route = ['station', 'lift', 'drop', 'hill', 'hill', 'curve', 'hill', 'curve', 'hill', 'station'];
+    await click('[data-action="clear"]');
+    for (const part of route.slice(1)) await click(`[data-part="${part}"]`);
+
+    // Build the documented connected park with the ordinary keyboard controls.
+    const placements = [
+      { type: 'path', xs: [3, 4, 5, 6, 7, 8, 9, 10], z: 0 },
+      { type: 'snack', xs: [3, 5, 7, 9], z: 1 },
+      { type: 'thrill', xs: [4, 6], z: 1 },
+    ];
+    const move = async (difference, forward, backward) => {
+      const key = difference >= 0 ? forward : backward;
+      for (let n = 0; n < Math.abs(difference); n++) await pressKey(key[0], key[0], key[1]);
+    };
+    for (const { type, xs, z } of placements) {
+      await evFn((tool) => document.querySelector(`[data-facility="${tool}"]`)?.focus(), type);
+      await pressEnter();
+      for (const x of xs) {
+        const cursor = await evFn(() => {
+          const { x, z } = window.__gravityPark.hoverGrid;
+          return { x: Math.round(x), z: Math.round(z) };
+        });
+        await move(x - cursor.x, ['ArrowRight', 39], ['ArrowLeft', 37]);
+        await move(z - cursor.z, ['ArrowDown', 40], ['ArrowUp', 38]);
+        await pressEnter();
+      }
+    }
+    await pressKey('Escape', 'Escape', 27);
+    const built = await snap();
+    const allPlaced = placements.every(({ type, xs, z }) =>
+      xs.every((x) => built.facilityList.some((f) => f.type === type && f.x === x && f.z === z)));
+    record(
+      'four park milestones start from a keyboard-built paid track and connected park',
+      'the documented route and 14 facilities are placed through normal controls at a €10 ticket price with €20 remaining',
+      `track=${built.track.join()} facilities=${built.facilities} allPlaced=${allPlaced} cash=${built.cash} price=${built.price}`,
+      !built.sharedImport && built.track.join() === route.join() && built.facilities === 18 &&
+        allPlaced && built.cash === 20 && built.price === 10
+    );
+
+    await click('[data-action="test"]');
+    const tested = await evFn(() => {
+      const s = window.__gravityPark;
+      return { status: s.rideStatus, summary: s.rideSummary, speed: s.rideSamples?.at(-1)?.speed,
+        clearance: s.clearanceAudit?.ok, completed: s.park.scenario.completed.slice() };
+    });
+    await click('[data-action="open"]');
+    const opened = await snap();
+    const stats = tested.summary;
+    record(
+      'paid milestone route earns Airtime Goal and safely opens',
+      'real Test completes within the airtime, energy, force and terminal limits, awards Airtime Goal, then Open preserves the starting park cash',
+      `tested=${tested.status} moments=${stats?.airtimeCount} seconds=${stats?.airtime} kWh=${stats?.gridEnergyKWh} terminal=${tested.speed} clearance=${tested.clearance} open=${opened.open}`,
+      tested.status === 'complete' && stats?.airtimeCount === 4 && stats.airtime >= 2.5 && stats.gridEnergyKWh <= 0.08 &&
+        stats.minG >= -2 && stats.maxG <= 6 && stats.maxLateralG <= 4 && tested.speed === 3 && tested.clearance &&
+        tested.completed.join() === 'airtime-goal' && opened.open && opened.cash === 20
+    );
+
+    const attendance = [];
+    for (let i = 0; i < 5; i++) {
+      await click('[data-action="next-day"]');
+      attendance.push((await snap()).guests);
+    }
+    const beforeMaintenance = await snap();
+    await click('[data-action="maintain"]');
+    const maintained = await snap();
+    await click('[data-action="next-day"]');
+    const final = await snap();
+    const ids = await completed();
+    const maintenance = round2(beforeMaintenance.cash - maintained.cash);
+    record(
+      'the same ordinary park completes all four milestones by its sixth operating day',
+      'maintain once after five days with wear above 50, then the sixth day records 235 guests, €11,429.06 cash and all four goal IDs',
+      `attendance=${attendance.join(',')} wear=${beforeMaintenance.wear}→${maintained.wear} upkeep=${maintenance} day=${final.day} guests=${final.guests} cash=${final.cash} goals=${ids.join(',')}`,
+      attendance.join() === '112,149,146,140,133' && beforeMaintenance.wear > 50 && maintained.wear < beforeMaintenance.wear &&
+        maintenance === 143.80 && final.day === 7 && final.guests === 235 && final.cash === 11429.06 && final.open &&
+        ids.join() === 'opening-day,crowd-pleaser,park-tycoon,airtime-goal'
+    );
+
+    const saved = await rawSave();
+    await send('Page.reload', {}, sessionId);
+    await sleep(1000);
+    const restored = await snap();
+    const restoredGoals = await completed();
+    await click('[data-tab="park"]');
+    await setViewport(1440, 900, { dpr: 2 });
+    await rectOf('#scenario-details', 'end');
+    const desktop = await shot('four-milestones-desktop');
+    await setViewport(390, 844, { dpr: 2 });
+    await rectOf('#scenario-details', 'end');
+    const phone = await shot('four-milestones-mobile');
+    const sameSave = saved !== null && (await rawSave()) === saved;
+    record(
+      'the park reloads with all four goals, finances and the same paid save',
+      'reload restores the exact track, park day, cash, guests, ledger, and four awarded goals with desktop and mobile captures',
+      `sameSave=${sameSave} day=${restored.day} cash=${restored.cash} guests=${restored.guests} goals=${restoredGoals.join(',')} desktop=${desktop?.file} mobile=${phone?.file}`,
+      sameSave && restored.open && restored.track.join() === route.join() && restored.cash === final.cash &&
+        restored.day === final.day && restored.guests === final.guests && restoredGoals.join() === ids.join() &&
+        JSON.stringify(restored.ledger) === JSON.stringify(final.ledger) && Boolean(desktop) && Boolean(phone)
+    );
+    await setViewport(1366, 900);
+  }
+
   async function groupTerminalGate() {
     // --- terminal route gate: opening needs a safe arrival at a terminal station ---
     async function buildTrackFromParts(parts) {
@@ -4774,6 +4884,7 @@ async function main() {
     { name: 'over-cap-saves', run: groupOverCapSaves },
     { name: 'circuit', run: groupCircuit },
     { name: 'airtime', run: groupAirtime },
+    { name: 'milestones', run: groupMilestones },
     { name: 'terminal-gate', run: groupTerminalGate },
     { name: 'camera', run: groupCamera },
   ];
