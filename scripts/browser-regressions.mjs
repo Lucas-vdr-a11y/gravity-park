@@ -4354,6 +4354,66 @@ async function main() {
 
   }
 
+  async function groupAmenityStops() {
+    await resetApp(urlArg);
+    await setViewport(1440, 900, { dpr: 2 });
+    for (const action of ['test', 'open', 'next-day']) await clickSelector(`[data-action="${action}"]`);
+    await clickSelector('[data-tab="park"]');
+    await evFn(() => { window.__originalParkCrowd = window.__gravityPark.crowd; });
+
+    const readCrowd = () => evFn(() => {
+      const { crowd, park } = window.__gravityPark;
+      const queue = Array.from(crowd?.queueDepth ?? []);
+      return {
+        exactCrowd: crowd === window.__originalParkCrowd,
+        guests: park.guests, day: park.day, cash: park.cash,
+        cohorts: Array.from(crowd?.cohortCounts ?? []),
+        stopped: crowd?.state.reduce((count, state) => count + (state !== 0), 0) ?? 0,
+        queue, heroes: window.__gravityPark.renderer?.heroAgents,
+        snack: park.facilities.some((f) => f.type === 'snack' && f.x === 2 && f.z === 1),
+      };
+    });
+    const waitForStop = async () => {
+      let crowd = await readCrowd();
+      for (let i = 0; i < 25 && !(crowd.stopped > 0 && crowd.heroes > 0); i += 1) {
+        await sleep(120);
+        crowd = await readCrowd();
+      }
+      return crowd;
+    };
+    const before = await waitForStop();
+    if (before.stopped > 0) await shot('amenity-stop-desktop');
+    await clickSelector('[data-facility="demolish"]');
+    await pressKey('ArrowRight', 'ArrowRight', 39);
+    await pressKey('ArrowRight', 'ArrowRight', 39);
+    await pressKey('ArrowDown', 'ArrowDown', 40);
+    await pressEnter();
+    const demolished = await readCrowd();
+
+    await clickSelector('[data-facility="snack"]');
+    await pressEnter();
+    const restored = await waitForStop();
+    if (restored.stopped > 0) {
+      await setViewport(390, 844, { dpr: 2 });
+      await rectOf('#park-canvas', 'center');
+      await waitForStop();
+      await shot('amenity-stop-mobile');
+    }
+    record(
+      'connected snack stops appear and clear through ordinary park changes',
+      'a real operating day has visible stop markers; demolishing the snack clears them without resetting the crowd; rebuilding restores the stops and charges the usual facility prices',
+      `before=${JSON.stringify(before)} demolished=${JSON.stringify(demolished)} restored=${JSON.stringify(restored)}`,
+      before.snack && before.stopped > 0 && before.heroes > 0 && before.queue[0] === before.stopped &&
+        !demolished.snack && demolished.queue.length === 0 && demolished.stopped === 0 && demolished.heroes === 0 &&
+        restored.snack && restored.stopped > 0 && restored.heroes > 0 && restored.queue[0] === restored.stopped &&
+        demolished.cash === Math.round((before.cash + 125) * 100) / 100 &&
+        restored.cash === Math.round((demolished.cash - 250) * 100) / 100 &&
+        [demolished, restored].every((crowd) => crowd.exactCrowd && crowd.day === before.day &&
+          crowd.guests === 75 && crowd.cohorts.join() === before.cohorts.join())
+    );
+    await setViewport(1366, 900);
+  }
+
   async function groupCamera() {
     // --- camera pan / anchored zoom inspection (trusted pointer + keyboard) ---
     await resetApp(urlArg);
@@ -4659,6 +4719,7 @@ async function main() {
     { name: 'circuit', run: groupCircuit },
     { name: 'airtime', run: groupAirtime },
     { name: 'terminal-gate', run: groupTerminalGate },
+    { name: 'amenity-stops', run: groupAmenityStops },
     { name: 'camera', run: groupCamera },
   ];
   const selectedGroups = GROUP_FILTER ? GROUPS.filter((g) => g.name === GROUP_FILTER) : GROUPS;

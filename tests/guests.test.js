@@ -65,8 +65,9 @@ test('initial positions are distinct within each lane', () => {
   }
 });
 
-test('stepCrowd advances all 5000 agents along real arclength over multiple frames', () => {
-  const { connectedPaths, facilities } = branchingPark();
+test('stepCrowd advances all 5000 agents along real arclength over multiple frames (path-only fixture)', () => {
+  const { connectedPaths } = branchingPark();
+  const facilities = []; // path-only: no amenity dwell
   const crowd = createCrowd({ count: 5000, connectedPaths, facilities, seed: 7 });
   const laneTotals = crowd.lanes.map((l) => l.cum[l.cum.length - 1]);
   const x0 = new Float64Array(crowd.x);
@@ -201,4 +202,145 @@ test('positions stay on connected path edges', () => {
   for (let i = 0; i < crowd.count; i++) {
     assert.ok(nearEdge(crowd.x[i], crowd.z[i]), `agent ${i} off graph`);
   }
+});
+
+test('deterministic dwell: same seed same paused positions and dwell state', () => {
+  const { connectedPaths, facilities } = branchingPark();
+  const run = (seed) => {
+    const crowd = createCrowd({ count: 200, connectedPaths, facilities, seed });
+    let dwellEvents = 0;
+    for (let f = 0; f < 240; f++) {
+      stepCrowd(crowd, 1 / 60);
+      for (let i = 0; i < crowd.count; i++) if (crowd.dwellRemaining[i] > 0) { dwellEvents++; break; }
+    }
+    return { crowd, dwellEvents };
+  };
+  const a = run(42);
+  const b = run(42);
+  assert.ok(a.dwellEvents > 0, 'expected some dwell to occur');
+  for (let i = 0; i < a.crowd.count; i++) {
+    assert.equal(a.crowd.x[i], b.crowd.x[i]);
+    assert.equal(a.crowd.z[i], b.crowd.z[i]);
+    assert.equal(a.crowd.dwellRemaining[i], b.crowd.dwellRemaining[i]);
+    assert.equal(a.crowd.dwellSlot[i], b.crowd.dwellSlot[i]);
+  }
+});
+
+test('queueDepth reflects actual dwellers only (exact active-slot count)', () => {
+  const { connectedPaths, facilities } = branchingPark();
+  const crowd = createCrowd({ count: 200, connectedPaths, facilities, seed: 7 });
+  let sawDweller = false;
+  for (let f = 0; f < 600; f++) {
+    stepCrowd(crowd, 1 / 60);
+    let dwelling = 0;
+    const slotCounts = new Uint32Array(crowd.queueDepth.length);
+    for (let i = 0; i < crowd.count; i++) {
+      if (crowd.dwellRemaining[i] > 0) {
+        dwelling++;
+        const slot = crowd.dwellSlot[i];
+        assert.ok(slot >= 0 && slot < crowd.queueDepth.length, 'dwelling guest must have valid slot');
+        slotCounts[slot]++;
+      } else {
+        assert.equal(crowd.dwellSlot[i], -1, 'non-dwelling guest must have no slot');
+      }
+    }
+    for (let s = 0; s < crowd.queueDepth.length; s++) {
+      assert.equal(crowd.queueDepth[s], slotCounts[s], `frame ${f} slot ${s} queueDepth mismatch`);
+    }
+    if (dwelling > 0) sawDweller = true;
+  }
+  assert.ok(sawDweller, 'expected at least one dweller across simulation');
+});
+
+test('preference cohorts: families/relaxed snack only, thrill seekers thrill only, students either; connected-only', () => {
+  // Only snack connected
+  const paths = new Set(['0,0', '1,0', '2,0', '2,1', '2,2']);
+  const facilities = [
+    { type: 'snack', x: 2, z: 3 },  // adjacent to 2,2 - connected
+    { type: 'thrill', x: 10, z: 10 }, // disconnected
+  ];
+  const crowd = createCrowd({ count: 2000, connectedPaths: paths, facilities, seed: 11 });
+  const dweltByCohort = [0, 0, 0, 0];
+  for (let f = 0; f < 1200; f++) {
+    stepCrowd(crowd, 1 / 60);
+    for (let i = 0; i < crowd.count; i++) {
+      if (crowd.dwellRemaining[i] > 0) dweltByCohort[crowd.cohort[i]] = 1;
+    }
+  }
+  // cohort indices: 0=families,1=thrillSeekers,2=relaxed,3=students
+  assert.equal(dweltByCohort[1], 0, 'thrill seekers must not dwell at snack');
+  assert.equal(dweltByCohort[0], 1, 'some families should snack');
+  assert.equal(dweltByCohort[2], 1, 'some relaxed should snack');
+  assert.equal(dweltByCohort[3], 1, 'some students may snack');
+  assert.equal(crowd.queueDepth.length, 1);
+
+  // Only thrill connected
+  const paths2 = new Set(['0,0', '1,0', '2,0', '3,0', '4,0']);
+  const facilities2 = [{ type: 'thrill', x: 5, z: 0 }]; // adjacent to 4,0
+  const crowd2 = createCrowd({ count: 2000, connectedPaths: paths2, facilities: facilities2, seed: 13 });
+  const dwelt2 = [0, 0, 0, 0];
+  for (let f = 0; f < 1200; f++) {
+    stepCrowd(crowd2, 1 / 60);
+    for (let i = 0; i < crowd2.count; i++) {
+      if (crowd2.dwellRemaining[i] > 0) dwelt2[crowd2.cohort[i]] = 1;
+    }
+  }
+  assert.equal(dwelt2[0], 0, 'families must not dwell at thrill');
+  assert.equal(dwelt2[2], 0, 'relaxed must not dwell at thrill');
+  assert.equal(dwelt2[1], 1, 'some thrill seekers should use thrill');
+  assert.equal(dwelt2[3], 1, 'some students may use thrill');
+});
+
+test('dwell pauses then resumes; dt=0 freezes', () => {
+  const { connectedPaths, facilities } = branchingPark();
+  const crowd = createCrowd({ count: 200, connectedPaths, facilities, seed: 7 });
+  let dweller = -1;
+  for (let f = 0; f < 600 && dweller < 0; f++) {
+    stepCrowd(crowd, 1 / 60);
+    for (let i = 0; i < crowd.count; i++) if (crowd.dwellRemaining[i] > 0) { dweller = i; break; }
+  }
+  assert.ok(dweller >= 0, 'expected a dweller');
+  const x0 = crowd.x[dweller], z0 = crowd.z[dweller], s0 = crowd.s[dweller], rem0 = crowd.dwellRemaining[dweller];
+  const q0 = Array.from(crowd.queueDepth);
+  stepCrowd(crowd, 0);
+  assert.equal(crowd.x[dweller], x0);
+  assert.equal(crowd.z[dweller], z0);
+  assert.equal(crowd.s[dweller], s0);
+  assert.equal(crowd.dwellRemaining[dweller], rem0);
+  assert.deepEqual(Array.from(crowd.queueDepth), q0);
+  const slotBefore = crowd.dwellSlot[dweller];
+  assert.ok(slotBefore >= 0);
+  for (let f = 0; f < 400; f++) stepCrowd(crowd, 1 / 60);
+  assert.equal(crowd.dwellRemaining[dweller], 0);
+  assert.equal(crowd.dwellSlot[dweller], -1);
+  assert.notEqual(crowd.s[dweller], s0);
+});
+
+test('mixed 5000 finite simulation: all advanced including paused, moved accurate', () => {
+  const { connectedPaths, facilities } = branchingPark();
+  const crowd = createCrowd({ count: 5000, connectedPaths, facilities, seed: 99 });
+  let sawDweller = false;
+  let totalAdvanced = 0;
+  for (let f = 0; f < 300; f++) {
+    const x0 = Float64Array.from(crowd.x);
+    const z0 = Float64Array.from(crowd.z);
+    const r = stepCrowd(crowd, 1 / 60);
+    assert.equal(r.advanced, 5000);
+    assert.equal(r.count, 5000);
+    totalAdvanced += r.advanced;
+    let moved = 0;
+    let dwelling = 0;
+    for (let i = 0; i < crowd.count; i++) {
+      assert.ok(Number.isFinite(crowd.x[i]) && Number.isFinite(crowd.z[i]));
+      if (crowd.x[i] !== x0[i] || crowd.z[i] !== z0[i]) moved++;
+      if (crowd.dwellRemaining[i] > 0) dwelling++;
+    }
+    assert.equal(r.moved, moved, `frame ${f} moved mismatch`);
+    if (dwelling > 0) sawDweller = true;
+    let qSum = 0;
+    for (let s = 0; s < crowd.queueDepth.length; s++) qSum += crowd.queueDepth[s];
+    assert.equal(qSum, dwelling, `frame ${f} queueDepth sum must equal dwelling count`);
+  }
+  assert.ok(sawDweller, 'expected dwellers in mixed simulation');
+  assert.equal(totalAdvanced, 5000 * 300);
 });
