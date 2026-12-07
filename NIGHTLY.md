@@ -250,3 +250,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 41 `2e1c0b0` staat live. Een warme Chrome-tab laadde alle tien onderdelen van runtime `f18345c4c22b905c`. De vorige ongenummerde module bleef beschikbaar. Op 390 px slaagden een echte testrit en terugkeer naar het opgeslagen park. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47727653054).
 - De huidige browserproef verdeelt 109 unieke controles over 22 afzonderlijke Chrome-sessies. Alle groepen zijn groen. De uitslag bevat de runtimeversie en HTML-hash. Een afgebroken sessie zet de eindstatus op rood. De nieuwe gedwongen debuggerfout laat zien dat het eigen Chrome-proces wordt opgeruimd. Alle 207 Node-tests zijn groen.
 - De productieproef verwerkte 5.000 synthetische bezoekers over 720 normale animatieframes bij 60,01 fps en 0,70 ms p95 tekentijd. De zeven openbare startproeven hadden een echte testklik na mediaan 433,6 ms en maximaal 1.052,4 ms. Alle ritten leverden 885 meetpunten.
+
+## Toetsenbordfocus in de tijdlijn · 7 december 2026, 02:25 CET
+
+- Merge 42 `33d41b7` met 109 browsercontroles in 22 afzonderlijke sessies staat live. Ook de 13 cachecontroles en de set van tien referentiebeelden zijn groen. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47728742011).
+- Enter houdt de focus op het geselecteerde baanonderdeel. Delete verwijdert het onderdeel en focust de rij die zijn plaats inneemt. Na het laatste verwijderbare onderdeel blijft het eerste station bereikbaar en beschermd. [Desktopfocus](docs/screenshots/timeline-keyboard-focus.png) · [Telefoon na verwijderen](docs/screenshots/mobile-timeline-keyboard-focus.png).
+- Vóór de wijziging faalden de twee nieuwe focuscontroles. Nu slagen alle zes browsercontroles voor de tijdlijn, zonder browserfouten. De geïntegreerde bouw van 291.826 bytes slaagt voor alle 207 Node-tests.
