@@ -83,7 +83,7 @@ The built page loads its stylesheet and every JavaScript module from one content
 
 Run `npm run build`, then run `node scripts/browser-regressions.mjs --groups --static-dir dist --port 0`. Each group opens a fresh Chrome process with a separate profile. The final report identifies the served runtime and records every group, check, and browser error. A missing or failed group makes the command exit unsuccessfully. To rerun one group, use `--group camera` in place of `--groups`.
 
-To check the deployed game, run `node scripts/browser-regressions.mjs --group shared-edit-receipt --url https://lucas-vdr-a11y.github.io/gravity-park/`. The runner uses the full HTTPS address and a separate Chrome profile.
+To check the deployed game, run `node scripts/browser-regressions.mjs --group shared-edit-receipt --url https://lucas-vdr-a11y.github.io/gravity-park/`. The runner uses the full HTTPS address and a separate Chrome profile. `GROUPS_JSON` records the CSS and JavaScript loaded on each group’s first and reset page loads. Add `--expected-runtime-digest <digest>` to require both loads in every group to match the complete canonical runtime for the 16-character digest printed by your release build.
 
 ### Reference captures
 
