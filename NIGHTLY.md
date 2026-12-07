@@ -294,3 +294,8 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - In de browser op 390 px blijven de posities stil zodra de kaart buiten beeld is. Na terugscrollen loopt dezelfde groep verder. Alle 75 bezoekers, dag 2, €3.303,53 en de geopende toestand blijven behouden. De oude versie bleef bij afwezig beeld stappen uitvoeren.
 - De gebouwde kandidaat verwerkte 5.000 synthetische bezoekers in elk van 720 desktopframes, bij 60,00 fps en 0,70 ms p95-tekentijd. Geen gemiste frames of lange taken. Twee gerichte browsercontroles en 212 Node-tests zijn groen.
 - De afzonderlijke openbare startproef op 390 × 844 px met runtime `61f8ec2d18ef589f` gaf een testklik na mediaan 313,1 ms en maximaal 917,7 ms. Alle zeven resultaten waren zichtbaar binnen 962,3 ms.
+
+## Afrekening na de eerste bewerking van een gedeelde baan · 7 december 2026, 02:54 CET
+
+- De melding gebruikt dezelfde verrekening met de eigen betaalde baan als de opgeslagen kas. Wissen levert in de proef €6.200 terug, een station toevoegen kost €1.500, een station verwijderen kost €300 en een gelijkwaardige vervanging verandert de kas niet.
+- Vier gedragscontroles faalden op de oude bedragen. Na de reparatie slagen de vier controles plus de foutcontrole van de browser. [Desktopteruggave](docs/screenshots/shared-edit-refund.png) · [Telefoon met afschrijving](docs/screenshots/mobile-shared-edit-charge.png).
