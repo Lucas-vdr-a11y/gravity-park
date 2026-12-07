@@ -3573,6 +3573,50 @@ async function main() {
     );
     await shot('capacity-day-one');
 
+    const lastDayReceipt = () => evFn(() => document.querySelector('#park-details .empty').textContent);
+    const dayReceipt = await lastDayReceipt();
+    const daySave = await evFn(() => localStorage.getItem('gravity-park.save'));
+    const priceClick = await clickSelector('#price');
+    const priceUpdated = await snap();
+    const receiptAfterPrice = await lastDayReceipt();
+    const maintainClick = await clickSelector('[data-action="maintain"]');
+    const maintainedLaunchPark = await snap();
+    const receiptAfterMaintenance = await lastDayReceipt();
+    await navigate(urlArg);
+    const reloadedLaunchPark = await snap();
+    const receiptAfterReload = await lastDayReceipt();
+    record(
+      'the last operating-day invoice survives price, maintenance, and reload',
+      'the actual 14.04 € capacity bill remains visible through a real price change, maintenance, and reload while the cumulative ledger records maintenance',
+      `invoice=${JSON.stringify(dayReceipt)} afterPrice=${JSON.stringify(receiptAfterPrice)} afterMaintain=${JSON.stringify(receiptAfterMaintenance)} afterReload=${JSON.stringify(receiptAfterReload)} price=${poweredDay.price}→${priceUpdated.price} maintenance=${poweredDay.ledger.maintenance}→${maintainedLaunchPark.ledger.maintenance} cash=${poweredDay.cash}→${maintainedLaunchPark.cash}`,
+      dayReceipt === poweredDay.parkMessage && dayReceipt.includes('energy 14.21 € (capacity 14.04 €)') &&
+        priceClick.ok && priceUpdated.price !== poweredDay.price && /ticket price set/i.test(priceUpdated.statusText) &&
+        maintainClick.ok && /maintenance completed/i.test(maintainedLaunchPark.statusText) &&
+        maintainedLaunchPark.ledger.maintenance === '91.98 €' && maintainedLaunchPark.ledger.profit === '518.74 €' &&
+        Math.abs(poweredDay.cash - maintainedLaunchPark.cash - 60.68) < 0.005 &&
+        reloadedLaunchPark.open && reloadedLaunchPark.price === priceUpdated.price &&
+        reloadedLaunchPark.cash === maintainedLaunchPark.cash &&
+        JSON.stringify(reloadedLaunchPark.ledger) === JSON.stringify(maintainedLaunchPark.ledger) &&
+        receiptAfterPrice === dayReceipt && receiptAfterMaintenance === dayReceipt && receiptAfterReload === dayReceipt
+    );
+
+    const legacyInvoiceSeeded = await evFn((raw) => {
+      if (!raw) return false;
+      const save = JSON.parse(raw);
+      delete save.state.park.lastDayMessage;
+      localStorage.setItem('gravity-park.save', JSON.stringify(save));
+      return true;
+    }, daySave);
+    await navigate(urlArg);
+    const legacyPriceClick = await clickSelector('#price');
+    const legacyReceipt = await lastDayReceipt();
+    record(
+      'an existing save keeps the operating invoice already stored in the park message',
+      'after loading a save from the old format, a subsequent price change preserves its last operating-day invoice',
+      `seeded=${legacyInvoiceSeeded} clicked=${legacyPriceClick.ok} invoice=${JSON.stringify(legacyReceipt)}`,
+      legacyInvoiceSeeded && legacyPriceClick.ok && legacyReceipt === dayReceipt
+    );
+
     const estimateFit = [];
     for (const width of [390, 320]) {
       await setViewport(width, 844);

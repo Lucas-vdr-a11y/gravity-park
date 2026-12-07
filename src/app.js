@@ -736,6 +736,7 @@ function setPriceValue(price) {
   }
   const res = setPrice(state.park, Number(price));
   if (res) state.park = res;
+  if (res?.message) status(res.message);
   renderAll();
   autosave();
 }
@@ -1122,6 +1123,8 @@ function renderSummary() {
 }
 
 function renderParkDetails() {
+  const { lastDayMessage, message } = state.park;
+  const receipt = lastDayMessage || message || "Open the park to see today's numbers.";
   const ledger = state.park.ledger || {};
   const key = [
     ledger.revenue,
@@ -1130,7 +1133,7 @@ function renderParkDetails() {
     ledger.other,
     ledger.profit,
     state.park.wear,
-    state.park.message,
+    receipt,
   ].join('|');
   if (ui.parkDetailsKey === key) return;
   ui.parkDetailsKey = key;
@@ -1141,7 +1144,7 @@ function renderParkDetails() {
     setText(el, `${formatNumber(state.park.wear, 1)}%`);
   });
   const empty = document.querySelector('#park-details .empty');
-  setText(empty, state.park.message || 'Open the park to see today\'s numbers.');
+  setText(empty, receipt);
 }
 
 function renderScenario() {
