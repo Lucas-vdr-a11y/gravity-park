@@ -1,6 +1,10 @@
 // Pure, deterministic, typed-array crowd simulation.
-// Scratch module for integration into src/park.js (release worker owns wiring).
-// Contract: createCrowd({ count, connectedPaths, facilities, seed }), stepCrowd(crowd, dt).
+// Simulates movement and short amenity stops on the entrance-connected path graph.
+
+const DWELL_SECONDS = 1.2;
+const DWELL_COOLDOWN = 3.0;
+const PREF_SNACK = 1;
+const PREF_THRILL = 2;
 
 function toFiniteNumber(value, fallback = 0) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -154,23 +158,34 @@ function buildTours(nodeSet, laneCount) {
   return tours;
 }
 
-export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohortCounts: dayCohorts } = {}) {
-  const n = clamp(toInt(count, 0), 0, 1000000);
-  const nodeSet = parseConnectedPaths(connectedPaths);
-  const facs = parseFacilities(facilities);
+function preferenceMask(seedInt, i, cohortIndex) {
+  // Independent of cohort draw (uses different salts).
+  const r1 = splitmix32(seedInt ^ ((i + 1) * 0x27d4eb2d)) / 0x100000000;
+  const r2 = splitmix32(seedInt ^ ((i + 1) * 0x165667b1)) / 0x100000000;
+  let mask = 0;
+  if (cohortIndex === 0) { // families: small fraction may snack
+    if (r1 < 0.20) mask |= PREF_SNACK;
+  } else if (cohortIndex === 1) { // thrill seekers: may use thrill
+    if (r1 < 0.35) mask |= PREF_THRILL;
+  } else if (cohortIndex === 2) { // relaxed: small fraction may snack
+    if (r1 < 0.15) mask |= PREF_SNACK;
+  } else if (cohortIndex === 3) { // students: may use either
+    if (r1 < 0.15) mask |= PREF_SNACK;
+    if (r2 < 0.20) mask |= PREF_THRILL;
+  }
+  return mask;
+}
 
-  const laneCount = nodeSet.size > 0 ? Math.min(64, nodeSet.size) : 0;
-  const lanes = buildTours(nodeSet, laneCount);
-
-  // facility slots: connected facilities adjacent to connected paths
-  const facilityNodeSlot = new Map();
+function amenitySlots(facilities, nodeSet) {
+  const facilityNodeSlotByType = { snack: new Map(), thrill: new Map() };
+  const facilityNodeSlot = new Map(); // compat: any type, first wins
   const connectedFacilities = [];
-  for (const f of facs) {
-    if (f.type === 'path') continue;
+  for (const f of parseFacilities(facilities)) {
+    if (f.type !== 'snack' && f.type !== 'thrill') continue;
     if (!isAdjacentToNode(f.x, f.z, nodeSet)) continue;
     const slot = connectedFacilities.length;
     connectedFacilities.push(f);
-    // map adjacent path nodes to this slot
+    // map adjacent path nodes to this slot (per type, deterministic tie-break: first wins)
     const neighbors = [
       key(f.x, f.z),
       key(f.x + 1, f.z),
@@ -178,11 +193,49 @@ export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohor
       key(f.x, f.z + 1),
       key(f.x, f.z - 1),
     ];
+    const byType = facilityNodeSlotByType[f.type];
     for (const nk of neighbors) {
-      if (nodeSet.has(nk) && !facilityNodeSlot.has(nk)) facilityNodeSlot.set(nk, slot);
+      if (!nodeSet.has(nk)) continue;
+      if (!byType.has(nk)) byType.set(nk, slot);
+      if (!facilityNodeSlot.has(nk)) facilityNodeSlot.set(nk, slot);
     }
   }
   const queueDepth = new Uint32Array(connectedFacilities.length);
+  return {
+    connectedFacilities, connectedFacilityCount: connectedFacilities.length,
+    facilityNodeSlot, facilityNodeSlotByType, queueDepth, queueDepths: queueDepth,
+  };
+}
+
+export function updateCrowdAmenities(crowd, { connectedPaths, facilities }) {
+  const amenities = amenitySlots(facilities, parseConnectedPaths(connectedPaths));
+  const slotKey = (f) => `${f.type}:${key(f.x, f.z)}`;
+  const slots = new Map(amenities.connectedFacilities.map((f, index) => [slotKey(f), index]));
+  for (let i = 0; i < crowd.count; i++) {
+    if (crowd.state[i] === 0) continue;
+    const old = crowd.connectedFacilities[crowd.dwellSlot[i]];
+    const slot = old ? slots.get(slotKey(old)) : undefined;
+    if (slot === undefined) {
+      crowd.state[i] = 0;
+      crowd.dwellRemaining[i] = 0;
+      crowd.dwellSlot[i] = -1;
+    } else {
+      crowd.dwellSlot[i] = slot;
+      amenities.queueDepth[slot]++;
+    }
+  }
+  Object.assign(crowd, amenities);
+  crowd.counts.queueDepth = crowd.queueDepth;
+}
+
+export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohortCounts: dayCohorts } = {}) {
+  const n = clamp(toInt(count, 0), 0, 1000000);
+  const nodeSet = parseConnectedPaths(connectedPaths);
+
+  const laneCount = nodeSet.size > 0 ? Math.min(64, nodeSet.size) : 0;
+  const lanes = buildTours(nodeSet, laneCount);
+
+  const amenities = amenitySlots(facilities, nodeSet);
 
   const x = new Float32Array(n);
   const z = new Float32Array(n);
@@ -193,6 +246,11 @@ export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohor
   const lane = new Uint8Array(n); // supports up to 255 lanes; 64 max
   const state = new Uint8Array(n);
   const cohort = new Uint8Array(n);
+  const dwellRemaining = new Float32Array(n);
+  const dwellCooldown = new Float32Array(n);
+  const dwellSlot = new Int32Array(n);
+  dwellSlot.fill(-1);
+  const dwellPref = new Uint8Array(n);
 
   const cohortCounts = new Uint32Array(4);
   const cohortThresholds = [0.35, 0.65, 0.85, 1.0];
@@ -234,6 +292,7 @@ export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohor
       }
     }
     cohortCounts[cohort[i]]++;
+    dwellPref[i] = preferenceMask(seedInt, i, cohort[i]);
 
     const li = laneCount > 0 ? i % laneCount : 0;
     lane[i] = li;
@@ -304,10 +363,11 @@ export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohor
     lanes,
     laneCount,
     cohortCounts,
-    queueDepth,
-    queueDepths: queueDepth,
-    connectedFacilityCount: connectedFacilities.length,
-    facilityNodeSlot,
+    ...amenities,
+    dwellRemaining,
+    dwellCooldown,
+    dwellSlot,
+    dwellPref,
     advancedTotal: 0,
     lastStepAdvanced: 0,
     lastMoved: 0,
@@ -317,7 +377,7 @@ export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohor
       total: n,
       cohorts: cohortCounts,
       lanes: laneCount,
-      queueDepth,
+      queueDepth: amenities.queueDepth,
       advanced: 0,
       moved: 0,
     },
@@ -325,6 +385,19 @@ export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohor
   };
 
   return crowd;
+}
+
+function pickDwellSlot(nodeKey, pref, facilityNodeSlotByType) {
+  // Deterministic: check snack then thrill. Per-type slot map already has deterministic tie-break.
+  if ((pref & PREF_SNACK) !== 0) {
+    const slot = facilityNodeSlotByType.snack.get(nodeKey);
+    if (slot !== undefined) return slot;
+  }
+  if ((pref & PREF_THRILL) !== 0) {
+    const slot = facilityNodeSlotByType.thrill.get(nodeKey);
+    if (slot !== undefined) return slot;
+  }
+  return -1;
 }
 
 export function stepCrowd(crowd, dt) {
@@ -335,12 +408,29 @@ export function stepCrowd(crowd, dt) {
   const t = toFiniteNumber(dt, 0);
   const dtc = clamp(t, 0, 0.1);
 
-  // reset per-step queue counts
-  if (crowd.queueDepth && typeof crowd.queueDepth.fill === 'function') crowd.queueDepth.fill(0);
-
   const cache = crowd._resultCache || (crowd._resultCache = {
     advanced: 0, moved: 0, arrivals: 0, departures: 0, count: n, rendered: n, agentsAdvanced: 0, renderedAgents: n,
   });
+
+  // With no time elapsed, keep guest positions and dwell timers.
+  if (dtc === 0) {
+    cache.advanced = 0;
+    cache.agentsAdvanced = 0;
+    cache.moved = 0;
+    cache.arrivals = 0;
+    cache.departures = 0;
+    cache.count = n;
+    cache.rendered = crowd.count;
+    cache.renderedAgents = crowd.count;
+    crowd.lastStepAdvanced = 0;
+    crowd.lastMoved = 0;
+    crowd.counts.advanced = 0;
+    crowd.counts.moved = 0;
+    return cache;
+  }
+
+  // reset per-step queue counts (actual dwellers counted below)
+  if (crowd.queueDepth && typeof crowd.queueDepth.fill === 'function') crowd.queueDepth.fill(0);
 
   const now = (typeof performance !== 'undefined' && typeof performance.now === 'function')
     ? performance.now()
@@ -348,6 +438,7 @@ export function stepCrowd(crowd, dt) {
 
   let advanced = 0;
   let moved = 0;
+  const byType = crowd.facilityNodeSlotByType;
 
   if (n > 0 && L > 0) {
     for (let i = 0; i < n; i++) {
@@ -361,6 +452,29 @@ export function stepCrowd(crowd, dt) {
       const total = cum[m - 1];
       if (!(total > 0)) continue;
 
+      // Dwelling guest: pause in place.
+      if (crowd.state[i] !== 0) {
+        const rem = crowd.dwellRemaining[i] - dtc;
+        if (rem > 0) {
+          crowd.dwellRemaining[i] = rem;
+          const slot = crowd.dwellSlot[i];
+          if (slot >= 0 && crowd.queueDepth) crowd.queueDepth[slot]++;
+          advanced++;
+          continue;
+        }
+        crowd.state[i] = 0;
+        crowd.dwellRemaining[i] = 0;
+        crowd.dwellSlot[i] = -1;
+        crowd.dwellCooldown[i] = DWELL_COOLDOWN;
+        advanced++;
+        continue;
+      }
+
+      if (crowd.dwellCooldown[i] > 0) {
+        const cd = crowd.dwellCooldown[i] - dtc;
+        crowd.dwellCooldown[i] = cd > 0 ? cd : 0;
+      }
+
       const prevSeg = crowd.seg[i];
       const newSraw = crowd.s[i] + crowd.speed[i] * dtc;
       const wrapped = newSraw >= total || newSraw < 0;
@@ -373,15 +487,25 @@ export function stepCrowd(crowd, dt) {
       if (s < cum[segIdx]) segIdx = 0;
       while (segIdx < m - 2 && s > cum[segIdx + 1] + 1e-9) segIdx++;
 
-      // bump queue depth on segment change / wrap
-      if (segIdx !== prevSeg || wrapped) {
-        const nodeKey = `${Math.round(laneObj.xs[segIdx])},${Math.round(laneObj.zs[segIdx])}`;
-        const slot = crowd.facilityNodeSlot.get(nodeKey);
-        if (slot !== undefined && crowd.queueDepth) crowd.queueDepth[slot]++;
-        if (wrapped) {
-          const entranceKey = `${Math.round(laneObj.xs[0])},${Math.round(laneObj.zs[0])}`;
-          const eslot = crowd.facilityNodeSlot.get(entranceKey);
-          if (eslot !== undefined && crowd.queueDepth) crowd.queueDepth[eslot]++;
+      // Dwell trigger on segment change / wrap (arrival at node).
+      if ((segIdx !== prevSeg || wrapped) && byType && crowd.dwellPref[i] !== 0 && crowd.dwellCooldown[i] === 0) {
+        const nodeKey = laneObj.keys[segIdx];
+        const slot = pickDwellSlot(nodeKey, crowd.dwellPref[i], byType);
+        if (slot >= 0) {
+          crowd.state[i] = 1;
+          crowd.dwellRemaining[i] = DWELL_SECONDS;
+          crowd.dwellSlot[i] = slot;
+          crowd.dwellCooldown[i] = 0;
+          crowd.s[i] = cum[segIdx];
+          crowd.seg[i] = segIdx;
+          const nx = laneObj.xs[segIdx];
+          const nz = laneObj.zs[segIdx];
+          if (nx !== crowd.x[i] || nz !== crowd.z[i]) moved++;
+          crowd.x[i] = nx;
+          crowd.z[i] = nz;
+          if (crowd.queueDepth) crowd.queueDepth[slot]++;
+          advanced++;
+          continue;
         }
       }
 

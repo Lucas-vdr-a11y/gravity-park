@@ -301,3 +301,11 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 
 - De melding gebruikt dezelfde verrekening met de eigen betaalde baan als de opgeslagen kas. Wissen levert in de proef €6.200 terug, een station toevoegen kost €1.500, een station verwijderen kost €300 en een gelijkwaardige vervanging verandert de kas niet.
 - Vier gedragscontroles faalden op de oude bedragen. Na de reparatie slagen de vier controles plus de foutcontrole van de browser. [Desktopteruggave](docs/screenshots/shared-edit-refund.png) · [Telefoon met afschrijving](docs/screenshots/mobile-shared-edit-charge.png).
+
+- Merge 50 `bd38240` is uitgerold. Alle vijftig first-parent merges vanaf de uitgangssituatie hebben een geslaagde Pages-run. De volledige uitrol meet 830.539 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47732103249).
+- De openbare bezoekersteller op 390 px bleef op 58.740 verwerkte stappen toen de kaart buiten beeld ging. Na terugscrollen ging de teller verder. In dat opgeslagen park bleven €3.896,59, 60 bezoekers en dag 3 behouden.
+
+## Korte bezoekstops bij voorzieningen · 7 december 2026, 02:58 CET
+
+- Sommige bezoekers houden kort stil op een verbonden pad naast een kraampje of attractie die bij hun groep past. Het verwijderen van het kraampje laat de huidige bezoekers verder gaan. Terugplaatsen herstelt de stops. [Desktop](docs/screenshots/visitor-amenity-stop.png) · [Telefoon](docs/screenshots/mobile-visitor-amenity-stop.png).
+- De browserproef behield dezelfde 75 bezoekers en betaalde de normale €125 bij sloop en €250 bij nieuwbouw. De geïntegreerde bouw slaagt voor 217 Node-tests. In de brede test met echte animatieframes telden alle 5.000 synthetische bezoekers mee in elk van 720 frames bij 60,01 fps. De p95-tekentijd was 0,50 ms, met nul gemiste frames en lange taken.

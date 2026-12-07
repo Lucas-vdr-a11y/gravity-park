@@ -2,7 +2,7 @@ import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitS
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
 import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, estimateGridFee, SCENARIOS, rideIsSafe } from './park.js';
-import { createCrowd } from './guests.js';
+import { createCrowd, updateCrowdAmenities } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
 import { createChart } from './chart.js';
@@ -681,9 +681,8 @@ function operateRide() {
   autosave();
 }
 
-function pathsChangedBetween(oldFacilities, newFacilities) {
+function connectedPathsChanged(oldFacilities, newPaths) {
   const oldPaths = connectedPathSet(oldFacilities);
-  const newPaths = connectedPathSet(newFacilities);
   if (newPaths.size !== oldPaths.size) return true;
   for (const node of newPaths) {
     if (!oldPaths.has(node)) return true;
@@ -693,9 +692,11 @@ function pathsChangedBetween(oldFacilities, newFacilities) {
 
 function syncCrowdAfterFacilityChange(oldPark, changed) {
   if (!changed) return;
-  const pathsChanged = pathsChangedBetween(oldPark.facilities, state.park.facilities);
   if (state.park.open && state.park.guests > 0) {
-    if (pathsChanged || !state.crowd) rebuildCrowd();
+    const facilities = state.park.facilities;
+    const connectedPaths = connectedPathSet(facilities);
+    if (!state.crowd || connectedPathsChanged(oldPark.facilities, connectedPaths)) rebuildCrowd();
+    else updateCrowdAmenities(state.crowd, { connectedPaths, facilities });
   } else {
     state.crowd = null;
     stopCrowdRaf();
