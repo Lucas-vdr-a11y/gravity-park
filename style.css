@@ -1829,7 +1829,8 @@ button[disabled] {
 
 @media (max-width: 480px) {
   body {
-    padding: 7px;
+    padding-block-start: 7px;
+    padding-inline: 7px;
     font-size: 13px;
   }
 

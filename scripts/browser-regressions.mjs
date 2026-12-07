@@ -4378,6 +4378,7 @@ async function main() {
       await sleep(250);
       const after = await snap();
       const bar = await statusGeometry();
+      if (width === 390) await shot('mobile-status-preview-refusal');
       const savePreserved = paidSave !== null && (await readSave()) === paidSave;
       record(
         `mobile unpaid-preview Demolish keeps state and shows status at ${width}px`,
@@ -4398,15 +4399,27 @@ async function main() {
     await sleep(250);
     const refusal = await snap();
     const refusalBar = await statusGeometry();
-    const lastMetric = await rectOf('[data-metric="nausea"]', 'end');
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 12, y: 720, deltaX: 0, deltaY: 5000 }, sessionId);
+    await sleep(250);
+    const scrollEnd = await evFn(() => {
+      const goal = document.querySelector('#scenario-details').getBoundingClientRect();
+      const panel = document.querySelector('.panel--park').getBoundingClientRect();
+      const page = document.scrollingElement;
+      return {
+        reachedEnd: page.scrollHeight - page.clientHeight - page.scrollTop <= 2,
+        goalTop: goal.top, goalBottom: goal.bottom, panelBottom: panel.bottom,
+      };
+    });
     const bottomBar = await statusGeometry();
+    await shot('mobile-status-terminal-scroll-end');
     record(
       'mobile long terminal-refusal status stays visible and bottom content remains reachable',
-      'the full terminal-speed refusal is visible immediately at 320px and the final ride metric scrolls above it',
-      `refusal=${JSON.stringify(refusalBar)} metric=${JSON.stringify(lastMetric)} bottomBar=${JSON.stringify(bottomBar)}`,
+      'the full terminal-speed refusal is visible at 320px and a real scroll to the bottom clears the Park Goal and its panel above it',
+      `refusal=${JSON.stringify(refusalBar)} scrollEnd=${JSON.stringify(scrollEnd)} bottomBar=${JSON.stringify(bottomBar)}`,
       openTarget?.clickable && openTarget.inViewport && !refusal.open && refusal.rideStatus === 'complete' &&
         /train must finish at 3 m\/s or less/i.test(refusalBar.text) && refusalBar.fits && refusalBar.height > 44 &&
-        lastMetric?.inViewport && lastMetric.y + lastMetric.h / 2 <= bottomBar.top && bottomBar.fits
+        scrollEnd.reachedEnd && scrollEnd.goalTop >= 0 && scrollEnd.goalBottom <= bottomBar.top &&
+        scrollEnd.panelBottom <= bottomBar.top && bottomBar.fits
     );
     await setViewport(1366, 900);
   }
