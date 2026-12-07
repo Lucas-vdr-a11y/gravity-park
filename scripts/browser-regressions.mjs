@@ -34,10 +34,14 @@
  *   (full path, HTTPS included) and is never replaced by a local dev server.
  * - --reference-pack: the ten reference captures, unchanged.
  * - --static-dir <dir>: serve a built dist instead of starting the dev server.
+ * - --expected-runtime-digest <16 lower hex>: grouped runs only. A complete
+ *   group whose observed same-origin CSS/JS runtime graph is different, missing,
+ *   or mixed cannot report green under this expectation.
  *
  * Aggregate receipt (one command):
  *   node scripts/browser-regressions.mjs --groups --static-dir dist
- * GROUPS_JSON= in stdout carries per-group status/counts; RESULTS_JSON= carries
+ * GROUPS_JSON= in stdout carries per-group status/counts, per-group runtime
+ * observation, and top-level observed digest consensus; RESULTS_JSON= carries
  * the individual checks.
  *
  * Exit code is non-zero when any check fails, when any grouped run is
@@ -78,6 +82,7 @@ const STATIC_DIR = argValue('--static-dir') ? path.resolve(ROOT, argValue('--sta
 const STATIC_PORT = Number(argValue('--port') || 0) || 0;
 const GROUP_FILTER = argValue('--group');
 const GROUPED = hasFlag('--groups') || GROUP_FILTER !== null;
+const EXPECTED_RUNTIME_DIGEST = argValue('--expected-runtime-digest');
 
 let urlArg = (() => {
   const i = args.indexOf('--url');
@@ -287,6 +292,12 @@ function record(name, expected, actual, ok, detail = '') {
 async function main() {
   if ([REFERENCE_PACK, RELEASE_CACHE, GROUPED].filter(Boolean).length > 1) {
     throw new Error('Choose one of --reference-pack, --release-cache, or grouped browser checks');
+  }
+  if (EXPECTED_RUNTIME_DIGEST !== null || hasFlag('--expected-runtime-digest')) {
+    if (!/^[0-9a-f]{16}$/.test(EXPECTED_RUNTIME_DIGEST ?? '')) {
+      throw new Error('--expected-runtime-digest requires a 16-character lowercase hex digest');
+    }
+    if (!GROUPED) throw new Error('--expected-runtime-digest requires --groups or --group <name>');
   }
   const groupedRuntime = GROUPED && STATIC_DIR
     ? inspectRelease({ distRoot: STATIC_DIR, allowLegacy: true })
@@ -1015,6 +1026,31 @@ async function main() {
   const { encodeTrack, decodeTrack } = saveModule;
   const PART_COST = { station: 1200, lift: 900, drop: 700, hill: 600, curve: 800, loop: 1500, launch: 1800, brake: 400, straight: 250, 'curve-left': 800, 'curve-right': 800 };
   const costOf = (ids) => ids.reduce((sum, id) => sum + (PART_COST[id] || 0), 0);
+
+  // Observe what the group's first page load requested, including when the
+  // deployment lives under a project path such as /gravity-park/ on Pages.
+  async function observeRuntimeGraph() {
+    const resources = await evFn(() => performance.getEntriesByType('resource').flatMap((entry) => {
+      const url = new URL(entry.name, location.href);
+      return url.origin === location.origin && /\.(?:css|js)$/.test(url.pathname)
+        ? [{ path: url.pathname, status: entry.responseStatus }]
+        : [];
+    }));
+    const paths = [...new Set(resources.map(({ path }) => path))].sort();
+    const failedPaths = resources.filter(({ status }) => status >= 400).map(({ path }) => path);
+    const matches = paths.map((path) => path.match(/^(.*?\/runtime\/([0-9a-f]{16})\/).+$/));
+    const version = matches.find(Boolean);
+    const report = { paths, failedPaths, digest: null };
+    if (!paths.length || failedPaths.length) return { ...report, kind: 'incomplete' };
+    if (!version) return { ...report, kind: 'unversioned' };
+
+    const [, prefix, digest] = version;
+    if (!matches.every((match) => match?.[1] === prefix)) return { ...report, kind: 'mixed' };
+    if (!paths.includes(`${prefix}style.css`) || !paths.includes(`${prefix}src/app.js`)) {
+      return { ...report, kind: 'incomplete' };
+    }
+    return { ...report, kind: 'versioned', digest };
+  }
 
   async function runReferencePack() {
     const outDir = REFERENCE_OUT;
@@ -5587,6 +5623,7 @@ async function main() {
         const errorsBefore = pageErrors.length;
         const startedAt = new Date().toISOString();
         let error = null;
+        let runtimeObservation = null;
         try {
           await openBrowserSession(path.join(profileRoot, `${String(i + 1).padStart(2, '0')}-${group.name}`), group.name);
           // Fresh profile and fresh page: every group starts from the same
@@ -5594,7 +5631,17 @@ async function main() {
           // from the boot group (device metrics are per CDP target).
           await resetApp(urlArg);
           await setViewport(1366, 900);
+          runtimeObservation = await observeRuntimeGraph();
           await group.run();
+          if (EXPECTED_RUNTIME_DIGEST !== null) {
+            const { kind, digest, paths, failedPaths } = runtimeObservation;
+            record(
+              `runtime digest matches expected (${group.name})`,
+              `the first page load uses one runtime graph under ${EXPECTED_RUNTIME_DIGEST}`,
+              `kind=${kind} digest=${digest ?? 'none'} assets=${paths.length} failed=${failedPaths.join(',') || 'none'}`,
+              digest === EXPECTED_RUNTIME_DIGEST
+            );
+          }
         } catch (err) {
           error = err?.message || String(err);
           console.error(`[browser-regressions] group ${group.name} incomplete: ${error}`);
@@ -5611,6 +5658,7 @@ async function main() {
           fail: checks.filter((c) => !c.ok).length,
           consoleErrors: pageErrors.length - errorsBefore,
           error,
+          runtimeObservation,
           startedAt,
           finishedAt: new Date().toISOString(),
         };
@@ -5681,6 +5729,10 @@ async function main() {
           console.log(` - ${g.index}. ${g.name}: ${g.status} (${g.checks} checks, ${g.pass} pass, ${g.fail} fail)${g.error ? ` error: ${g.error}` : ''}`);
         }
         if (duplicates.length) console.log(`duplicate checks: ${duplicates.join(' | ')}`);
+        const firstDigest = groupReceipts[0]?.runtimeObservation?.digest ?? null;
+        const observedRuntimeDigest = incomplete === 0 &&
+          groupReceipts.every((group) => group.runtimeObservation?.digest === firstDigest)
+          ? firstDigest : null;
         console.log('GROUPS_JSON=' + JSON.stringify({
           ok: incomplete === 0 && failCount === 0 && duplicates.length === 0,
           mode: GROUP_FILTER ? 'group' : 'groups',
@@ -5688,6 +5740,8 @@ async function main() {
           staticDir: STATIC_DIR ? (path.relative(ROOT, STATIC_DIR) || '.') : null,
           servedRuntimeDigest: groupedRuntime?.ok ? groupedRuntime.digest : null,
           servedIndexSha256: groupedRuntime?.indexSha256 ?? null,
+          expectedRuntimeDigest: EXPECTED_RUNTIME_DIGEST,
+          observedRuntimeDigest,
           totalGroups: groupReceipts.length,
           completeGroups: groupReceipts.length - incomplete,
           incompleteGroups: incomplete,
