@@ -4304,6 +4304,63 @@ async function main() {
 
   }
 
+  async function groupMobileStatus() {
+    const statusGeometry = () => evFn(() => {
+      const status = document.querySelector('#status');
+      const r = status.getBoundingClientRect();
+      const fits = r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+      return { fits, top: r.top, bottom: r.bottom, height: r.height, text: status.textContent.trim() };
+    });
+    const readSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await clickSelector('[data-action="open"]');
+    await clickSelector('[data-action="next-day"]');
+    const paidSave = await readSave();
+    const shared = new URL(urlArg);
+    shared.searchParams.set('track', encodeTrack(['station', 'lift', 'drop', 'hill', 'brake', 'station']));
+    for (const width of [390, 320]) {
+      await setViewport(width, 844, { dpr: 2 });
+      await navigate(shared.toString());
+      const before = await snap();
+      const target = await rectOf('[data-facility="demolish"]', 'center');
+      if (target?.clickable && target.inViewport) await tapAt(Math.round(target.x), Math.round(target.y));
+      await sleep(250);
+      const after = await snap();
+      const bar = await statusGeometry();
+      const savePreserved = paidSave !== null && (await readSave()) === paidSave;
+      record(
+        `mobile unpaid-preview Demolish keeps state and shows status at ${width}px`,
+        'a real tap on Demolish leaves the paid save, cash and facilities intact and keeps the complete refusal visible',
+        `button=${JSON.stringify(target)} bar=${JSON.stringify(bar)} cash=${before.cash}→${after.cash} paidSavePreserved=${savePreserved}`,
+        target?.clickable && target.inViewport && before.day === 2 && before.sharedImport && after.sharedImport &&
+          before.cash === after.cash && JSON.stringify(before.facilityList) === JSON.stringify(after.facilityList) &&
+          savePreserved && !after.facilityType && /adopt.*facilit/i.test(bar.text) && bar.fits
+      );
+    }
+
+    const unsafe = new URL(urlArg);
+    unsafe.searchParams.set('track', encodeTrack(['station', 'launch', 'station']));
+    await navigate(unsafe.toString());
+    await clickSelector('[data-action="test"]');
+    const openTarget = await rectOf('[data-action="open"]', 'center');
+    if (openTarget?.clickable && openTarget.inViewport) await tapAt(Math.round(openTarget.x), Math.round(openTarget.y));
+    await sleep(250);
+    const refusal = await snap();
+    const refusalBar = await statusGeometry();
+    const lastMetric = await rectOf('[data-metric="nausea"]', 'end');
+    const bottomBar = await statusGeometry();
+    record(
+      'mobile long terminal-refusal status stays visible and bottom content remains reachable',
+      'the full terminal-speed refusal is visible immediately at 320px and the final ride metric scrolls above it',
+      `refusal=${JSON.stringify(refusalBar)} metric=${JSON.stringify(lastMetric)} bottomBar=${JSON.stringify(bottomBar)}`,
+      openTarget?.clickable && openTarget.inViewport && !refusal.open && refusal.rideStatus === 'complete' &&
+        /train must finish at 3 m\/s or less/i.test(refusalBar.text) && refusalBar.fits && refusalBar.height > 44 &&
+        lastMetric?.inViewport && lastMetric.y + lastMetric.h / 2 <= bottomBar.top && bottomBar.fits
+    );
+    await setViewport(1366, 900);
+  }
+
   async function groupCamera() {
     // --- camera pan / anchored zoom inspection (trusted pointer + keyboard) ---
     await resetApp(urlArg);
@@ -4601,6 +4658,7 @@ async function main() {
     { name: 'facility-pointer', run: groupFacilityPointer },
     { name: 'facility-keys', run: groupFacilityKeys },
     { name: 'mobile-facility', run: groupMobileFacility },
+    { name: 'mobile-status', run: groupMobileStatus },
     { name: 'crowd', run: groupCrowd },
     { name: 'path-crowd', run: groupPathCrowd },
     { name: 'tablist', run: groupTablist },
