@@ -38,6 +38,7 @@ const state = {
   chart: null,
   crowd: null,
   crowdAnimTimer: null,
+  canvasInView: true,
   canvas: null,
   telemetryCanvas: null,
   testedTrackKey: null,
@@ -106,7 +107,7 @@ function prefersReducedMotion() {
 
 function crowdMotionAllowed() {
   if (prefersReducedMotion()) return false;
-  return document.visibilityState === 'visible';
+  return state.canvasInView && document.visibilityState === 'visible';
 }
 
 function crowdRafActive() {
@@ -1873,6 +1874,13 @@ function init() {
   syncCrowdRaf();
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => syncCrowdRaf());
+  }
+  if (state.canvas && typeof IntersectionObserver === 'function') {
+    const observer = new IntersectionObserver(([entry]) => {
+      state.canvasInView = entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0;
+      syncCrowdRaf();
+    });
+    observer.observe(state.canvas);
   }
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     try {

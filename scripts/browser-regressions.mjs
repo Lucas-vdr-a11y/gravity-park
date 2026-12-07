@@ -4354,6 +4354,48 @@ async function main() {
 
   }
 
+  async function groupCrowdOffscreen() {
+    await resetApp(urlArg);
+    await setViewport(390, 844, { dpr: 2 });
+    for (const action of ['test', 'open', 'next-day']) await clickSelector(`[data-action="${action}"]`);
+    await clickSelector('[data-tab="park"]');
+    await rectOf('#park-canvas', 'center');
+    const crowdSnapshot = () => evFn(() => {
+      const game = window.__gravityPark;
+      const bounds = document.querySelector('#park-canvas').getBoundingClientRect();
+      return {
+        visible: bounds.bottom > 0 && bounds.top < innerHeight,
+        advanced: game.crowd?.advancedTotal ?? 0, guests: game.crowd?.count ?? 0,
+        cash: game.park.cash, day: game.park.day, open: game.park.open,
+      };
+    });
+    await sleep(300);
+    const before = await crowdSnapshot();
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 12, y: 720, deltaX: 0, deltaY: 4500 }, sessionId);
+    await sleep(350);
+    const hidden = await crowdSnapshot();
+    await sleep(500);
+    const stillHidden = await crowdSnapshot();
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 12, y: 640, deltaX: 0, deltaY: -4500 }, sessionId);
+    await sleep(350);
+    const visibleAgain = await crowdSnapshot();
+    await sleep(300);
+    const resumed = await crowdSnapshot();
+
+    record(
+      'the moving park crowd rests offscreen and resumes when the map returns',
+      'a played park at 390px keeps the same guests, cash and day; a real scroll away freezes simulation and scrolling back resumes it',
+      `before=${JSON.stringify(before)} hidden=${JSON.stringify(hidden)} held=${JSON.stringify(stillHidden)} returned=${JSON.stringify(visibleAgain)} resumed=${JSON.stringify(resumed)}`,
+      before.visible && before.open && before.guests === 75 && before.advanced > 0 &&
+        !hidden.visible && !stillHidden.visible && hidden.advanced === stillHidden.advanced &&
+        visibleAgain.visible && resumed.visible && resumed.advanced > visibleAgain.advanced &&
+        [hidden, stillHidden, visibleAgain, resumed].every((step) =>
+          step.open === before.open && step.guests === before.guests && step.cash === before.cash && step.day === before.day
+        )
+    );
+    await setViewport(1366, 900);
+  }
+
   async function groupCamera() {
     // --- camera pan / anchored zoom inspection (trusted pointer + keyboard) ---
     await resetApp(urlArg);
@@ -4659,6 +4701,7 @@ async function main() {
     { name: 'circuit', run: groupCircuit },
     { name: 'airtime', run: groupAirtime },
     { name: 'terminal-gate', run: groupTerminalGate },
+    { name: 'crowd-offscreen', run: groupCrowdOffscreen },
     { name: 'camera', run: groupCamera },
   ];
   const selectedGroups = GROUP_FILTER ? GROUPS.filter((g) => g.name === GROUP_FILTER) : GROUPS;
