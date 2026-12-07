@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, estimateGridFee, SCENARIOS, rideIsSafe } from './park.js';
+import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, isFacilityConnected, normalizePark, estimateGridFee, SCENARIOS, rideIsSafe } from './park.js';
 import { createCrowd, updateCrowdAmenities } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -70,6 +70,7 @@ const ui = {
   scenarioKey: null,
   gridEstimateKey: null,
   controlsKey: null,
+  facilityNoticeKey: null,
 };
 
 let chartPointerId = null;
@@ -805,6 +806,7 @@ function renderAll() {
   renderPiecePalette();
   renderTimeline();
   renderFacilityPalette();
+  renderFacilityNotice();
   renderSummary();
   renderParkDetails();
   renderScenario();
@@ -1048,6 +1050,30 @@ function renderFacilityPalette() {
     button.setAttribute('aria-selected', selected ? 'true' : 'false');
     button.setAttribute('aria-pressed', selected ? 'true' : 'false');
   });
+}
+
+function renderFacilityNotice() {
+  const facilities = state.park.facilities;
+  if (ui.facilityNoticeKey === facilities) return;
+  ui.facilityNoticeKey = facilities;
+  const el = $('facility-notice');
+  if (!el) return;
+  const connectedPaths = connectedPathSet(facilities);
+  const disconnected = facilities.filter(
+    (facility) => facility.type !== 'path' && !isFacilityConnected(facility, connectedPaths),
+  );
+  if (disconnected.length === 0) {
+    el.hidden = true;
+    setText(el, '');
+    return;
+  }
+  const first = disconnected[0];
+  const label = FACILITIES[first.type]?.label || first.type;
+  const extra = disconnected.length - 1;
+  const extraText = extra > 0 ? ` (+${extra} more disconnected ${extra === 1 ? 'amenity' : 'amenities'})` : '';
+  const reconnect = extra > 0 ? 'Reconnect them with a path to the entrance.' : 'Reconnect it with a path to the entrance.';
+  el.hidden = false;
+  setText(el, `Disconnected: ${label} at (${first.x}, ${first.z})${extraText}. ${reconnect}`);
 }
 
 

@@ -252,7 +252,7 @@ export function connectedPathSet(facilities) {
   return connected;
 }
 
-function isFacilityConnected(facility, connectedPaths) {
+export function isFacilityConnected(facility, connectedPaths) {
   if (facility.type === 'path') return connectedPaths.has(key(facility.x, facility.z));
   const neighbors = [
     [facility.x + 1, facility.z],

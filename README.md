@@ -46,6 +46,8 @@ Start from a fresh park with €2,500.
 
 ## Controls
 
+When a path cut leaves a snack stand or thrill ride disconnected, Facilities names the first affected tile and counts any others. Connect it to the entrance with paths to restore service. [Desktop notice](docs/screenshots/disconnected-amenity.png) · [Mobile notice](docs/screenshots/mobile-disconnected-amenity.png).
+
 - **Tabs:** Build / Test / Park.
 - **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step. Use Tab to reach a timeline step. Enter keeps focus on it, and deleting a focused step moves focus to the next available step. [Desktop timeline](docs/screenshots/timeline-keyboard-focus.png) · [Mobile timeline](docs/screenshots/mobile-timeline-keyboard-focus.png).
 - **Test:** Run test, then click or drag the G chart to pause and pick a point. Use `Left/Right`, `PageUp/PageDown` or `Home/End` to move between samples. `Space` toggles playback. [Desktop chart](docs/screenshots/telemetry-scrub.png) · [Mobile chart](docs/screenshots/mobile-telemetry-scrub.png).
