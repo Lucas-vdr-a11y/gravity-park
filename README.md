@@ -71,7 +71,7 @@ There are no runtime dependencies. Useful references: [technical contracts](docs
 
 ### Pages release
 
-The built page loads its stylesheet and every JavaScript module from one content-versioned directory. Pages keeps up to two previous runtime graphs for cached pages, including the unversioned files during the first transition. The complete uploaded artifact must fit within 1,000,000 bytes. The retention walk starts at the previous main commit reported by GitHub for the push. Each retained graph uses the file list from its own revision. After building, run `node scripts/browser-regressions.mjs --release-cache --static-dir dist --port 0` to verify two releases on the same origin with a warm Chrome cache.
+The built page loads its stylesheet and every JavaScript module from one content-versioned directory. The build generates preload links from the same module list so the browser can request JavaScript in parallel. Pages keeps up to two previous runtime graphs for cached pages, including the unversioned files during the first transition. The complete uploaded artifact must fit within 1,000,000 bytes. The retention walk starts at the previous main commit reported by GitHub for the push. Each retained graph uses the file list from its own revision. After building, run `node scripts/browser-regressions.mjs --release-cache --static-dir dist --port 0` to verify two releases on the same origin with a warm Chrome cache.
 
 ### Browser regressions
 
