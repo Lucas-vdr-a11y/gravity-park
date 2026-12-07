@@ -104,7 +104,16 @@ Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-
 
 ### Startup timing
 
-Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In seven Pages trials per layout on release `99e5e4b`, the median click took 308 ms on desktop and 305 ms at 390 px. The slowest clicks took 1,087 and 844 ms respectively. The first desktop navigation exceeded one second. The six later desktop clicks took 296 to 315 ms. These timings come from one laptop and connection.
+Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. The final benchmark ran seven Pages trials and seven loopback trials per layout and mode on one laptop. Every trial loaded runtime `f425a07919581a22` from release `2932d9d`. Pages missed the one-second target.
+
+| Layout | Mode | Pages FCP median / worst | Pages ready median / worst | Pages click median / worst | Pages <=1 s | Local click median / worst |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1440 × 900 | fresh process | 952 / 1096 ms | 1044.4 / 1080.5 ms | 1075.7 / 1109.5 ms | 0/7 | 107.3 / 130.5 ms |
+| 390 × 844 | fresh process | 820 / 1064 ms | 1036.6 / 1098.7 ms | 1068.7 / 1116.9 ms | 0/7 | 105.1 / 111.4 ms |
+| 1440 × 900 | shared process | 280 / 1008 ms | 290.9 / 1043.9 ms | 316.1 / 1070.5 ms | 6/7 | 71.0 / 86.1 ms |
+| 390 × 844 | shared process | 256 / 1032 ms | 286.3 / 1042.4 ms | 316.8 / 1090.3 ms | 6/7 | 73.8 / 77.6 ms |
+
+All 28 local loopback clicks were at or under 130.5 ms.
 
 Add `--fresh-process-per-sample` to give every trial its own Chrome process and temporary profile. The report includes connect, TLS, and HTML time to first byte when the browser exposes those timings. The run checks that each owned process exits and removes its profile. Chrome starts fresh for each trial while the operating system's DNS cache remains available.
 
@@ -112,11 +121,11 @@ Add `--fresh-process-per-sample` to give every trial its own Chrome process and 
 
 Run `npm run build`, then run `node scripts/guest-benchmark.mjs --build dist --fixture wide --duration 12000 --out .night/guest-benchmark/wide.json` with Chrome installed. The benchmark loads the built game and measures its normal Park animation loop with 5,000 synthetic visitors on a connected 158-tile path network. The report records movement, render counts, frame timings, and hashes of the served files.
 
-On an Apple M3 Pro with headless Chrome 158, the 12-second run on release `99e5e4b` processed and counted all 5,000 synthetic visitors in the map renderer in each of 720 frames at 60.01 fps. P95 draw time was 0.90 ms, with zero dropped frames or long tasks. Normal park days simulate up to 450 visitors.
+On an Apple M3 Pro with headless Chrome 158, the 12-second run on release `2932d9d` processed and counted all 5,000 synthetic visitors in each of 720 frames at 60.01 fps. P95 draw time was 1.30 ms, with zero dropped frames, long tasks, or browser errors. Normal park days simulate up to 450 visitors. See the local report `.night/guest-benchmark-final.json`.
 
 ## Overnight AI build
 
-This repository is being built in an overnight, free-model AI workflow (main agent orchestrates small verified tasks; no paid model use). Progress, evidence, and model notes are recorded in [NIGHTLY.md](NIGHTLY.md).
+Gravity Park was built overnight with small, verified tasks delegated to free AI model routes. The [night report](NIGHTLY.md) records release checks, measurements, and model quota limits.
 
 ## License
 
