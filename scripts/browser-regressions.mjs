@@ -1429,6 +1429,24 @@ async function main() {
       staleOk
     );
 
+    // Simulate a cached page shell from before the optional sample readout.
+    await resetApp(urlArg);
+    const removedReadout = await evFn(() => {
+      const readout = document.getElementById('sample-readout');
+      if (!readout) return false;
+      readout.remove();
+      return true;
+    });
+    const legacyShellTest = await clickSelector('[data-action="test"]');
+    const legacyShellRide = await snap();
+    record(
+      'ride testing still works with a cached shell without the sample readout',
+      'a trusted Test still completes, draws the force chart and reports completion with the optional readout absent',
+      `removed=${removedReadout} clicked=${legacyShellTest.ok} samples=${legacyShellRide.rideSamples} status="${legacyShellRide.statusText}"`,
+      removedReadout && legacyShellTest.ok && legacyShellRide.rideSamples === 885 &&
+        legacyShellRide.rideStatus === 'complete' && /test ride: complete/i.test(legacyShellRide.statusText)
+    );
+
     // --- explicit left/right turn variants in the builder ---
     // Runs on a clean page and restores a clean page afterwards so the legacy
     // starter-track checks below keep their original coverage.
