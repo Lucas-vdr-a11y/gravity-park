@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, isFacilityConnected, normalizePark, estimateGridFee, SCENARIOS, rideIsSafe } from './park.js';
+import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, isFacilityConnected, normalizePark, estimateGridFee, SCENARIOS, rideIsSafe, settleTrackDelta } from './park.js';
 import { createCrowd, updateCrowdAmenities } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -235,19 +235,6 @@ function historyDelta(index) {
   return entry && !Array.isArray(entry) && Number.isFinite(entry.delta) ? entry.delta : 0;
 }
 
-function canCoverDelta(delta) {
-  return delta <= 0 || state.park.cash + MONEY_EPSILON >= delta;
-}
-
-function applyConstructionDelta(delta) {
-  if (!canCoverDelta(delta)) return false;
-  state.park = {
-    ...state.park,
-    cash: roundMoney(state.park.cash - delta),
-  };
-  return true;
-}
-
 function closeParkForEdit() {
   if (state.park.open) {
     state.park = {
@@ -283,16 +270,17 @@ function commitTrackEdit(nextTrack, action, paidMessage = `${action}.`) {
   const adoptingShared = state.sharedImport;
   const baselineTrack = adoptingShared ? (state.paidTrack || state.track) : state.track;
   const delta = trackCost(next) - trackCost(baselineTrack);
-  if (!canCoverDelta(delta)) {
+  const settled = settleTrackDelta(state.park, delta);
+  if (!settled) {
     status(`Not enough cash for this change. Need ${formatMoney(delta)}.`);
     return false;
   }
 
   if (adoptingShared) resetHistory(baselineTrack);
 
+  state.park = settled;
   closeParkForEdit();
   invalidateRide();
-  if (!applyConstructionDelta(delta)) return false;
 
   state.track = next;
   primeGeometry(state.track, checked.samples);
@@ -393,14 +381,15 @@ function moveHistory(direction) {
   if (!target || !validateTrack(target)) return;
 
   const delta = direction < 0 ? -historyDelta(state.historyIndex) : historyDelta(targetIndex);
-  if (!canCoverDelta(delta)) {
+  const settled = settleTrackDelta(state.park, delta);
+  if (!settled) {
     status(`Not enough cash to ${direction < 0 ? 'undo' : 'redo'} this construction cost.`);
     return;
   }
 
+  state.park = settled;
   closeParkForEdit();
   invalidateRide();
-  if (!applyConstructionDelta(delta)) return;
   state.historyIndex = targetIndex;
   state.track = cloneTrack(target);
   state.selectedPartIndex = null;
@@ -648,11 +637,11 @@ function operateRide() {
 
   if (state.sharedImport) {
     const delta = trackCost(state.track) - trackCost(state.paidTrack || state.track);
-    if (!canCoverDelta(delta)) {
+    const candidatePark = settleTrackDelta(state.park, delta);
+    if (!candidatePark) {
       status(`Not enough cash to keep this shared design. Need ${formatMoney(delta)}.`);
       return;
     }
-    const candidatePark = { ...state.park, cash: roundMoney(state.park.cash - delta) };
     const result = operate(candidatePark, summary);
     if (!result || !result.open) {
       if (result?.message) status(result.message);
