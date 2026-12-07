@@ -1423,7 +1423,7 @@ function decodeSharedTrack(encoded) {
 function applyUrlImport() {
   const params = new URLSearchParams(window.location.search);
   const encoded = params.get('track');
-  if (!encoded) return false;
+  if (encoded === null) return false;
   const shared = decodeSharedTrack(encoded);
   if (!shared) {
     state.sharedImport = false;
