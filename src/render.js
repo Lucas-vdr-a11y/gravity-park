@@ -693,6 +693,40 @@ export function createRenderer(canvas) {
     }
   }
 
+  function drawConflictMarker(view, dpr) {
+    const conflict = view?.conflict;
+    const a = conflict?.pointA;
+    const b = conflict?.pointB;
+    if (!a || !b) return;
+    // Midpoint of the actual 3-D closest rail points (computed once per test/recovery).
+    const x = (a.x + b.x) / 2;
+    const y = (a.y + b.y) / 2;
+    const z = (a.z + b.z) / 2;
+    const p = project(x, z, y);
+    const r = Math.max(7, Math.round(6 * dpr));
+    renderCtx.save();
+    // Diamond marker with paper halo for contrast over track/ground.
+    renderCtx.translate(p.x, p.y);
+    renderCtx.rotate(Math.PI / 4);
+    renderCtx.fillStyle = '#b2492b';
+    renderCtx.fillRect(-r, -r, r * 2, r * 2);
+    renderCtx.strokeStyle = '#f4f0e4';
+    renderCtx.lineWidth = Math.max(2, 1.8 * dpr);
+    renderCtx.strokeRect(-r, -r, r * 2, r * 2);
+    // Inner cross for a clear "conflict here" shape.
+    renderCtx.rotate(-Math.PI / 4);
+    renderCtx.strokeStyle = '#f4f0e4';
+    renderCtx.lineWidth = Math.max(1.5, 1.5 * dpr);
+    const arm = r * 0.55;
+    renderCtx.beginPath();
+    renderCtx.moveTo(-arm, 0);
+    renderCtx.lineTo(arm, 0);
+    renderCtx.moveTo(0, -arm);
+    renderCtx.lineTo(0, arm);
+    renderCtx.stroke();
+    renderCtx.restore();
+  }
+
   function drawPlacementCursor(view, dpr) {
     const p = view?.placement;
     if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return;
@@ -915,6 +949,7 @@ export function createRenderer(canvas) {
     const crowdStats = drawCrowd(crowd, width, height, dpr);
     drawRide(view || {}, samples, dpr);
     drawCrowdPresenceMarks(dpr);
+    drawConflictMarker(view || {}, dpr);
     drawPlacementCursor(view || {}, dpr);
     // Report agents actually contributed to visible bins (not the full population).
     const renderedAgents = crowdStats.renderedAgents | 0;

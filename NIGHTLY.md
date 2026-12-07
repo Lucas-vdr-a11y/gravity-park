@@ -210,3 +210,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 35 `7d12848` is uitgerold. In de eerder gebruikte browsertab kwam de HTML vers binnen terwijl Chrome JavaScript uit de cache gebruikte. De nieuwe uitlezing bleef leeg. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47722246445).
 - De omgekeerde combinatie is lokaal getest met de vorige HTML en de nieuwere JavaScript-bestanden. Vóór de fix gaf die combinatie fouten bij laden en testen. Met de uitlezing optioneel voltooit dezelfde echte klik de standaardrit met 885 meetpunten en verschijnt de bevestiging zonder browserfouten. Ook de permanente gedragstest is rood en daarna groen gedraaid.
 - De huidige pagina toont de uitlezing bij 320 px binnen het scherm. De compatibiliteitsfix laat die weergave intact. De releaseverpakking met één versiepad per bouw wordt apart geverifieerd.
+
+## Railconflict op de kaart · 7 december 2026, 01:33 CET
+
+- Merge 36 `81c68d0` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47722981965).
+- De ruit op de kaart markeert waar de twee gemeten railsegmenten het dichtst bij elkaar komen. De kruisingsbaan geeft 925 meetpunten, een voltooide testrit en een railafstand van 0,000 m bij onderdelen #3, #4, #9 en #10. De baan blijft gesloten. [Desktop](docs/screenshots/rail-conflict-map.png) · [Kaart en grafiek op telefoon](docs/screenshots/mobile-rail-conflict-map.png).
+- De browserproef vond op de vorige versie geen ruit. Op de nieuwe bouw slaagden de vier gerichte controles. De veilige controlebaan opent zonder markering. 185 Node-tests, 288.682 bytes.

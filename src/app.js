@@ -454,6 +454,7 @@ function auditTrackSamples(samples) {
     parts,
     reason: `${detail} Adjust nearby pieces before opening.`,
     detail,
+    closest: audit.closest,
   };
 }
 
@@ -1266,9 +1267,10 @@ function renderScene(force) {
   const samples = getGeometrySamples();
   const placing = placementActive();
   const tile = cursorTile();
+  const designKey = trackKey();
   const tileState = placing ? (state.facilityType === 'demolish' ? demolishTileState(tile.x, tile.z) : tileStatusAt(tile.x, tile.z)) : '';
   const key = [
-    trackKey(),
+    designKey,
     state.rideVersion,
     state.progress ?? 'none',
     state.mode,
@@ -1288,6 +1290,7 @@ function renderScene(force) {
     crowd: state.crowd,
     stepCrowd: crowdMotionAllowed(),
     placement: placing ? { x: tile.x, z: tile.z, occupied: placementCursorOccupied(tile.x, tile.z) } : null,
+    conflict: state.testedTrackKey === designKey ? state.clearanceAudit?.closest : null,
   });
 }
 
