@@ -1692,6 +1692,70 @@ async function main() {
       `status="${adoptedOpen.statusText}"`
     );
 
+    // Paid open day with measurable wear, then test a safe unpaid design.
+    await resetApp(urlArg);
+    await setViewport(1366, 900);
+    await clickSelector('[data-action="test"]');
+    await clickSelector('[data-action="open"]');
+    await clickSelector('[data-action="next-day"]');
+    const previewParkState = () => evFn(() => {
+      const { park, sharedImport, facilityType } = window.__gravityPark;
+      return { park: JSON.stringify(park), cash: park.cash, wear: park.wear, price: park.price,
+        sharedImport, facilityType, slider: document.querySelector('#price').value,
+        save: localStorage.getItem('gravity-park.save'), status: document.querySelector('#status').textContent };
+    });
+    const beforeSharedOperations = await previewParkState();
+    await navigate(openSharedUrl.toString());
+    await clickSelector('[data-action="test"]');
+    const beforePreviewMaintain = await previewParkState();
+    const maintainAttempt = await clickSelector('[data-action="maintain"]');
+    const afterPreviewMaintain = await previewParkState();
+    const samePark = (before, after) => before.save !== null && before.save === after.save && before.park === after.park && after.sharedImport;
+    record(
+      'maintenance cannot mutate an unpaid shared preview with a paid open save',
+      'Maintain leaves the whole preview park and raw paid save unchanged while asking the player to adopt the design',
+      `cash ${beforePreviewMaintain.cash}->${afterPreviewMaintain.cash}, wear ${beforePreviewMaintain.wear}->${afterPreviewMaintain.wear}, status="${afterPreviewMaintain.status}"`,
+      maintainAttempt.ok && beforePreviewMaintain.wear > 0 && beforeSharedOperations.save === beforePreviewMaintain.save &&
+        samePark(beforePreviewMaintain, afterPreviewMaintain) && /adopt.*maintain/i.test(afterPreviewMaintain.status)
+    );
+    await evFn(() => document.querySelector('#price').focus());
+    await pressKey('End', 'End', 35);
+    const afterPreviewPrice = await previewParkState();
+    record(
+      'the unpaid preview rejects ticket price changes and restores the range control',
+      'a real End key leaves the park, paid save and slider value at the paid ticket price',
+      `price ${afterPreviewMaintain.price}->${afterPreviewPrice.price}, slider=${afterPreviewPrice.slider}, status="${afterPreviewPrice.status}"`,
+      afterPreviewMaintain.price < 100 && samePark(afterPreviewMaintain, afterPreviewPrice) &&
+        Number(afterPreviewPrice.slider) === afterPreviewMaintain.price && /adopt.*ticket price/i.test(afterPreviewPrice.status)
+    );
+    const pathAttempt = await clickSelector('[data-facility="path"]');
+    const afterPreviewTool = await previewParkState();
+    if (afterPreviewTool.facilityType === 'path') {
+      for (let i = 0; i < 3; i++) await pressKey('ArrowRight', 'ArrowRight', 39);
+      await pressEnter();
+    }
+    const afterPreviewFacility = await previewParkState();
+    record(
+      'the unpaid preview rejects the facility tool and preserves the paid save',
+      'selecting Path cannot start placement or alter facilities, cash, ledger or saved park',
+      `tool=${afterPreviewTool.facilityType}, cash ${afterPreviewPrice.cash}->${afterPreviewFacility.cash}, status="${afterPreviewTool.status}"`,
+      pathAttempt.ok && !afterPreviewTool.facilityType && samePark(afterPreviewPrice, afterPreviewFacility) &&
+        /adopt.*facilit/i.test(afterPreviewTool.status)
+    );
+
+    await clickSelector('[data-action="open"]');
+    const afterOperationsAdoption = await previewParkState();
+    await clickSelector('[data-action="maintain"]');
+    const afterPaidMaintain = await previewParkState();
+    record(
+      'maintenance charges and persists again after adopting the shared design',
+      'Open adopts the valid preview, then Maintain lowers wear and cash and persists the new paid save',
+      `preview=${afterOperationsAdoption.sharedImport}, cash ${afterOperationsAdoption.cash}->${afterPaidMaintain.cash}, wear ${afterOperationsAdoption.wear}->${afterPaidMaintain.wear}`,
+      !afterOperationsAdoption.sharedImport && !afterPaidMaintain.sharedImport &&
+        afterPaidMaintain.wear < afterOperationsAdoption.wear && afterPaidMaintain.cash < afterOperationsAdoption.cash &&
+        afterPaidMaintain.save !== afterOperationsAdoption.save && /maintenance completed/i.test(afterPaidMaintain.status)
+    );
+
     // --- rail clearance: safe vs conflicting real catalog route ---
     await resetApp(urlArg);
     const safeRouteIds = ['station', 'lift', 'drop', 'curve-left', 'hill', 'curve-left', 'straight', 'straight', 'curve-left', 'hill', 'curve-left', 'station'];
