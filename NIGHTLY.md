@@ -287,6 +287,8 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - De rechter- en bovenpijl kiezen het volgende meetpunt. De linker- en onderpijl kiezen het vorige. De zichtbare afstand en beide getekende G-waarden staan ook in de waarde van de schuifregelaar. Bij afspelen past die waarde pas weer aan bij pauze of einde. [Desktop](docs/screenshots/force-chart-slider.png) · [Telefoon](docs/screenshots/mobile-force-chart-slider.png).
 - Zeven echte browsercontroles slagen. Chromium rapporteert de rol, het bereik en de numerieke positie via de toegankelijkheidsboom. De test vergelijkt de geschreven waarde met de zichtbare tekst. Uitgesproken schermlezertekst is niet beluisterd. Alle 212 Node-tests zijn groen.
 
+- Merge 48 `625c83a` staat live. Op de openbare site schoof de bovenpijl de meting op 390 px van index 141 naar 142. Zowel de zichtbare meting als de schuifwaarde tonen 71,0 m, +2,03 G verticaal en +0,00 G lateraal. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47731437139).
+
 ## Bezoekersanimatie pauzeert buiten beeld · 7 december 2026, 02:50 CET
 
 - In de browser op 390 px blijven de posities stil zodra de kaart buiten beeld is. Na terugscrollen loopt dezelfde groep verder. Alle 75 bezoekers, dag 2, €3.303,53 en de geopende toestand blijven behouden. De oude versie bleef bij afwezig beeld stappen uitvoeren.
