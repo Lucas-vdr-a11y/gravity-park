@@ -30,6 +30,8 @@
  *   session. A group that throws (for example a CDP timeout) is receipted as
  *   incomplete, the run continues, and the exit status stays non-zero.
  * - --group <name>: one group only (implies --groups).
+ * - --url <url>: the app under test. A non-loopback URL is probed as given
+ *   (full path, HTTPS included) and is never replaced by a local dev server.
  * - --reference-pack: the ten reference captures, unchanged.
  * - --static-dir <dir>: serve a built dist instead of starting the dev server.
  *
@@ -46,6 +48,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -102,27 +105,44 @@ function findChrome() {
   throw new Error('Chrome not found');
 }
 
-function httpGet(url) {
+function httpGet(url, timeoutMs = 0) {
   return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
-      let d = '';
-      res.on('data', (c) => (d += c));
-      res.on('end', () => resolve({ status: res.statusCode, body: d }));
+    const target = new URL(url);
+    const transport = target.protocol === 'https:' ? https : target.protocol === 'http:' ? http : null;
+    if (!transport) {
+      reject(new Error(`unsupported URL protocol for ${url}: ${target.protocol}`));
+      return;
+    }
+    const options = timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {};
+    transport.get(target, options, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+      res.on('error', reject);
     }).on('error', reject);
   });
 }
 
 async function waitForServer(url, timeoutMs = 30000) {
-  const origin = new URL(url).origin;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const r = await httpGet(origin);
-      if (r.status < 500) return true;
+      // Probe the full application URL (path and query included) over the
+      // transport its scheme names, with each attempt bounded by the budget.
+      const r = await httpGet(url, Math.max(1, deadline - Date.now()));
+      if (r.status >= 200 && r.status < 400) return true;
     } catch {}
+    if (Date.now() >= deadline) break;
     await sleep(400);
   }
   return false;
+}
+
+function isLoopbackUrl(url) {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' ||
+    host === '0.0.0.0' || (net.isIPv4(host) && host.startsWith('127.'));
 }
 
 async function getFreePort() {
@@ -356,7 +376,13 @@ async function main() {
     urlArg = `${served.url}/`;
     log('serving static dir', STATIC_DIR, 'at', urlArg);
   } else if (!RELEASE_CACHE) {
-    if (!(await waitForServer(urlArg, 2000))) {
+    const loopback = isLoopbackUrl(urlArg);
+    const probeMs = loopback ? 2000 : 5000;
+    if (!(await waitForServer(urlArg, probeMs))) {
+      if (!loopback) {
+        console.error(`[browser-regressions] target not reachable at ${urlArg}; not starting a local dev server for a non-loopback URL`);
+        process.exit(1);
+      }
       log('starting dev server on', new URL(urlArg).port || '5173');
       const port = new URL(urlArg).port || '5173';
       devProc = spawn('npm', ['run', 'dev', '--', '--port', String(port)], { cwd: ROOT, stdio: 'ignore', detached: false });
