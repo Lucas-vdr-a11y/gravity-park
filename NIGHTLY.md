@@ -268,3 +268,14 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 44 `435bbc2` met de historische modulelijst staat live. Via de openbare site houdt Enter op 390 px de focus op het gekozen baanonderdeel in de gedeelde preview. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47729406667).
 - De bestaande statusbalk blijft zichtbaar tijdens scrollen. Op 390 en 320 px behouden echte tikken op Demolish de opgeslagen parkgegevens. De snelheidsmelding op 320 px toont 12,11 m/s op twee regels.
 - Een echte scroll naar het pagina-einde liet de Goal-kaart vóór de tweede correctie deels achter de balk. Nu ligt de hele kaart erboven, met 57 px ruimte. Vier gerichte browsercontroles en 209 Node-tests zijn groen. De actieve bouw bevat 292.186 bytes. [Demolish op telefoon](docs/screenshots/mobile-park-action-status.png) · [Openingsmelding en Goal op 320 px](docs/screenshots/mobile-terminal-action-status.png).
+
+## Vier parkdoelen in één opgeslagen park · 7 december 2026, 02:45 CET
+
+- Merge 45 `32ea412` met mobiele parkfeedback en merge 46 `e492839` met de walkthrough staan live. [Mobiele feedback](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47729963168) · [Walkthrough](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47730674301).
+- De browser bouwt de baan en plaatst voorzieningen via de gewone bediening. Op dag 6, na €143,80 onderhoud, ontvangt het park 235 bezoekers. Na herladen zijn alle vier doelen voltooid en staat er €11.429,06 in kas. De opslagbytes blijven gelijk. Vijf browsercontroles en 209 Node-tests zijn groen. [Zo speel je de vier doelen](README.md#complete-all-four-park-goals) · [Desktop](docs/screenshots/all-park-milestones.png) · [Telefoon](docs/screenshots/mobile-all-park-milestones.png).
+- De openbare site toont op 390 px de Demolish-melding in de vaste balk. De bestaande opslag bleef op dag 3 met €3.896,59.
+
+## Gelijktijdig starten met JavaScript laden · 7 december 2026, 02:45 CET
+
+- De gebouwde HTML start de negen JavaScript-verzoeken direct. De modulelijst volgt dezelfde versie als de stylesheet en het startscript. De actieve bouw telt 292.874 bytes. Alle 212 Node-tests en 13 warme-cachecontroles zijn groen.
+- In zeven gepaarde lokale proeven met 80 ms nagebootste vertraging per verzoek daalde de mediane tijd tot de echte testklik van 422,9 naar 307,4 ms. Beide varianten gebruikten tien deelverzoeken. De openbare meting volgt nadat GitHub Pages deze build aanbiedt.
