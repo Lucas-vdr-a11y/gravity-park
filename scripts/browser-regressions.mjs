@@ -2480,6 +2480,70 @@ async function main() {
       `status="${sUndoAdopt.statusText}"`
     );
 
+    const expectedShareUrl = new URL(urlArg);
+    expectedShareUrl.searchParams.set('track', encodeTrack(sUndoAdopt.track));
+    const focusShare = () => evFn(() => document.querySelector('[data-action="share"]').focus());
+    const readShare = () => evFn(() => ({
+      action: document.activeElement?.dataset?.action ?? null,
+      clipboardCalls: window.__shareClipboardProbe.calls,
+      status: document.getElementById('status').textContent.trim(),
+      shareLink: window.__gravityPark.lastShareLink,
+      save: localStorage.getItem('gravity-park.save'),
+    }));
+    await evFn(() => {
+      const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      const probe = {
+        calls: 0,
+        defer: false,
+        restore() {
+          if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor);
+          else delete navigator.clipboard;
+          delete window.__shareClipboardProbe;
+        },
+      };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText() {
+            probe.calls++;
+            const error = new DOMException('Fixture denies clipboard write', 'NotAllowedError');
+            if (!probe.defer) return Promise.reject(error);
+            return new Promise((_, reject) => { probe.reject = () => reject(error); });
+          },
+        },
+      });
+      window.__shareClipboardProbe = probe;
+    });
+    try {
+      await focusShare();
+      const beforeShareKey = await readShare();
+      await pressEnter();
+      const afterShareKey = await readShare();
+
+      await evFn(() => { window.__shareClipboardProbe.defer = true; });
+      await focusShare();
+      await pressEnter();
+      await pressKey('Tab', 'Tab', 9);
+      const beforeDeferredRejection = await readShare();
+      await evFn(() => window.__shareClipboardProbe.reject());
+      const afterDeferredRejection = await readShare();
+
+      const expectedShareLink = expectedShareUrl.toString();
+      const matches = (sample, expectedAction, calls) =>
+        sample.action === expectedAction && sample.clipboardCalls === calls &&
+        sample.shareLink === expectedShareLink && sample.save === beforeShareKey.save &&
+        (/^Share link copied\./.test(sample.status) || sample.status === `Copy this share link: ${expectedShareLink}`);
+      record(
+        'keyboard Share preserves focus and paid save when the clipboard fallback runs',
+        'a trusted Enter with a denied clipboard keeps focus on Share, or on Help if Tab moved there before rejection',
+        `focus=${beforeShareKey.action}→${afterShareKey.action}; delayed=${beforeDeferredRejection.action}→${afterDeferredRejection.action}; attempts=${afterDeferredRejection.clipboardCalls}; saveSame=${beforeShareKey.save === afterDeferredRejection.save}; link=${afterDeferredRejection.shareLink}`,
+        beforeShareKey.action === 'share' && typeof beforeShareKey.save === 'string' &&
+          matches(afterShareKey, 'share', 1) && beforeDeferredRejection.action === 'help' &&
+          matches(afterDeferredRejection, 'help', 2)
+      );
+    } finally {
+      await evFn(() => window.__shareClipboardProbe.restore());
+    }
   }
 
   async function groupOverpriced() {
