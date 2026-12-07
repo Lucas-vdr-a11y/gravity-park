@@ -244,3 +244,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - De Chrome-proef wisselt twee builds op hetzelfde adres zonder de cache te wissen. Alleen een wijziging in een afhankelijkheid volstaat om alle actieve URL’s te vernieuwen. De proef laadt ook de vorige versie en de oudere ongenummerde HTML uit het nieuwe pakket. 13 browsercontroles en 206 Node-tests geslaagd.
 - De actieve build bevat 291.300 bytes. De eerste overgang bevat 556.043 bytes inclusief de vorige ongenummerde bestanden, gecontroleerd met een lokale Git-kloon op diepte 32. De hele uitrol past binnen 1.000.000 bytes en het pakket weigert ontbrekende historie, ongeldige koppelingen of beschadigde bestanden.
 - Tien nieuwe referentiebeelden komen van build `f18345c4c22b905c`, met nul browserfouten. [Bouwen](docs/screenshots/build.png) · [Testrit](docs/screenshots/test.png) · [Parkdag](docs/screenshots/park.png) · [Telefoongrafiek](docs/screenshots/mobile-test-plot.png).
+
+## Herstartbare browsertests · 7 december 2026, 02:21 CET
+
+- Merge 41 `2e1c0b0` staat live. Een warme Chrome-tab laadde alle tien onderdelen van runtime `f18345c4c22b905c`. De vorige ongenummerde module bleef beschikbaar. Op 390 px slaagden een echte testrit en terugkeer naar het opgeslagen park. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47727653054).
+- De huidige browserproef verdeelt 109 unieke controles over 22 afzonderlijke Chrome-sessies. Alle groepen zijn groen. De uitslag bevat de runtimeversie en HTML-hash. Een afgebroken sessie zet de eindstatus op rood. De nieuwe gedwongen debuggerfout laat zien dat het eigen Chrome-proces wordt opgeruimd. Alle 207 Node-tests zijn groen.
+- De productieproef verwerkte 5.000 synthetische bezoekers over 720 normale animatieframes bij 60,01 fps en 0,70 ms p95 tekentijd. De zeven openbare startproeven hadden een echte testklik na mediaan 433,6 ms en maximaal 1.052,4 ms. Alle ritten leverden 885 meetpunten.
