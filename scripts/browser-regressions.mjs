@@ -2603,6 +2603,8 @@ async function main() {
     const overpricedUrl = new URL(urlArg);
     overpricedUrl.searchParams.set('track', overpricedEnc);
     const beforeOver = await snap();
+    const rawSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    const rawBeforeOver = await rawSave();
     const cashBeforeOver = beforeOver.cash;
     const trackBeforeOver = beforeOver.track.join();
     await navigate(overpricedUrl.toString());
@@ -2621,6 +2623,14 @@ async function main() {
     const overAdoptBlockedOk = sOverOpen.sharedImport === true &&
       sOverOpen.cash === cashBeforeOver && sOverOpen.track.join() === overpricedIds.join() &&
       JSON.stringify(sOverOpen.ledger) === JSON.stringify(beforeOver.ledger);
+    const finalStation = overpricedIds.length - 1;
+    const editAttempt = await clickSelector(`#timeline [data-action="remove"][data-index="${finalStation}"]`);
+    const sOverEdit = await snap();
+    const saveUntouched = await rawSave() === rawBeforeOver;
+    const overEditBlockedOk = editAttempt.ok && sOverEdit.sharedImport &&
+      sOverEdit.track.join() === overpricedIds.join() && sOverEdit.cash === cashBeforeOver &&
+      sOverEdit.statusText.includes('Not enough cash') &&
+      JSON.stringify(sOverEdit.ledger) === JSON.stringify(beforeOver.ledger) && saveUntouched;
     await evaluate(`(() => { location.reload(); return true; })()`);
     await sleep(1800);
     const sOverReload = await snap();
@@ -2628,10 +2638,10 @@ async function main() {
       JSON.stringify(sOverReload.ledger) === JSON.stringify(beforeOver.ledger);
     record(
       'overpriced shared track stays preview-only',
-      'an overpriced shared track can be previewed and tested for free, but keeping/opening it is blocked without charging or mutating cash or ledger, and reload restores the paid track and ledger',
-      `preview=${sOver.sharedImport} test=${sOverTest.rideStatus} openCash=${sOverOpen.cash} (before ${cashBeforeOver}) openLedger=${JSON.stringify(sOverOpen.ledger)} reloadTrack=${JSON.stringify(sOverReload.track)} reloadLedger=${JSON.stringify(sOverReload.ledger)}`,
-      overPreviewOk && overTestOk && overAdoptBlockedOk && overReloadOk,
-      `status="${sOverOpen.statusText}"`
+      'an overpriced shared track can be previewed and tested for free. Opening or an unaffordable edit leaves the paid cash, ledger and exact save intact, and reload restores the paid track',
+      `preview=${sOver.sharedImport} test=${sOverTest.rideStatus} cash=${cashBeforeOver}→${sOverOpen.cash}→${sOverEdit.cash} other=${beforeOver.ledger.other}→${sOverEdit.ledger.other} rawSaveSame=${saveUntouched} reloadTrack=${JSON.stringify(sOverReload.track)}`,
+      overPreviewOk && overTestOk && overAdoptBlockedOk && overEditBlockedOk && overReloadOk,
+      `openStatus="${sOverOpen.statusText}" editStatus="${sOverEdit.statusText}"`
     );
 
   }
