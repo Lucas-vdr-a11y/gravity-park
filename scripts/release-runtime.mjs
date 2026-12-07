@@ -44,18 +44,19 @@ export function isRuntimeVersionName(name) {
   return DIGEST_DIR_RE.test(name);
 }
 
-export function runtimeModulePaths() {
-  return runtimeAssetPaths().filter((rel) => rel.endsWith('.js'));
+function runtimeModulePaths(assetPaths = runtimeAssetPaths()) {
+  return assetPaths.filter((rel) => rel.endsWith('.js'));
+}
+
+function isRuntimeModulePath(rel) {
+  const segments = rel.split('/');
+  return segments.length >= 2 && segments[0] === 'src' && rel.endsWith('.js') &&
+    segments.every((segment) => segment && !segment.startsWith('.') && !/[\\\u0000-\u001f\u007f]/.test(segment));
 }
 
 function modulePreloadHref(digest, rel) {
-  return `./${RUNTIME_DIR}/${digest}/${rel}`;
-}
-
-function renderModulePreloads(digest) {
-  return runtimeModulePaths()
-    .map((rel) => `  <link rel="modulepreload" href="${modulePreloadHref(digest, rel)}">`)
-    .join('\n');
+  const urlPath = rel.split('/').map(encodeURIComponent).join('/');
+  return `./${RUNTIME_DIR}/${digest}/${urlPath}`;
 }
 
 export function sha256(data) {
@@ -101,7 +102,7 @@ export function computeRuntimeDigest(sourceRoot) {
   return { digest: digestForBuffers(buffers), leaves };
 }
 
-/** Rewrite exactly the stylesheet and ES entry references in the root index. */
+/** Generate the active index with the versioned stylesheet, modules, and entry. */
 export function renderIndex(sourceIndex, digest, modulePaths = runtimeModulePaths()) {
   if (!DIGEST_DIR_RE.test(String(digest))) throw new Error(`invalid runtime digest: ${digest}`);
   const text = Buffer.isBuffer(sourceIndex) ? sourceIndex.toString('utf8') : String(sourceIndex);
@@ -113,12 +114,11 @@ export function renderIndex(sourceIndex, digest, modulePaths = runtimeModulePath
       throw new Error(`index.html must reference the ${label} exactly once via ${needle} (found ${count})`);
     }
   }
-  const modules = [...modulePaths];
-  for (const rel of modules) {
-    if (rel !== 'style.css' && !/^src\/[^/]+\.js$/.test(rel)) throw new Error(`unexpected runtime module path ${rel}`);
-  }
-  const modulePreloads = modules
-    .map((rel) => `  <link rel="modulepreload" href="${modulePreloadHref(digest, rel)}">`)
+  const modulePreloads = modulePaths
+    .map((rel) => {
+      if (!isRuntimeModulePath(rel)) throw new Error(`unexpected runtime module path ${rel}`);
+      return `  <link rel="modulepreload" href="${modulePreloadHref(digest, rel)}">`;
+    })
     .join('\n');
   const versionedStyleRef = `href="./${RUNTIME_DIR}/${digest}/style.css"`;
   const versionedEntry = `src="./${RUNTIME_DIR}/${digest}/src/app.js"`;
@@ -132,12 +132,16 @@ export function renderIndex(sourceIndex, digest, modulePaths = runtimeModulePath
 }
 
 /** Parse and validate versioned references in a built root index. */
-export function readIndexReferences(indexText) {
+export function readIndexReferences(indexText, modulePaths = runtimeModulePaths()) {
   const text = String(indexText);
   const style = [...text.matchAll(/href="(\.\/runtime\/([0-9a-f]{16,64})\/style\.css)"/g)];
   const entry = [...text.matchAll(/src="(\.\/runtime\/([0-9a-f]{16,64})\/src\/app\.js)"/g)];
   const preloads = [...text.matchAll(/<link\s+rel="modulepreload"\s+href="(\.\/runtime\/([0-9a-f]{16,64})\/(src\/[^"]+\.js))"\s*>/g)];
   const mentions = [...text.matchAll(/\.\/runtime\//g)];
+  const declaredPreloads = [...text.matchAll(/<link\b[^>]*\brel\s*=\s*(?:"modulepreload"|'modulepreload'|modulepreload(?=[\s/>]))[^>]*>/gi)];
+  if (declaredPreloads.length !== preloads.length) {
+    throw new Error('root index links a modulepreload outside the active runtime format');
+  }
 
   if (style.length !== 1) throw new Error(`root index must reference exactly one runtime stylesheet (found ${style.length})`);
   if (entry.length !== 1) throw new Error(`root index must reference exactly one runtime ES entry (found ${entry.length})`);
@@ -146,8 +150,7 @@ export function readIndexReferences(indexText) {
   }
 
   const digest = style[0][2];
-  const expectedModules = runtimeModulePaths();
-  const expectedHrefs = expectedModules.map((rel) => modulePreloadHref(digest, rel));
+  const expectedHrefs = modulePaths.map((rel) => modulePreloadHref(digest, rel));
   const preloadHrefs = preloads.map((match) => match[1]);
   const modulePreloads = [];
 
@@ -169,9 +172,7 @@ export function readIndexReferences(indexText) {
       }
       modulePreloads.push(preloadHrefs[i]);
     }
-    const entryPos = text.indexOf(`src="./runtime/${digest}/src/app.js"`);
-    const firstPreload = text.indexOf('<link rel="modulepreload"');
-    if (firstPreload === -1 || firstPreload > entryPos) {
+    if (preloads.some((match) => match.index > entry[0].index)) {
       throw new Error('root index must emit modulepreloads before the entry module script');
     }
   }
@@ -200,10 +201,7 @@ function normalizeRuntimeLeaves(leaves) {
   const normalized = new Map();
   for (const [rel, data] of source) {
     if (rel === 'index.html') throw new Error('runtime leaves must not include index.html');
-    const segments = rel.split('/');
-    const modulePath = segments.length >= 2 && segments[0] === 'src' && rel.endsWith('.js') &&
-      segments.every((segment) => segment && !segment.startsWith('.') && !/[\\\u0000-\u001f\u007f]/.test(segment));
-    if (rel !== 'style.css' && !modulePath) throw new Error(`unexpected runtime leaf ${rel}`);
+    if (rel !== 'style.css' && !isRuntimeModulePath(rel)) throw new Error(`unexpected runtime leaf ${rel}`);
     normalized.set(rel, asBuffer(data, rel));
   }
   if (!normalized.has('style.css')) throw new Error('runtime leaves must include style.css');
@@ -238,7 +236,7 @@ export function verifyRuntimeGraph({ revision = null, versioned, index, leaves, 
   for (const rel of paths) if (!normalized.has(rel)) throw new Error(`missing runtime leaf ${rel}${where}`);
   const digest = digestForBuffers(normalized, paths);
   // The historical source index must be exactly what produces this graph.
-  renderIndex(indexBuffer, digest);
+  renderIndex(indexBuffer, digest, runtimeModulePaths(paths));
   return { revision, kind: 'versioned', digest, index: indexBuffer, leaves: normalized, assetPaths: paths };
 }
 

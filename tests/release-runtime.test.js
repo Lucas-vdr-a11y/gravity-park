@@ -186,6 +186,11 @@ test('release index parser accepts legacy no-preload indexes but rejects malform
   const good = renderIndex(sourceIndex, digest);
   const other = '0'.repeat(digest.length);
   const badCases = [
+    ['unversioned modulepreload', good.replace('</head>', '<link rel="modulepreload" href="./src/physics.js">\n</head>')],
+    ['last preload after entry', (() => {
+      const last = `  <link rel="modulepreload" href="./runtime/${digest}/${jsModules.at(-1)}">\n`;
+      return good.replace(last, '').replace('</body>', last + '</body>');
+    })()],
     ['cross-version preload', good.replace(`href="./runtime/${digest}/${jsModules[1]}"`, `href="./runtime/${other}/${jsModules[1]}"`)],
     ['duplicate preload', good.replace('</head>', `  <link rel="modulepreload" href="./runtime/${digest}/${jsModules[0]}">\n</head>`)],
     ['missing preload', good.replace(/\s*<link rel="modulepreload"[^>]*src\/chart\.js"[^>]*>\n?/, '\n')],
@@ -199,6 +204,17 @@ test('release index parser accepts legacy no-preload indexes but rejects malform
   for (const [name, broken] of badCases) {
     assert.throws(() => readIndexReferences(broken), /runtime|modulepreload|digest|mention/i, name);
   }
+});
+
+
+test('an explicit runtime module list generates readable hints for nested paths', async () => {
+  const { readIndexReferences, renderIndex } = await releaseModule();
+  const src = fs.readFileSync(path.join(PROJECT_ROOT, 'index.html'));
+  const digest = 'a'.repeat(16);
+  const modules = ['src/app.js', 'src/ride/effects.js'];
+  const expected = modules.map((rel) => `./runtime/${digest}/${rel}`);
+  const index = renderIndex(src, digest, modules);
+  assert.deepEqual(readIndexReferences(index, modules).modulePreloads, expected);
 });
 
 
