@@ -366,3 +366,11 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 
 - Een veilig hersteld park meldt dat het open is. Dag, gasten, kas, grootboek, bewaarde baan, geteste meetpunten en de opslagbytes blijven gelijk. Een ongeldige gedeelde link houdt zijn waarschuwing. Een onveilig opgeslagen park krijgt de sluitingsreden. [Desktop](docs/screenshots/restored-open-park.png) · [Telefoon](docs/screenshots/mobile-restored-open-park.png).
 - Op de oude runtime faalde alleen de nieuwe bevestiging. De test met de herstelde melding, gedeelde voorvertoning, terminal- en telefoonfeedback leverde samen 48 geslaagde controles met versiecontrole op.
+- Merge 59 `1e3c3de` staat live. De openbare telefoonweergave op 390 px toont de herstelmelding voor het geopende park op dag 3 met 60 gasten en €3.896,59. Alle 315 meetpunten van die baan zijn terug en de opslaghash is gelijk. Alle 31 openbare spelbestanden komen overeen met het uitrolpakket van 851.168 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47741325510).
+
+## Twee betaalde parken over veertien dagen · 7 december 2026
+
+- De permanente browserproef bouwt twee afzonderlijke banen, test en opent beide met een prijs van €10 en kiest onderhoud zodra slijtage boven 55% komt. Beide parken herstellen hun exacte opslagbytes na herladen. De proef gebruikt de normale knoppen. De uitslagen tellen alle dagbezoeken bij elkaar op en meten de kasgroei vanaf opening.
+- De gematigde baan met een piek van +2,90 G verwerkt 2.022 bezoeken, boekt €21.620,17 exploitatiewinst en geeft €902,81 uit aan onderhoud. Op de laatste dag komen 179 gasten. [Desktop](docs/screenshots/park-balance-moderate-desktop.png) · [Telefoon](docs/screenshots/park-balance-moderate-mobile.png).
+- De baan met een piek van +5,73 G verwerkt 1.386 bezoeken, boekt €14.365,83 exploitatiewinst en geeft €1.046,64 uit aan onderhoud. Op de laatste dag komen 134 gasten. De kas groeit in dit park 33,6% minder tijdens de exploitatie. [Desktop](docs/screenshots/park-balance-high-g-desktop.png) · [Telefoon](docs/screenshots/park-balance-high-g-mobile.png).
+- De regels in Finances bevatten ook de oorspronkelijke bouwkosten van €1.200 en €700. De getoonde cumulatieve winst is daardoor respectievelijk €20.420,17 en €13.665,83. De lokale run met versieverificatie slaagt voor alle negen controles.

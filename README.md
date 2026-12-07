@@ -44,6 +44,17 @@ Start from a fresh park with €2,500.
 
 [Completed park](docs/screenshots/all-park-milestones.png) · [Mobile goals and finances](docs/screenshots/mobile-all-park-milestones.png).
 
+### Compare two parks over 14 days
+
+Both rides opened at €10 per ticket. Each park performed maintenance whenever wear exceeded 55%. Admissions add up each day's gate count. Operating profit is the change in cash after opening. The screenshots show cumulative profit including track construction.
+
+| Ride | Peak vertical G | Admissions | Maintenance | Operating profit |
+| --- | ---: | ---: | ---: | ---: |
+| Moderate | 2.90 G | 2,022 | €902.81 | €21,620.17 |
+| Higher G | 5.73 G | 1,386 | €1,046.64 | €14,365.83 |
+
+Run `node scripts/browser-regressions.mjs --group park-balance --static-dir dist --port 0` after `npm run build` to replay both parks in Chrome. [Moderate desktop](docs/screenshots/park-balance-moderate-desktop.png) · [Moderate phone](docs/screenshots/park-balance-moderate-mobile.png) · [Higher-G desktop](docs/screenshots/park-balance-high-g-desktop.png) · [Higher-G phone](docs/screenshots/park-balance-high-g-mobile.png).
+
 ## Controls
 
 Close How to play with Escape or its close button before using track Undo or Redo. [Help with keyboard focus](docs/screenshots/help-keyboard-focus.png) · [On a phone](docs/screenshots/mobile-help-keyboard-focus.png).
