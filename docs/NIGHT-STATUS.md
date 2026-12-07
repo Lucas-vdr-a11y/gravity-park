@@ -1,10 +1,10 @@
 # Overnight handoff
 
-1. Public `main` has 54 verified first-parent merges through `ca31d3a`. Each has a successful Pages run. The complete deployed artifact is 847,372 bytes. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47736384567).
-2. The latest combined local run completed 143 browser checks in 30 groups and 220 Node tests. All 129 preceding browser checks are represented. The public HTTPS checks for the amenity notice, shared edits, visitor stops and clipboard fallback also passed.
-3. The deterministic physics run processed 4,300 accepted catalog drafts and 14,751,636 samples without a finite-value or energy invariant failure. It recorded 211 complete rides, 2,273 rollbacks and 1,816 stalls. [Four goals in one played park](screenshots/all-park-milestones.png).
-4. The synthetic load ran 5,000 visitors through each of 720 production animation frames at 60.00 fps. Draw p95 was 0.90 ms, with zero dropped frames and long tasks. In seven cache-disabled public navigations per viewport, worst trusted test clicks were 981.4 ms on desktop and 917.7 ms on a 390 px phone viewport.
-5. Freeze large changes at 07:00 CET. Verify the current live release, refresh the ten reference states and complete the evidence by 08:00 CET. At 03:32 CET the worktree-aware loop measured 12.59 GB against the 50 GB limit.
+1. Public `main` has 56 verified first-parent merges through `7046b35`. All 31 deployed files match the 849,777-byte preflight artifact, including two prior runtimes. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47739686010).
+2. The finance release passed 145 browser checks in 30 groups and 220 Node tests. Exact-release public checks passed for the timeline and terminal finance flows. Track construction and refunds now appear in the cumulative ledger. The operating-day invoice remains intact.
+3. The deterministic physics run processed 4,300 accepted catalog drafts and 14,751,636 samples, with 211 complete rides, 2,273 rollbacks, 1,816 stalls and no failed drafts. [Four goals in one played park](screenshots/all-park-milestones.png).
+4. The exact finance build ran 5,000 synthetic visitors through all 720 production animation frames at 60.00 fps. Draw p95 was 0.90 ms, with zero dropped frames and long tasks. The seven-navigation startup measurements after module preloading still stand at worst trusted click times of 981.4 ms desktop and 917.7 ms at 390 px.
+5. Finish the opening-refusal rollout, then run the combined browser suite with runtime verification and document both 14-day parks. Freeze large changes at 07:00 CET and finish the live evidence by 08:00 CET. At 04:00 CET the worktree-aware loop measured 12.82 GB against the 50 GB limit.
 
 All runtime work stays within this directory. Existing provider accounts only. No signup, no paid tokens/credits. DeepSeek excluded from new jobs. GitHub Pages workflow source is enabled.
 
