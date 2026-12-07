@@ -2149,6 +2149,46 @@ async function main() {
 
   }
 
+  async function groupSharedEditReceipt() {
+    const station = ['station'];
+    const openStarter = ['station', 'lift', 'drop', 'hill', 'curve', 'hill', 'curve', 'hill'];
+    const expensive = [...openStarter, 'loop'];
+    const turnVariant = ['station', 'lift', 'drop', 'hill', 'curve-left', 'hill', 'curve-right', 'hill', 'station'];
+    const cases = [
+      { name: 'clearing a shared draft', preview: ['station', 'lift', 'drop', 'hill', 'brake', 'station'],
+        controls: ['[data-action="clear"]'], result: station, amount: '6200.00 € refunded', cash: 8700 },
+      { name: 'adding a station to a shared draft', preview: expensive,
+        controls: ['[data-part="station"]'], result: [...expensive, 'station'], amount: '1500.00 € charged', cash: 1000 },
+      { name: 'removing a station from a shared draft', preview: [...expensive, 'station'],
+        controls: ['#timeline [data-action="remove"][data-index="9"]'], result: expensive, amount: '300.00 € charged', cash: 2200 },
+      { name: 'replacing a shared draft part', preview: turnVariant,
+        controls: ['#timeline [data-select-index="4"]', '[data-part="curve"]'],
+        result: turnVariant.map((id, i) => i === 4 ? 'curve' : id), amount: 'No construction cost difference', cash: 2500 },
+    ];
+    for (const fixture of cases) {
+      await resetApp(urlArg);
+      const baseline = await snap();
+      const url = new URL(urlArg);
+      url.searchParams.set('track', encodeTrack(fixture.preview));
+      await navigate(url.toString());
+      const preview = await snap();
+      const clicks = [];
+      for (const selector of fixture.controls) clicks.push(await clickSelector(selector));
+      const final = await snap();
+      const saved = await savedState();
+      const track = fixture.result.join();
+      record(
+        `${fixture.name} reports the same net amount as the paid save`,
+        `enter and edit an unpaid preview through the real controls, then announce "${fixture.amount}" and save cash ${fixture.cash}`,
+        `cash=${baseline.cash}→${preview.cash}→${final.cash} saved=${saved?.cash} track=${final.track.join()} status="${final.statusText}"`,
+        clicks.every((click) => click.ok) && baseline.cash === 2500 && preview.sharedImport &&
+          preview.cash === baseline.cash && !final.sharedImport && final.track.join() === track &&
+          final.cash === fixture.cash && saved?.cash === fixture.cash && saved?.track?.join() === track &&
+          final.statusText.includes(fixture.amount)
+      );
+    }
+  }
+
   async function groupShare() {
     // --- share link: preview only until explicit edit ---
     const sharedIds = ['station', 'lift', 'drop', 'hill', 'brake'];
@@ -4645,6 +4685,7 @@ async function main() {
     { name: 'timeline', run: groupTimeline },
     { name: 'starter-day', run: groupStarterDay },
     { name: 'share', run: groupShare },
+    { name: 'shared-edit-receipt', run: groupSharedEditReceipt },
     { name: 'overpriced', run: groupOverpriced },
     { name: 'safe-preview', run: groupSafePreview },
     { name: 'clearance', run: groupClearance },
