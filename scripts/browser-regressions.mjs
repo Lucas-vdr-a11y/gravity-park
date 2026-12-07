@@ -2374,7 +2374,7 @@ async function main() {
       const button = document.activeElement;
       return {
         inTimeline: !!button?.closest('#timeline'),
-        index: button?.dataset.selectIndex ?? null,
+        index: button?.dataset.selectIndex ?? button?.dataset.index ?? null,
         label: button?.getAttribute('aria-label') ?? null,
       };
     });
@@ -2418,6 +2418,47 @@ async function main() {
         finalFocus.inTimeline && finalFocus.index === '0' && /select step 1, station/i.test(finalFocus.label) &&
         protectedStation.track.join() === 'station' && protectedStation.cash === afterRemove.cash &&
         /keep the initial station/i.test(protectedStation.statusText)
+    );
+
+    const removeFocusUrl = new URL(urlArg);
+    removeFocusUrl.searchParams.set('track', encodeTrack(['station', 'drop', 'hill', 'brake', 'station']));
+    await resetApp(urlArg);
+    await navigate(removeFocusUrl.toString());
+    await evFn(() => document.querySelector('#timeline [data-select-index="1"]')?.focus());
+    await pressEnter();
+    const beforeDelete = (await snap()).statusText;
+    for (let tab = 0; tab < 5; tab += 1) await pressKey('Tab', 'Tab', 9);
+    const removeFocus = await timelineFocus();
+    await pressKey('Delete', 'Delete', 46);
+    const afterDelete = await snap();
+    const deleteSave = await savedState();
+    const persistedOther = await evFn(() => JSON.parse(localStorage.getItem('gravity-park.save'))?.state?.park?.ledger?.other);
+    const nextFocus = await timelineFocus();
+    record(
+      'Delete on a focused Remove button removes its own step',
+      'while Drop is selected, Tab reaches Remove step 4 and Delete removes the brake, settles the paid save, and focuses Remove step 4, Station',
+      `before="${beforeDelete}" focus=${JSON.stringify(removeFocus)} track=${afterDelete.track} cash=${afterDelete.cash} other=${afterDelete.ledger.other} savedOther=${persistedOther} after=${JSON.stringify(nextFocus)}`,
+      beforeDelete.includes('Selected step 2') && removeFocus.label === 'Remove step 4, Brake run' &&
+        afterDelete.track.join() === 'station,drop,hill,station' && afterDelete.cash === 6200 &&
+        ledgerMoney(afterDelete.ledger.other) === -3700 && ledgerMoney(afterDelete.ledger.profit) === 3700 &&
+        deleteSave?.track.join() === afterDelete.track.join() && deleteSave.cash === 6200 && persistedOther === -3700 &&
+        nextFocus.inTimeline && nextFocus.label === 'Remove step 4, Station'
+    );
+
+    await resetApp(urlArg);
+    await navigate(removeFocusUrl.toString());
+    await evFn(() => document.querySelector('#timeline button[data-action="remove"][data-index="2"]')?.focus());
+    const backspaceFocus = await timelineFocus();
+    const selectedBeforeBackspace = await evFn(() => window.__gravityPark.selectedPartIndex);
+    await pressKey('Backspace', 'Backspace', 8);
+    const afterBackspace = await snap();
+    record(
+      'Backspace on a focused Remove button works without a selected step',
+      'with no selected step, Backspace on Remove step 3 removes the hill and settles cash and Other',
+      `focus=${JSON.stringify(backspaceFocus)} selected=${selectedBeforeBackspace} track=${afterBackspace.track} cash=${afterBackspace.cash} other=${afterBackspace.ledger.other}`,
+      selectedBeforeBackspace === null && backspaceFocus.label === 'Remove step 3, Air-time hill' &&
+        afterBackspace.track.join() === 'station,drop,brake,station' && afterBackspace.cash === 6400 &&
+        ledgerMoney(afterBackspace.ledger.other) === -3900
     );
 
   }
