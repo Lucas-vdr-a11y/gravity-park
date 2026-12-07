@@ -1290,12 +1290,23 @@ function renderScene(force) {
   });
 }
 
+function formatSignedG(value) {
+  const magnitude = Math.abs(value).toFixed(2);
+  return `${value < 0 && magnitude !== '0.00' ? '-' : '+'}${magnitude}`;
+}
+
 function renderChart() {
   if (!state.chart) return;
   const key = `${state.rideVersion}|${state.progress ?? 'none'}|${state.rideSamples?.length || 0}`;
   if (ui.chartKey === key) return;
   ui.chartKey = key;
   state.chart.draw(state.rideSamples || [], state.progress);
+  const readout = $('sample-readout');
+  const sample = state.rideSamples?.[state.progress];
+  readout.hidden = !sample;
+  setText(readout, sample
+    ? `${formatNumber(sample.s, 1)} m · ${formatSignedG(sample.verticalG)} G vertical · ${formatSignedG(sample.lateralG)} G lateral`
+    : '');
 }
 
 
