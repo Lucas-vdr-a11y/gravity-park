@@ -335,3 +335,11 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 ## Sneltoetsen wanneer Help openstaat · 7 december 2026, 03:35 CET
 
 - Ctrl+Z en Ctrl+Y veranderen het park niet zolang How to play openstaat. De gewone Escape sluit Help. Daarna werken de sneltoetsen weer. De drie controles die op de oude bouw faalden, slagen nu. De zeven gerichte browsercontroles vergelijken onder meer de baan, kas, opslagbytes en focus. [Desktop](docs/screenshots/help-keyboard-focus.png) · [Telefoon](docs/screenshots/mobile-help-keyboard-focus.png).
+
+- Merge 55 `1bcb3af` staat live. Alle zeven Help-controles slagen ook op de openbare site. Op 390 px herstelde die hetzelfde geopende park met 60 bezoekers, dag 3 en €3.896,59. Het volledige uitrolpakket telt 849.026 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47736715726).
+
+## Baanbouw in de cumulatieve financiën · 7 december 2026, 03:47 CET
+
+- Baanbouw, terugbetalingen en undo en redo boeken dezelfde bedragen in de kas en in Other. Openen of bewerken van een gedeelde baan gebruikt het prijsverschil met de eigen betaalde baan. Een geweigerde aankoop laat beide standen en de opslagbytes intact. Eerdere bedragen uit bestaande saves blijven bewaard.
+- Na de bouw van de lanceerbaan blijft €2.200 bouwteruggave in Other staan. De dagbon vermeldt €14,04 capaciteit binnen €14,21 stroom en €579,42 dagwinst. De cumulatieve winst is €2.779,42 en daalt na €60,68 onderhoud naar €2.718,74. De originele dagbon blijft zichtbaar. [Desktop](docs/screenshots/last-operating-day.png) · [Telefoon](docs/screenshots/mobile-last-operating-day.png).
+- De zeven nieuwe of aangescherpte controles voor betaalde bewerkingen, delen en de lanceerafrekening faalden op de oude bouw. De vernieuwde kandidaat slaagt voor 139 browsercontroles in 29 groepen. Alle 220 Node-tests zijn groen op de latere integratie met Help en de HTTPS-proeven.
