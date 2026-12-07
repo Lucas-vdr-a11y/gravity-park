@@ -657,6 +657,17 @@ button[disabled] {
   font-style: italic;
 }
 
+.facility-notice {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid rgb(var(--vermilion-rgb) / 0.35);
+  border-radius: 10px;
+  background: rgb(var(--vermilion-rgb) / 0.08);
+  color: var(--vermilion-deep);
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
 /* Forms and compact builder tools */
 .field {
   display: grid;
