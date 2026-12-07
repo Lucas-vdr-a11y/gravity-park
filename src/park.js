@@ -17,6 +17,7 @@ export const FACILITIES = {
 };
 
 const START_CASH = 2500;
+const MONEY_EPSILON = 0.000001;
 export const DEMOLITION_SALVAGE = 0.5; // fraction of build cost recovered when a facility is demolished
 const ENTRANCE_X = 0;
 const ENTRANCE_Z = 0;
@@ -542,6 +543,24 @@ function applyLedger(park, delta) {
   ledger.other = roundMoney(ledger.other + toFinite(delta.other, 0));
   ledger.profit = roundMoney(ledger.revenue - ledger.energy - ledger.maintenance - ledger.other);
   return ledger;
+}
+
+/**
+ * Book one signed track-construction delta (positive charged, negative
+ * refunded) into both cash and the signed Finance Other total. Every paid
+ * track edit, undo/redo and shared-design adoption goes through this one
+ * pure transition so cash and the ledger can never drift apart.
+ * Returns null when a charge is not affordable.
+ */
+export function settleTrackDelta(parkInput, delta) {
+  const park = normalizePark(parkInput);
+  const amount = roundMoney(toFinite(delta, 0));
+  if (amount > 0 && park.cash + MONEY_EPSILON < amount) return null;
+  return {
+    ...park,
+    cash: roundMoney(park.cash - amount),
+    ledger: applyLedger(park, { other: amount }),
+  };
 }
 
 function describeScenarioStatus(park) {

@@ -2320,6 +2320,46 @@ async function main() {
       undoOk && redoOk
     );
 
+    // --- paid edits keep cash, Finance Other and profit in step through reload ---
+    await resetApp(urlArg);
+    const ledgerStart = await snap();
+    const ledgerLastIndex = ledgerStart.track.length - 1;
+    const ledgerMoney = (value) => round2(Number.parseFloat(value));
+    await clickSelector(`#timeline button[data-action="remove"][data-index="${ledgerLastIndex}"]`);
+    await sleep(250);
+    const ledgerRemoved = await snap();
+    await clickSelector('[data-action="undo"]');
+    await sleep(250);
+    const ledgerUndone = await snap();
+    await clickSelector('[data-action="redo"]');
+    await sleep(250);
+    const ledgerRedone = await snap();
+    await clickSelector('[data-part="brake"]');
+    await sleep(250);
+    const ledgerBrake = await snap();
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const ledgerReload = await snap();
+    const ledgerSteps = [
+      ['start', ledgerStart, 0],
+      ['remove closing station', ledgerRemoved, 1200],
+      ['undo', ledgerUndone, 0],
+      ['redo', ledgerRedone, 1200],
+      ['append brake', ledgerBrake, 800],
+      ['reload', ledgerReload, 800],
+    ];
+    const ledgerOk = ledgerSteps.every(([, step, net]) =>
+      step.cash === round2(ledgerStart.cash + net) &&
+      ledgerMoney(step.ledger.other) === -net &&
+      ledgerMoney(step.ledger.profit) === net
+    ) && ledgerReload.track.join() === ledgerBrake.track.join();
+    record(
+      'paid edits book cash, Other and profit together through undo, redo and reload',
+      'removing the closing station refunds 1200 into Other, undo and redo reverse it exactly, appending a 400 brake nets 800, and reload keeps the same track, cash and ledger',
+      ledgerSteps.map(([label, step]) => `${label}: cash=${step.cash} other=${step.ledger.other} profit=${step.ledger.profit}`).join('; '),
+      ledgerOk
+    );
+
     const timelineFocus = () => evFn(() => {
       const button = document.activeElement;
       return {
@@ -2609,13 +2649,18 @@ async function main() {
       const final = await snap();
       const saved = await savedState();
       const track = fixture.result.join();
+      const cashDelta = round2(final.cash - preview.cash);
+      const otherDelta = round2(Number.parseFloat(final.ledger.other) - Number.parseFloat(preview.ledger.other));
+      const profitDelta = round2(Number.parseFloat(final.ledger.profit) - Number.parseFloat(preview.ledger.profit));
       record(
         `${fixture.name} reports the same net amount as the paid save`,
-        `enter and edit an unpaid preview through the real controls, then announce "${fixture.amount}" and save cash ${fixture.cash}`,
-        `cash=${baseline.cash}→${preview.cash}→${final.cash} saved=${saved?.cash} track=${final.track.join()} status="${final.statusText}"`,
+        `enter and edit an unpaid preview through the real controls, then announce "${fixture.amount}", save cash ${fixture.cash}, and book the signed delta once in Other and profit`,
+        `cash=${baseline.cash}→${preview.cash}→${final.cash} other=${preview.ledger.other}→${final.ledger.other} profit=${preview.ledger.profit}→${final.ledger.profit} saved=${saved?.cash} track=${final.track.join()} status="${final.statusText}"`,
         clicks.every((click) => click.ok) && baseline.cash === 2500 && preview.sharedImport &&
           preview.cash === baseline.cash && !final.sharedImport && final.track.join() === track &&
           final.cash === fixture.cash && saved?.cash === fixture.cash && saved?.track?.join() === track &&
+          otherDelta === -cashDelta && profitDelta === cashDelta &&
+          Number.parseFloat(final.ledger.other) === round2(baseline.cash - fixture.cash) &&
           final.statusText.includes(fixture.amount)
       );
       if (fixture.shot) await shot(fixture.shot);
@@ -2669,27 +2714,32 @@ async function main() {
     const sApplied = await snap();
     const saveApplied = await savedState();
     const netAdoptDelta = costOf([...sharedIds, 'straight']) - costOf(beforeShare.track);
+    const appliedCashDelta = round2(sApplied.cash - cashPreApply);
+    const appliedOtherDelta = round2(Number.parseFloat(sApplied.ledger.other) - Number.parseFloat(beforeShare.ledger.other));
+    const appliedProfitDelta = round2(Number.parseFloat(sApplied.ledger.profit) - Number.parseFloat(beforeShare.ledger.profit));
     const applyOk = sApplied.track.join() === [...sharedIds, 'straight'].join() &&
       sApplied.cash === round2(cashPreApply - netAdoptDelta) &&
+      appliedCashDelta === -netAdoptDelta && appliedOtherDelta === netAdoptDelta && appliedProfitDelta === -netAdoptDelta &&
       saveApplied && saveApplied.track.join() === sApplied.track.join();
     record(
       'explicit edit applies shared track and autosaves',
-      'after a share preview, clicking a part commits the shared design plus the new piece and persists it',
-      `track=${JSON.stringify(sApplied.track)} cash ${cashPreApply}->${sApplied.cash}; saved=${JSON.stringify(saveApplied?.track)}`,
+      'after a share preview, clicking a part commits the shared design plus the new piece once into cash, Other and profit, and persists it',
+      `track=${JSON.stringify(sApplied.track)} cash ${cashPreApply}->${sApplied.cash}; other=${beforeShare.ledger.other}->${sApplied.ledger.other} profit=${beforeShare.ledger.profit}->${sApplied.ledger.profit}; saved=${JSON.stringify(saveApplied?.track)}`,
       applyOk,
       `status="${sApplied.statusText}"`
     );
 
-    // undo restores the previously paid track and cash exactly
+    // undo restores the previously paid track, cash and ledger exactly
     await clickSelector('[data-action="undo"]');
     await sleep(300);
     const sUndoAdopt = await snap();
     const undoAdoptOk = sUndoAdopt.track.join() === beforeShare.track.join() &&
-      sUndoAdopt.cash === round2(cashPreApply);
+      sUndoAdopt.cash === round2(cashPreApply) &&
+      JSON.stringify(sUndoAdopt.ledger) === JSON.stringify(beforeShare.ledger);
     record(
-      'shared adoption undo restores paid track and cash',
-      'undo after a charged shared adoption restores the previously paid track and refunds the exact net construction cost',
-      `track=${JSON.stringify(sUndoAdopt.track)} cash=${sUndoAdopt.cash} (want ${JSON.stringify(beforeShare.track)} / ${cashPreApply})`,
+      'shared adoption undo restores paid track, cash and ledger',
+      'undo after a charged shared adoption restores the previously paid track, refunds the exact net construction cost and reverses Other and profit',
+      `track=${JSON.stringify(sUndoAdopt.track)} cash=${sUndoAdopt.cash} ledger=${JSON.stringify(sUndoAdopt.ledger)} (want ${JSON.stringify(beforeShare.track)} / ${cashPreApply} / ${JSON.stringify(beforeShare.ledger)})`,
       undoAdoptOk,
       `status="${sUndoAdopt.statusText}"`
     );
@@ -2766,8 +2816,11 @@ async function main() {
     const overpricedEnc = encodeTrack(overpricedIds);
     const overpricedUrl = new URL(urlArg);
     overpricedUrl.searchParams.set('track', overpricedEnc);
-    const cashBeforeOver = (await snap()).cash;
-    const trackBeforeOver = (await snap()).track.join();
+    const beforeOver = await snap();
+    const rawSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    const rawBeforeOver = await rawSave();
+    const cashBeforeOver = beforeOver.cash;
+    const trackBeforeOver = beforeOver.track.join();
     await navigate(overpricedUrl.toString());
     await sleep(800);
     const sOver = await snap();
@@ -2782,17 +2835,27 @@ async function main() {
     await sleep(300);
     const sOverOpen = await snap();
     const overAdoptBlockedOk = sOverOpen.sharedImport === true &&
-      sOverOpen.cash === cashBeforeOver && sOverOpen.track.join() === overpricedIds.join();
+      sOverOpen.cash === cashBeforeOver && sOverOpen.track.join() === overpricedIds.join() &&
+      JSON.stringify(sOverOpen.ledger) === JSON.stringify(beforeOver.ledger);
+    const finalStation = overpricedIds.length - 1;
+    const editAttempt = await clickSelector(`#timeline [data-action="remove"][data-index="${finalStation}"]`);
+    const sOverEdit = await snap();
+    const saveUntouched = await rawSave() === rawBeforeOver;
+    const overEditBlockedOk = editAttempt.ok && sOverEdit.sharedImport &&
+      sOverEdit.track.join() === overpricedIds.join() && sOverEdit.cash === cashBeforeOver &&
+      sOverEdit.statusText.includes('Not enough cash') &&
+      JSON.stringify(sOverEdit.ledger) === JSON.stringify(beforeOver.ledger) && saveUntouched;
     await evaluate(`(() => { location.reload(); return true; })()`);
     await sleep(1800);
     const sOverReload = await snap();
-    const overReloadOk = sOverReload.track.join() === trackBeforeOver;
+    const overReloadOk = sOverReload.track.join() === trackBeforeOver &&
+      JSON.stringify(sOverReload.ledger) === JSON.stringify(beforeOver.ledger);
     record(
       'overpriced shared track stays preview-only',
-      'an overpriced shared track can be previewed and tested for free, but keeping/opening it is blocked without charging or mutating state, and reload restores the paid track',
-      `preview=${sOver.sharedImport} test=${sOverTest.rideStatus} openCash=${sOverOpen.cash} (before ${cashBeforeOver}) reloadTrack=${JSON.stringify(sOverReload.track)}`,
-      overPreviewOk && overTestOk && overAdoptBlockedOk && overReloadOk,
-      `status="${sOverOpen.statusText}"`
+      'an overpriced shared track can be previewed and tested for free. Opening or an unaffordable edit leaves the paid cash, ledger and exact save intact, and reload restores the paid track',
+      `preview=${sOver.sharedImport} test=${sOverTest.rideStatus} cash=${cashBeforeOver}→${sOverOpen.cash}→${sOverEdit.cash} other=${beforeOver.ledger.other}→${sOverEdit.ledger.other} rawSaveSame=${saveUntouched} reloadTrack=${JSON.stringify(sOverReload.track)}`,
+      overPreviewOk && overTestOk && overAdoptBlockedOk && overEditBlockedOk && overReloadOk,
+      `openStatus="${sOverOpen.statusText}" editStatus="${sOverEdit.statusText}"`
     );
 
   }
@@ -2814,14 +2877,25 @@ async function main() {
     const adoptedOpen = await snap();
     const adoptedSave = await savedState();
     const expectedOpenCash = round2(paidBeforeOpen.cash + costOf(paidBeforeOpen.track) - costOf(openSharedIds));
+    const sharedOpenDelta = round2(costOf(openSharedIds) - costOf(paidBeforeOpen.track));
+    const sharedOpenCashDelta = round2(adoptedOpen.cash - paidBeforeOpen.cash);
+    const sharedOpenOtherDelta = round2(Number.parseFloat(adoptedOpen.ledger.other) - Number.parseFloat(paidBeforeOpen.ledger.other));
+    const sharedOpenProfitDelta = round2(Number.parseFloat(adoptedOpen.ledger.profit) - Number.parseFloat(paidBeforeOpen.ledger.profit));
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const adoptedReload = await snap();
     record(
       'opening a safe preview applies the net construction balance',
-      'testing leaves cash untouched, then opening adopts the safe design at the exact net cost and saves that balance',
-      `test=${testedPreview.rideStatus} cash=${paidBeforeOpen.cash}->${testedPreview.cash}->${adoptedOpen.cash} want=${expectedOpenCash} opened=${adoptedOpen.open} saved=${adoptedSave?.cash}`,
+      'testing leaves cash untouched, then opening adopts the safe design at the exact net cost once in cash, Other and profit, saves that balance, and reload keeps the same ledger',
+      `test=${testedPreview.rideStatus} cash=${paidBeforeOpen.cash}->${testedPreview.cash}->${adoptedOpen.cash} want=${expectedOpenCash} other=${paidBeforeOpen.ledger.other}->${adoptedOpen.ledger.other} profit=${paidBeforeOpen.ledger.profit}->${adoptedOpen.ledger.profit} opened=${adoptedOpen.open} saved=${adoptedSave?.cash} reload=${JSON.stringify(adoptedReload.ledger)}`,
       testedPreview.sharedImport && testedPreview.cash === paidBeforeOpen.cash &&
         testedPreview.rideStatus === 'complete' && adoptedOpen.open && !adoptedOpen.sharedImport &&
         adoptedOpen.cash === expectedOpenCash && adoptedSave?.cash === expectedOpenCash &&
-        adoptedSave?.track.join() === openSharedIds.join(),
+        adoptedSave?.track.join() === openSharedIds.join() &&
+        sharedOpenCashDelta === -sharedOpenDelta && sharedOpenOtherDelta === sharedOpenDelta &&
+        sharedOpenProfitDelta === -sharedOpenDelta &&
+        adoptedReload.cash === adoptedOpen.cash && adoptedReload.track.join() === openSharedIds.join() &&
+        JSON.stringify(adoptedReload.ledger) === JSON.stringify(adoptedOpen.ledger),
       `status="${adoptedOpen.statusText}"`
     );
 
@@ -4868,12 +4942,15 @@ async function main() {
     const poweredDay = await snap();
     const billedCapacity = (poweredDay.parkMessage || '').match(/capacity ([\d.]+) €/)?.[1] ?? null;
     const estimatedCapacity = poweredEstimate.text.match(/([\d.]+) € capacity/)?.[1] ?? null;
+    const poweredProfitDelta = round2(Number.parseFloat(poweredDay.ledger.profit) - Number.parseFloat(poweredPark.ledger.profit));
     record(
       'powered launch includes the measured capacity fee in the daily energy bill',
-      'an operated day bills 14.04 € of capacity in 14.21 € energy, matching the shown estimate exactly, and balances the cash increase with 579.42 € profit',
-      `cash ${poweredPark.cash}→${poweredDay.cash} ledger=${JSON.stringify(poweredDay.ledger)} message="${poweredDay.parkMessage}" estimate="${poweredEstimate.text}"`,
+      'the cleared starter and launch build leave a 2200 € construction credit in Other, so the operated day bills 14.04 € of capacity in 14.21 € energy, matches the shown estimate exactly, and its 579.42 € profit lifts cumulative profit to 2779.42 € while cash rises by the daily profit',
+      `cash ${poweredPark.cash}→${poweredDay.cash} other=${poweredPark.ledger.other}→${poweredDay.ledger.other} profit=${poweredPark.ledger.profit}→${poweredDay.ledger.profit} (day +${poweredProfitDelta}) message="${poweredDay.parkMessage}" estimate="${poweredEstimate.text}"`,
       poweredDay.open && poweredDay.day === poweredPark.day + 1 && poweredDay.ledger.energy === '14.21 €' &&
-        poweredDay.ledger.profit === '579.42 €' && Math.abs(poweredDay.cash - poweredPark.cash - Number.parseFloat(poweredDay.ledger.profit)) < 0.005 &&
+        poweredPark.ledger.other === '-2200.00 €' && poweredDay.ledger.other === '-2200.00 €' &&
+        poweredProfitDelta === 579.42 && poweredDay.ledger.profit === '2779.42 €' &&
+        Math.abs(poweredDay.cash - poweredPark.cash - poweredProfitDelta) < 0.005 &&
         /energy 14\.21 € \(capacity 14\.04 €\)/.test(poweredDay.parkMessage) &&
         !poweredEstimate.hidden && estimatedCapacity !== null && estimatedCapacity === billedCapacity && billedCapacity === '14.04'
     );
@@ -4893,12 +4970,14 @@ async function main() {
     const receiptAfterReload = await lastDayReceipt();
     record(
       'the last operating-day invoice survives price, maintenance, and reload',
-      'the actual 14.04 € capacity bill remains visible through a real price change, maintenance, and reload while the cumulative ledger records maintenance',
-      `invoice=${JSON.stringify(dayReceipt)} afterPrice=${JSON.stringify(receiptAfterPrice)} afterMaintain=${JSON.stringify(receiptAfterMaintenance)} afterReload=${JSON.stringify(receiptAfterReload)} price=${poweredDay.price}→${priceUpdated.price} maintenance=${poweredDay.ledger.maintenance}→${maintainedLaunchPark.ledger.maintenance} cash=${poweredDay.cash}→${maintainedLaunchPark.cash}`,
+      'the actual 14.04 € capacity bill remains visible through a real price change, maintenance, and reload while the cumulative ledger drops from 2779.42 € to 2718.74 € for the 60.68 € maintenance',
+      `invoice=${JSON.stringify(dayReceipt)} afterPrice=${JSON.stringify(receiptAfterPrice)} afterMaintain=${JSON.stringify(receiptAfterMaintenance)} afterReload=${JSON.stringify(receiptAfterReload)} price=${poweredDay.price}→${priceUpdated.price} maintenance=${poweredDay.ledger.maintenance}→${maintainedLaunchPark.ledger.maintenance} profit=${poweredDay.ledger.profit}→${maintainedLaunchPark.ledger.profit} cash=${poweredDay.cash}→${maintainedLaunchPark.cash}`,
       dayReceipt === poweredDay.parkMessage && dayReceipt.includes('energy 14.21 € (capacity 14.04 €)') &&
         priceClick.ok && priceUpdated.price !== poweredDay.price && /ticket price set/i.test(priceUpdated.statusText) &&
         maintainClick.ok && /maintenance completed/i.test(maintainedLaunchPark.statusText) &&
-        maintainedLaunchPark.ledger.maintenance === '91.98 €' && maintainedLaunchPark.ledger.profit === '518.74 €' &&
+        maintainedLaunchPark.ledger.maintenance === '91.98 €' && maintainedLaunchPark.ledger.profit === '2718.74 €' &&
+        maintainedLaunchPark.ledger.other === '-2200.00 €' &&
+        round2(Number.parseFloat(maintainedLaunchPark.ledger.maintenance) - Number.parseFloat(poweredDay.ledger.maintenance)) === 60.68 &&
         Math.abs(poweredDay.cash - maintainedLaunchPark.cash - 60.68) < 0.005 &&
         reloadedLaunchPark.open && reloadedLaunchPark.price === priceUpdated.price &&
         reloadedLaunchPark.cash === maintainedLaunchPark.cash &&
@@ -4961,7 +5040,9 @@ async function main() {
 
     await resetApp(urlArg);
     await clickSelector('[data-action="test"]');
+    const paidTerminalPark = await snap();
     const paidTerminalSave = await savedState();
+    const rawPaidTerminalSave = await evFn(() => localStorage.getItem('gravity-park.save'));
     const unsafePreviewUrl = new URL(urlArg);
     unsafePreviewUrl.searchParams.set('track', encodeTrack(['station', 'launch', 'station']));
     await navigate(unsafePreviewUrl.toString());
@@ -4969,13 +5050,16 @@ async function main() {
     await clickSelector('[data-action="open"]');
     const refusedPreview = await snap();
     const saveAfterRefusal = await savedState();
+    const rawSaveAfterRefusal = await evFn(() => localStorage.getItem('gravity-park.save'));
     record(
       'unsafe shared terminal cannot adopt the design or change the paid park',
-      'the test completes but refused opening leaves the previews, balance and autosave intact',
-      `status="${refusedPreview.statusText}" open=${refusedPreview.open} preview=${refusedPreview.sharedImport} cash=${paidTerminalSave?.cash}->${refusedPreview.cash}`,
+      'the test completes but refused opening leaves the preview, cash, ledger and raw autosave byte-for-byte intact with no settlement',
+      `status="${refusedPreview.statusText}" open=${refusedPreview.open} preview=${refusedPreview.sharedImport} cash=${paidTerminalSave?.cash}->${refusedPreview.cash} ledger=${JSON.stringify(paidTerminalPark.ledger)}->${JSON.stringify(refusedPreview.ledger)} rawSaveSame=${rawPaidTerminalSave != null && rawSaveAfterRefusal === rawPaidTerminalSave}`,
       refusedPreview.rideStatus === 'complete' && refusedPreview.open === false &&
         refusedPreview.sharedImport === true && refusedPreview.statusText.includes('12.11 m/s') &&
         paidTerminalSave != null && refusedPreview.cash === paidTerminalSave.cash &&
+        JSON.stringify(refusedPreview.ledger) === JSON.stringify(paidTerminalPark.ledger) &&
+        rawPaidTerminalSave != null && rawSaveAfterRefusal === rawPaidTerminalSave &&
         JSON.stringify(saveAfterRefusal) === JSON.stringify(paidTerminalSave)
     );
 
