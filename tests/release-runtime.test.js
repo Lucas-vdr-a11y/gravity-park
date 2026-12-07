@@ -268,3 +268,211 @@ test('build stops before writing dist when a required runtime artifact is missin
   assert.match(result.stderr, /missing required runtime artifact src\/track\.js/);
   assert.equal(fs.existsSync(path.join(root, 'dist')), false, 'a failed build must not emit a partial dist');
 });
+
+// ---- bounded Pages artifact retention ----
+
+const RETAIN = path.join(PROJECT_ROOT, 'scripts', 'retain-page-runtime.mjs');
+
+function walkFiles(dir, base = dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? walkFiles(full, base) : [path.relative(base, full).split(path.sep).join('/')];
+  }).sort();
+}
+
+function git(cwd, args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(result.status, 0, `git ${args.join(' ')} failed in ${cwd}: ${result.stderr}`);
+  return result.stdout;
+}
+
+function gitText(cwd, args) { return git(cwd, args).toString('utf8').trim(); }
+
+function historyRoot() {
+  const root = scratch();
+  copySource(root);
+  fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
+  for (const rel of ['runtime-files.mjs', 'release-runtime.mjs']) {
+    fs.copyFileSync(path.join(PROJECT_ROOT, 'scripts', rel), path.join(root, 'scripts', rel));
+  }
+  gitText(root, ['init', '-q', '-b', 'main']);
+  gitText(root, ['config', 'user.email', 'gravity-park@example.invalid']);
+  gitText(root, ['config', 'user.name', 'Gravity Park Tests']);
+  gitText(root, ['config', 'commit.gpgsign', 'false']);
+  return root;
+}
+
+function commitAll(root, message) {
+  gitText(root, ['add', '-A']);
+  gitText(root, ['commit', '-qm', message]);
+  return gitText(root, ['rev-parse', 'HEAD']);
+}
+
+function runRetain(root, extra = []) {
+  return spawnSync(process.execPath, [
+    RETAIN,
+    '--repo', root,
+    '--dist', path.join(root, 'dist'),
+    '--out', path.join(root, 'pages'),
+    ...extra,
+  ], { cwd: root, encoding: 'utf8', timeout: 120_000 });
+}
+
+async function graphDigestAt(root, revision) {
+  const { digestRuntimeLeaves, runtimeAssetPaths } = await releaseModule();
+  const leaves = new Map(runtimeAssetPaths().map((rel) => [rel, git(root, ['show', `${revision}:${rel}`])]));
+  return digestRuntimeLeaves(leaves);
+}
+
+test('Pages packaging keeps the active graph plus two verified previous versioned graphs', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const revisions = [commitAll(root, 'r0')];
+  for (const marker of ['r1', 'r2', 'r3']) {
+    fs.appendFileSync(path.join(root, 'src', 'physics.js'), `\n// ${marker}\n`);
+    revisions.push(commitAll(root, marker));
+  }
+  runBuild(root);
+  const result = runRetain(root);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const pages = path.join(root, 'pages');
+  const { inspectRelease } = await releaseModule();
+  const release = inspectRelease({ distRoot: pages, sourceRoot: root });
+  assert.equal(release.ok, true, release.errors.join('\n'));
+  assert.equal(release.retainedDigests.length, 2, 'two prior distinct graphs are retained');
+  const expected = [await graphDigestAt(root, revisions[1]), await graphDigestAt(root, revisions[2])].sort();
+  assert.deepEqual([...release.retainedDigests].sort(), expected);
+  assert.deepEqual(fs.readdirSync(path.join(pages, 'runtime')).sort(), [release.digest, ...expected].sort());
+  assert.deepEqual(walkFiles(pages).filter((rel) => rel.endsWith('.html')), ['index.html'], 'no old HTML may be deployed');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'dist', 'runtime')), [release.digest], 'npm build output stays active-only');
+});
+
+test('Pages packaging keeps one legacy unversioned set for the first versioned transition', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.rmSync(path.join(root, 'scripts', 'release-runtime.mjs'));
+  const legacyRevision = commitAll(root, 'legacy unversioned release');
+  const legacyLeaves = new Map(REQUIRED_RUNTIME_FILES.filter((rel) => rel !== 'index.html')
+    .map((rel) => [rel, git(root, ['show', `${legacyRevision}:${rel}`])]));
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'scripts', 'release-runtime.mjs'), path.join(root, 'scripts', 'release-runtime.mjs'));
+  fs.appendFileSync(path.join(root, 'src', 'physics.js'), '\n// versioned release\n');
+  commitAll(root, 'versioned release');
+  runBuild(root);
+  const result = runRetain(root);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const pages = path.join(root, 'pages');
+  const { inspectRelease } = await releaseModule();
+  const release = inspectRelease({ distRoot: pages, sourceRoot: root, allowLegacy: true });
+  assert.equal(release.ok, true, release.errors.join('\n'));
+  assert.deepEqual(release.retainedDigests, [], 'there is no versioned predecessor yet');
+  assert.deepEqual(release.legacyFiles.map((file) => file.path).sort(), [...legacyLeaves.keys()].sort());
+  for (const [rel, data] of legacyLeaves) {
+    assert.deepEqual(fs.readFileSync(path.join(pages, rel)), data, `${rel} must be byte-identical to the legacy release`);
+  }
+  assert.deepEqual(walkFiles(pages).filter((rel) => rel.endsWith('.html')), ['index.html'], 'no old HTML may be deployed');
+});
+
+test('Pages packaging walks past unchanged first parents without duplicating a graph', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const base = commitAll(root, 'base');
+  fs.appendFileSync(path.join(root, 'src', 'physics.js'), '\n// change one\n');
+  const changed = commitAll(root, 'change one');
+  fs.writeFileSync(path.join(root, 'NOTES.md'), 'docs only\n');
+  commitAll(root, 'docs only');
+  fs.appendFileSync(path.join(root, 'src', 'physics.js'), '\n// change two\n');
+  commitAll(root, 'change two');
+  runBuild(root);
+  const result = runRetain(root);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const { inspectRelease } = await releaseModule();
+  const release = inspectRelease({ distRoot: path.join(root, 'pages') });
+  assert.equal(release.ok, true, release.errors.join('\n'));
+  assert.equal(release.retainedDigests.length, 2);
+  assert.deepEqual(
+    [...release.retainedDigests].sort(),
+    [await graphDigestAt(root, base), await graphDigestAt(root, changed)].sort(),
+    'the unchanged first parent is skipped, not retained twice'
+  );
+});
+
+test('Pages packaging fails closed when a shallow checkout cannot reach the previous graph', async (t) => {
+  const root = historyRoot();
+  const cloneParent = scratch();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(cloneParent, { recursive: true, force: true }));
+  commitAll(root, 'only release');
+  const clone = path.join(cloneParent, 'shallow');
+  gitText(cloneParent, ['clone', '-q', '--depth', '1', `file://${root}`, clone]);
+  runBuild(clone);
+  const result = runRetain(clone);
+  assert.equal(result.status, 1, 'a checkout without history must not deploy unretained');
+  assert.match(result.stderr, /fetch-depth|shallow/i);
+});
+
+test('Pages packaging fails closed before writing when the artifact cap would be exceeded', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  commitAll(root, 'r0');
+  fs.appendFileSync(path.join(root, 'src', 'physics.js'), '\n// r1\n');
+  commitAll(root, 'r1');
+  runBuild(root);
+  const result = runRetain(root, ['--max-bytes', '1000']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /cap|exceeds|size/i);
+  assert.equal(fs.existsSync(path.join(root, 'pages')), false, 'a failed package must not write a partial artifact');
+});
+
+test('Pages packaging rejects unverified, duplicate or over-budget graphs', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  commitAll(root, 'release');
+  runBuild(root);
+  const { packPagesRelease, verifyRuntimeGraph, runtimeAssetPaths } = await releaseModule();
+  const activeLeaves = new Map(runtimeAssetPaths().map((rel) => [rel, fs.readFileSync(path.join(root, rel))]));
+  const priorLeaves = new Map(activeLeaves);
+  priorLeaves.set('src/physics.js', Buffer.concat([activeLeaves.get('src/physics.js'), Buffer.from('\n// prior\n')]));
+  const graph = verifyRuntimeGraph({ versioned: true, index: fs.readFileSync(path.join(root, 'index.html')), leaves: priorLeaves });
+  const distRoot = path.join(root, 'dist');
+  const outRoot = path.join(root, 'pages');
+  assert.throws(() => packPagesRelease({ distRoot, outRoot, graphs: [{ ...graph, digest: 'deadbeefdeadbeef' }] }), /digest/i);
+  assert.throws(() => packPagesRelease({ distRoot, outRoot, graphs: [graph, graph] }), /duplicate/i);
+  assert.throws(() => packPagesRelease({ distRoot, outRoot, graphs: [graph], maxRetained: 0 }), /retention|bound/i);
+  assert.throws(() => packPagesRelease({ distRoot, outRoot, graphs: [graph], maxBytes: 1000 }), /cap|exceeds/i);
+  assert.equal(fs.existsSync(outRoot), false, 'rejected packages must not write an artifact');
+});
+
+test('Pages packaging fails closed when a previous revision does not contain a complete runtime', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.rmSync(path.join(root, 'src', 'track.js'));
+  commitAll(root, 'incomplete historical runtime');
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'src', 'track.js'), path.join(root, 'src', 'track.js'));
+  commitAll(root, 'complete runtime');
+  runBuild(root);
+  const result = runRetain(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /missing runtime leaf src\/track\.js/);
+});
+
+test('inspection gates the legacy unversioned set behind the Pages transition flag', async (t) => {
+  const root = scratch();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  copySource(root);
+  runBuild(root);
+  const dist = path.join(root, 'dist');
+  const { inspectRelease } = await releaseModule();
+  fs.copyFileSync(path.join(root, 'style.css'), path.join(dist, 'style.css'));
+  const partial = inspectRelease({ distRoot: dist, allowLegacy: true });
+  assert.equal(partial.ok, false, 'style.css without the ES entry is not a usable legacy set');
+  assert.match(partial.errors.join('\n'), /src\/app\.js/);
+  fs.mkdirSync(path.join(dist, 'src'), { recursive: true });
+  for (const entry of fs.readdirSync(path.join(root, 'src'))) {
+    fs.copyFileSync(path.join(root, 'src', entry), path.join(dist, 'src', entry));
+  }
+  const allowed = inspectRelease({ distRoot: dist, allowLegacy: true });
+  assert.equal(allowed.ok, true, allowed.errors.join('\n'));
+  assert.equal(allowed.legacyFiles.length, REQUIRED_RUNTIME_FILES.length - 1);
+  const strict = inspectRelease({ distRoot: dist });
+  assert.equal(strict.ok, false, 'a plain release root must reject unversioned leftovers');
+});

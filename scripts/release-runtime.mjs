@@ -24,6 +24,15 @@ export const RUNTIME_DIR = 'runtime';
 // 64 bits of the whole-runtime SHA-256: short URLs, one version for the graph.
 export const RUNTIME_DIGEST_HEX = 16;
 export const MAX_RELEASE_BYTES = 1_000_000;
+/**
+ * Pages retention bound. The active release keeps its 1 MB cap; the deployed
+ * artifact may additionally hold at most two prior distinct runtime graphs
+ * (during the first versioned deployment one unversioned legacy set counts as
+ * one of them). A cached index lives at most 10 minutes, so two graphs cover a
+ * normal deployment plus one skip. The whole artifact fails closed above 2 MB.
+ */
+export const MAX_RETAINED_RUNTIME_GRAPHS = 2;
+export const MAX_PAGES_BYTES = 2_000_000;
 const FRAME_DOMAIN = 'gravity-park-runtime-v1\n';
 const DIGEST_DIR_RE = /^[0-9a-f]{16,64}$/;
 
@@ -49,15 +58,21 @@ function frameLeaf(rel, data) {
   ]);
 }
 
-function digestForBuffers(buffers) {
+function digestForBuffers(buffers, assetPaths = runtimeAssetPaths()) {
   const hash = createHash('sha256');
   hash.update(FRAME_DOMAIN);
-  for (const rel of runtimeAssetPaths()) {
+  for (const rel of assetPaths) {
     const data = buffers.get(rel);
     if (!data) throw new Error(`missing runtime leaf ${rel}`);
     hash.update(frameLeaf(rel, data));
   }
   return hash.digest('hex').slice(0, RUNTIME_DIGEST_HEX);
+}
+
+/** Whole-runtime digest over in-memory leaves in the canonical asset order. */
+export function digestRuntimeLeaves(leaves, assetPaths = runtimeAssetPaths()) {
+  const map = leaves instanceof Map ? leaves : new Map(Object.entries(leaves || {}));
+  return digestForBuffers(map, assetPaths);
 }
 
 /** Single whole-runtime source digest plus per-leaf evidence. */
@@ -106,6 +121,56 @@ export function readIndexReferences(indexText) {
     styleUrl: style[0][1],
     entryUrl: entry[0][1],
   };
+}
+
+function asBuffer(value, label) {
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Uint8Array) return Buffer.from(value);
+  throw new Error(`${label} must be bytes`);
+}
+
+function normalizeRuntimeLeaves(leaves) {
+  const source = leaves instanceof Map ? leaves : new Map(Object.entries(leaves || {}));
+  const normalized = new Map();
+  for (const [rel, data] of source) {
+    if (rel === 'index.html') throw new Error('runtime leaves must not include index.html');
+    if (rel !== 'style.css' && !/^src\/[^/]+\.js$/.test(rel)) throw new Error(`unexpected runtime leaf ${rel}`);
+    normalized.set(rel, asBuffer(data, rel));
+  }
+  if (!normalized.has('style.css')) throw new Error('runtime leaves must include style.css');
+  return normalized;
+}
+
+/**
+ * Verify one historical runtime reconstruction without executing old source.
+ * A versioned graph must hash to its index directory over that revision's own
+ * ordered runtime list; a legacy graph must be exactly what the old
+ * unversioned index requests (style.css plus the ES modules).
+ */
+export function verifyRuntimeGraph({ revision = null, versioned, index, leaves, assetPaths = null }) {
+  const where = revision ? ` at ${String(revision).slice(0, 12)}` : '';
+  const indexBuffer = asBuffer(index, 'index');
+  const indexText = indexBuffer.toString('utf8');
+  const normalized = normalizeRuntimeLeaves(leaves);
+  if (!versioned) {
+    const styleCount = indexText.split('href="./style.css"').length - 1;
+    const entryCount = indexText.split('src="./src/app.js"').length - 1;
+    if (styleCount !== 1 || entryCount !== 1 || indexText.includes('./runtime/')) {
+      throw new Error(`legacy index${where} must reference ./style.css and ./src/app.js exactly once`);
+    }
+    if (!normalized.has('src/app.js')) throw new Error(`legacy runtime${where} is missing src/app.js`);
+    return { revision, kind: 'legacy', digest: null, index: indexBuffer, leaves: normalized, assetPaths: null };
+  }
+  const paths = assetPaths ? [...assetPaths] : runtimeAssetPaths();
+  if (paths.includes('index.html')) throw new Error('runtime asset paths must not include index.html');
+  if (new Set(paths).size !== paths.length) throw new Error('runtime asset paths must be unique');
+  const expected = new Set(paths);
+  for (const rel of normalized.keys()) if (!expected.has(rel)) throw new Error(`unexpected runtime leaf ${rel}${where}`);
+  for (const rel of paths) if (!normalized.has(rel)) throw new Error(`missing runtime leaf ${rel}${where}`);
+  const digest = digestForBuffers(normalized, paths);
+  // The historical source index must be exactly what produces this graph.
+  renderIndex(indexBuffer, digest);
+  return { revision, kind: 'versioned', digest, index: indexBuffer, leaves: normalized, assetPaths: paths };
 }
 
 function walkFiles(dir, base = dir) {
@@ -170,12 +235,116 @@ export function buildRelease({ sourceRoot, outRoot, maxBytes = MAX_RELEASE_BYTES
 }
 
 /**
+ * Stage the Pages artifact: the exact active release plus already-verified
+ * previous runtime graphs. Nothing is written until every graph, the size cap
+ * and the retention bound have passed, so a failed package never leaves a
+ * partial artifact behind.
+ */
+export function packPagesRelease({
+  distRoot,
+  outRoot,
+  graphs = [],
+  sourceRoot = null,
+  maxBytes = MAX_PAGES_BYTES,
+  maxRetained = MAX_RETAINED_RUNTIME_GRAPHS,
+}) {
+  const dist = path.resolve(distRoot);
+  const out = path.resolve(outRoot);
+  if (dist === out) throw new Error('dist and Pages output must differ');
+  if (out.startsWith(dist + path.sep) || dist.startsWith(out + path.sep)) {
+    throw new Error('dist and Pages output must not contain each other');
+  }
+  if (graphs.length > maxRetained) {
+    throw new Error(`${graphs.length} runtime graph(s) exceed the retention bound of ${maxRetained}`);
+  }
+  const active = inspectRelease({ distRoot: dist });
+  if (!active.ok) throw new Error(`active release is invalid: ${active.errors.join('; ')}`);
+  if (active.retainedDigests.length > 0) throw new Error('input release must be active-only');
+
+  const checked = graphs.map((graph) => {
+    const verified = verifyRuntimeGraph({
+      revision: graph.revision ?? null,
+      versioned: graph.kind === 'versioned',
+      index: graph.index,
+      leaves: graph.leaves,
+      assetPaths: graph.assetPaths ?? null,
+    });
+    if (verified.kind === 'versioned' && verified.digest !== graph.digest) {
+      throw new Error(`runtime graph digest ${graph.digest} does not match its bytes (${verified.digest})`);
+    }
+    return verified;
+  });
+  const legacyGraphs = checked.filter((graph) => graph.kind === 'legacy');
+  if (legacyGraphs.length > 1) throw new Error('at most one legacy unversioned set may be retained');
+  const digests = checked.filter((graph) => graph.kind === 'versioned').map((graph) => graph.digest);
+  if (new Set(digests).size !== digests.length) throw new Error('duplicate retained runtime graph');
+  if (digests.includes(active.digest)) throw new Error('a retained graph duplicates the active runtime');
+
+  const activeBytes = dirBytes(dist);
+  const retainedBytes = checked.reduce(
+    (sum, graph) => sum + [...graph.leaves.values()].reduce((n, data) => n + data.length, 0),
+    0
+  );
+  const plannedBytes = activeBytes + retainedBytes;
+  if (plannedBytes > maxBytes) {
+    throw new Error(
+      `Pages artifact would be ${plannedBytes} byte(s) (${(plannedBytes / maxBytes).toFixed(1)} MB) and exceeds the ${maxBytes}-byte cap`
+    );
+  }
+
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.cpSync(dist, out, { recursive: true });
+  for (const graph of checked) {
+    const base = graph.kind === 'versioned' ? path.join(out, RUNTIME_DIR, graph.digest) : out;
+    for (const [rel, data] of graph.leaves) {
+      const target = path.join(base, rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, data);
+    }
+  }
+
+  const fail = (message) => {
+    fs.rmSync(out, { recursive: true, force: true });
+    throw new Error(message);
+  };
+  const final = inspectRelease({ distRoot: out, sourceRoot, allowLegacy: legacyGraphs.length > 0 });
+  if (!final.ok) return fail(`packaged Pages artifact failed inspection: ${final.errors.join('; ')}`);
+  if (final.digest !== active.digest) return fail(`packaged active digest ${final.digest} does not match ${active.digest}`);
+  const actualRetained = [...final.retainedDigests].sort();
+  const expectedRetained = [...digests].sort();
+  if (JSON.stringify(actualRetained) !== JSON.stringify(expectedRetained)) {
+    return fail(`packaged retained graphs ${actualRetained.join(', ') || '(none)'} do not match ${expectedRetained.join(', ') || '(none)'}`);
+  }
+  if (legacyGraphs.length === 1) {
+    const actual = new Map(final.legacyFiles.map((file) => [file.path, file.sha256]));
+    for (const [rel, data] of legacyGraphs[0].leaves) {
+      if (actual.get(rel) !== sha256(data)) return fail(`packaged legacy asset ${rel} is not byte-identical`);
+    }
+    if (actual.size !== legacyGraphs[0].leaves.size) return fail('packaged legacy set has unexpected files');
+  }
+  const totalBytes = dirBytes(out);
+  if (totalBytes > maxBytes) return fail(`packaged Pages artifact is ${totalBytes} byte(s), above the ${maxBytes}-byte cap`);
+  return {
+    ok: true,
+    digest: final.digest,
+    indexSha256: final.indexSha256,
+    activeBytes,
+    retainedBytes,
+    totalBytes,
+    retainedDigests: actualRetained,
+    legacyFiles: final.legacyFiles.map((file) => file.path),
+  };
+}
+
+/**
  * Inspect a release directory. With sourceRoot it also proves the active
  * runtime and generated index exactly match the current source (tamper and
  * missing files fail). Retained old version directories are allowed when
- * allowRetained is true and are validated on their own.
+ * allowRetained is true and are validated on their own. allowLegacy accepts
+ * the one bounded unversioned set an old cached index may still request.
  */
-export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = true }) {
+export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = true, allowLegacy = false }) {
   const errors = [];
   const result = {
     ok: false,
@@ -185,6 +354,7 @@ export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = tr
     indexSha256: null,
     activeFiles: [],
     retainedDigests: [],
+    legacyFiles: [],
     activeBytes: 0,
     totalBytes: 0,
     errors,
@@ -309,10 +479,40 @@ export function inspectRelease({ distRoot, sourceRoot = null, allowRetained = tr
     }
   }
 
+  const legacyAllowed = new Set();
+  if (allowLegacy) {
+    const legacyPaths = [];
+    const stylePath = path.join(distRoot, 'style.css');
+    if (fs.existsSync(stylePath)) {
+      if (fs.statSync(stylePath).isFile()) legacyPaths.push('style.css');
+      else errors.push('legacy style.css is not a file');
+    }
+    const legacySrc = path.join(distRoot, 'src');
+    if (fs.existsSync(legacySrc)) {
+      if (!fs.statSync(legacySrc).isDirectory()) {
+        errors.push('legacy src is not a directory');
+      } else {
+        for (const rel of walkFiles(legacySrc)) {
+          if (rel.endsWith('.js')) legacyPaths.push(`src/${rel}`);
+          else errors.push(`unexpected legacy asset src/${rel}`);
+        }
+      }
+    }
+    if (legacyPaths.length > 0 && (!legacyPaths.includes('style.css') || !legacyPaths.includes('src/app.js'))) {
+      errors.push('legacy unversioned set must contain style.css and src/app.js together');
+    }
+    for (const rel of legacyPaths) {
+      legacyAllowed.add(rel);
+      const data = fs.readFileSync(path.join(distRoot, rel));
+      result.legacyFiles.push({ path: rel, bytes: data.length, sha256: sha256(data) });
+    }
+  }
+
   for (const rel of walkFiles(distRoot)) {
     if (rel === 'index.html') continue;
     const parts = rel.split('/');
     if (parts[0] === RUNTIME_DIR && parts.length >= 3 && isRuntimeVersionName(parts[1])) continue;
+    if (legacyAllowed.has(rel)) continue;
     errors.push(`unexpected file in release root: ${rel}`);
   }
 

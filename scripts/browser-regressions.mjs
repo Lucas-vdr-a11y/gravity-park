@@ -35,7 +35,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REQUIRED_RUNTIME_FILES as RUNTIME_FILES } from './runtime-files.mjs';
-import { describeServedRoot, inspectRelease } from './release-runtime.mjs';
+import { describeServedRoot, inspectRelease, packPagesRelease, verifyRuntimeGraph } from './release-runtime.mjs';
 
 const ROOT = process.cwd();
 const SHOTS = path.join(ROOT, '.night');
@@ -128,7 +128,7 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8', '.map': 'application/json; charset=utf-8',
 };
 
-function createStaticServer(rootDir, preferredPort = 0, cacheControl = () => 'no-store') {
+function createStaticServer(rootDir, preferredPort = 0, cacheControl = () => 'no-store', overrides = {}) {
   const rootRef = typeof rootDir === 'function' ? rootDir : () => rootDir;
   const initialRoot = path.resolve(rootRef());
   if (!fs.existsSync(initialRoot) || !fs.statSync(initialRoot).isDirectory()) {
@@ -143,6 +143,17 @@ function createStaticServer(rootDir, preferredPort = 0, cacheControl = () => 'no
       const requestUrl = new URL(req.url || '/', 'http://127.0.0.1');
       let pathname;
       try { pathname = decodeURIComponent(requestUrl.pathname); } catch { pathname = requestUrl.pathname; }
+      const override = overrides[pathname];
+      if (override) {
+        const body = Buffer.isBuffer(override.body) ? override.body : Buffer.from(String(override.body));
+        res.writeHead(200, {
+          'content-type': override.contentType || 'text/html; charset=utf-8',
+          'content-length': body.length,
+          'cache-control': cacheControl(pathname),
+        });
+        if (req.method === 'HEAD') res.end(); else res.end(body);
+        return;
+      }
       let filePath = path.resolve(root, `.${pathname}`);
       if (filePath !== root && !filePath.startsWith(root + path.sep)) {
         res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); res.end('forbidden'); return;
@@ -513,12 +524,49 @@ async function main() {
     const expectedB = prefixB
       ? walk(path.join(distB, prefixB.replace(/^\.\//, ''))).map((rel) => `/${prefixB.replace(/^\.\//, '')}${rel}`).sort()
       : walk(distB).filter((rel) => rel !== 'index.html').map((rel) => `/${rel}`).sort();
+    const expectedA = prefixA
+      ? walk(path.join(distA, prefixA.replace(/^\.\//, ''))).map((rel) => `/${prefixA.replace(/^\.\//, '')}${rel}`).sort()
+      : [];
 
+    // A is a real previous release: retain its verified graph in B's Pages
+    // artifact, exactly like scripts/retain-page-runtime.mjs does in production.
+    const runtimeLeaves = (dir) => new Map(RUNTIME_FILES
+      .filter((rel) => rel !== 'index.html')
+      .map((rel) => [rel, fs.readFileSync(path.join(dir, rel))]));
+    const graphA = verifyRuntimeGraph({
+      revision: 'release-cache-a',
+      versioned: true,
+      index: fs.readFileSync(path.join(sourceA, 'index.html')),
+      leaves: runtimeLeaves(sourceA),
+    });
+    if (graphA.digest !== (prefixA || '').replace(/^\.\/runtime\//, '').replace(/\/$/, '')) {
+      throw new Error(`release-cache fixture A digest ${graphA.digest} does not match its built index ${prefixA}`);
+    }
+    const pagesB = path.join(fixtures, 'pages-b');
+    packPagesRelease({ distRoot: distB, outRoot: pagesB, graphs: [graphA] });
+
+    // The currently deployed unversioned release: its index is the source
+    // index, so one legacy set represents it during the transition.
+    const legacyIndex = fs.readFileSync(path.join(sourceA, 'index.html'));
+    const graphLegacy = verifyRuntimeGraph({
+      revision: 'release-cache-legacy',
+      versioned: false,
+      index: legacyIndex,
+      leaves: runtimeLeaves(sourceA),
+    });
+    const pagesBLegacy = path.join(fixtures, 'pages-b-legacy');
+    packPagesRelease({ distRoot: distB, outRoot: pagesBLegacy, graphs: [graphLegacy] });
+
+    const overrides = {
+      '/__held-a.html': { body: indexA, contentType: 'text/html; charset=utf-8' },
+      '/__held-legacy.html': { body: legacyIndex, contentType: 'text/html; charset=utf-8' },
+    };
     let activeRoot = distA;
     const served = await createStaticServer(
       () => activeRoot,
       0,
-      (pathname) => (pathname === '/' || pathname.endsWith('.html') ? 'no-cache' : 'public, max-age=600')
+      (pathname) => (pathname === '/' || pathname.endsWith('.html') ? 'no-cache' : 'public, max-age=600'),
+      overrides
     );
     const origin = `http://127.0.0.1:${served.port}`;
 
@@ -536,6 +584,10 @@ async function main() {
       .map((response) => new URL(response.url))
       .filter((url) => url.origin === origin && /\.(?:css|js)$/.test(url.pathname))
       .map((url) => url.pathname))].sort();
+    const statusOf = (assetPath) => {
+      const response = netResponses.find((item) => new URL(item.url).pathname === assetPath);
+      return response ? response.status : null;
+    };
 
     const goto = async (url) => {
       netResponses.length = 0;
@@ -551,6 +603,22 @@ async function main() {
       }
       await sleep(400);
       return snapshot;
+    };
+
+    // Load one held old index at the origin root so its relative asset URLs
+    // resolve against the deployment being tested.
+    const gotoHeld = async (url, pathname) => {
+      netResponses.length = 0;
+      await send('Page.navigate', { url }, sessionId);
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        try {
+          const state = await evaluate(`location.pathname === ${JSON.stringify(pathname)} ? document.readyState : null`);
+          if (state === 'complete') break;
+        } catch {}
+        await sleep(100);
+      }
+      await sleep(400);
     };
 
     try {
@@ -576,8 +644,8 @@ async function main() {
       );
 
       // Same origin, same Chrome profile, no cache clearing: only the served
-      // build changes, exactly like a new Pages deployment.
-      activeRoot = distB;
+      // build changes, exactly like a new Pages deployment. B carries A.
+      activeRoot = pagesB;
       const firstB = await goto(`${origin}/?release=B`);
       record('B marker is actually active after the switch', "marker 'B'", JSON.stringify(firstB), firstB?.marker === 'B');
 
@@ -608,6 +676,61 @@ async function main() {
         const leaked = loadedB.filter((assetPath) => assetPath.startsWith(prefixA.replace(/^\.\//, '/')));
         record('no A-version asset is requested after the switch', '0 A-version URLs', `${leaked.length}${leaked.length ? `: ${leaked.join(',')}` : ''}`, leaked.length === 0);
       }
+
+      // A client that still holds the old A index requests A's graph from the
+      // new deployment. Cache is disabled so this proves the artifact, not
+      // the browser cache, serves every old asset.
+      await send('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
+      await gotoHeld(`${origin}/__held-a.html`, '/__held-a.html');
+      const fetchedA = sameOriginAssets();
+      const statusesA = expectedA.map((assetPath) => ({ path: assetPath, status: statusOf(assetPath) }));
+      record(
+        'held A index still fetches its complete graph from the B deployment',
+        `${expectedA.length} A asset(s) all HTTP 200`,
+        statusesA.map((item) => `${item.path}=${item.status}`).join(', '),
+        expectedA.length > 0
+          && statusesA.every((item) => item.status === 200)
+          && JSON.stringify(fetchedA) === JSON.stringify(expectedA)
+      );
+      await send('Network.setCacheDisabled', { cacheDisabled: false }, sessionId);
+
+      const backB = await goto(`${origin}/?after-held-a=1`);
+      const loadedBackB = sameOriginAssets();
+      record(
+        'the new index still exclusively uses B after serving the held A index',
+        expectedB.join(', '),
+        loadedBackB.join(', '),
+        backB?.marker === 'B' && JSON.stringify(loadedBackB) === JSON.stringify(expectedB)
+      );
+
+      // Transition: the current unversioned index is cached while the first
+      // versioned deployment goes live. It must still resolve at the root.
+      activeRoot = sourceA;
+      const legacyWarm = await goto(`${origin}/?legacy=warm`);
+      record('legacy unversioned release loads before the transition', "marker 'A'", JSON.stringify(legacyWarm), legacyWarm?.marker === 'A');
+      const expectedLegacy = ['/style.css', ...RUNTIME_FILES.filter((rel) => rel.startsWith('src/')).map((rel) => `/${rel}`)].sort();
+
+      activeRoot = pagesBLegacy;
+      await send('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
+      await gotoHeld(`${origin}/__held-legacy.html`, '/__held-legacy.html');
+      const fetchedLegacy = sameOriginAssets();
+      const statusesLegacy = expectedLegacy.map((assetPath) => ({ path: assetPath, status: statusOf(assetPath) }));
+      record(
+        'held legacy index still fetches every unversioned asset from the first versioned deployment',
+        `${expectedLegacy.length} legacy asset(s) all HTTP 200`,
+        statusesLegacy.map((item) => `${item.path}=${item.status}`).join(', '),
+        statusesLegacy.every((item) => item.status === 200)
+          && JSON.stringify(fetchedLegacy) === JSON.stringify(expectedLegacy)
+      );
+      await send('Network.setCacheDisabled', { cacheDisabled: false }, sessionId);
+
+      const transitionB = await goto(`${origin}/?legacy=b`);
+      record(
+        'the versioned index stays active after serving the held legacy index',
+        "marker 'B'",
+        JSON.stringify(transitionB),
+        transitionB?.marker === 'B'
+      );
     } finally {
       ws.removeEventListener('message', capture);
       served.server.close();
