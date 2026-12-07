@@ -8,7 +8,7 @@
  *
  * For every target (public Pages URL and the local production root)
  * it performs at least --samples (default 7) cache-disabled
- * navigations in one isolated Chrome process and records:
+ * navigations and records:
  * - FCP (first contentful paint) from page paint entries, reported
  *   directly in ms since navigation time origin (no custom offset)
  * - app entry readiness, counted separately: state (window.__gravityPark),
@@ -17,9 +17,17 @@
  *   test result with ride status + sample count
  * - network transfer vs interpreted bytes (resource timing transferSize,
  *   encodedBodySize, decodedBodySize)
+ * - native navigation timing (connect/TLS/HTML TTFB) when available
  * - error outcomes (runtime exceptions, console errors, failed loads,
  *   uncaught errors and unhandled rejections)
  * - environment (Chrome version, OS, CPU cores) and network mode
+ *
+ * Modes:
+ * - default: one isolated Chrome process/profile for the whole run
+ * - --fresh-process-per-sample: each trial gets a new Chrome process and
+ *   a unique temporary profile, cleaned up after exit is observed. This
+ *   avoids browser process/connection reuse only; it does not clear the
+ *   OS DNS cache.
  *
  * Trust gates:
  * - cache-disabled must succeed for every sample
@@ -32,7 +40,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +53,9 @@ const DEFAULT_SAMPLES = 7;
 const DEFAULT_READY_TIMEOUT_MS = 15000;
 const DEFAULT_CDP_TIMEOUT_MS = 120000;
 const DEFAULT_VIEWPORT = '1366x900';
+const LAUNCH_TIMEOUT_MS = 20000;
+const EXIT_GRACE_MS = 3000;
+const EXIT_KILL_MS = 2000;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -74,6 +84,7 @@ function warn(...args) { console.warn('[startup-benchmark] WARN:', ...args); }
 function fail(msg) { console.error('[startup-benchmark] FAIL:', msg); }
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 function round3(value) { return Math.round(value * 1000) / 1000; }
+function errorMessage(error) { return error && error.message ? error.message : String(error); }
 
 function parseViewport(value) {
   const match = /^(\d{3,5})x(\d{3,5})$/i.exec(String(value || '').trim());
@@ -92,6 +103,7 @@ function parseArgs(argv) {
     viewport: DEFAULT_VIEWPORT,
     readyTimeoutMs: DEFAULT_READY_TIMEOUT_MS,
     cdpTimeoutMs: DEFAULT_CDP_TIMEOUT_MS,
+    freshProcessPerSample: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -110,6 +122,7 @@ function parseArgs(argv) {
     else if (arg === '--viewport') opts.viewport = next();
     else if (arg === '--ready-timeout') opts.readyTimeoutMs = Number(next());
     else if (arg === '--cdp-timeout') opts.cdpTimeoutMs = Number(next());
+    else if (arg === '--fresh-process-per-sample') opts.freshProcessPerSample = true;
     else if (arg.startsWith('--url=')) opts.url = arg.slice(6);
     else if (arg.startsWith('--root=')) opts.root = arg.slice(7);
     else if (arg.startsWith('--samples=')) opts.samples = Number(arg.slice(9));
@@ -123,6 +136,7 @@ function parseArgs(argv) {
   }
   if (!Number.isInteger(opts.samples) || opts.samples < 7) throw new Error('--samples must be an integer of at least 7');
   if (!(opts.readyTimeoutMs > 0) || !(opts.cdpTimeoutMs > 0)) throw new Error('timeouts must be positive');
+  if (opts.freshProcessPerSample && opts.profile) throw new Error('--profile cannot be combined with --fresh-process-per-sample');
   parseViewport(opts.viewport);
   return opts;
 }
@@ -140,6 +154,7 @@ Options:
   --viewport <WxH>        Viewport (default: ${DEFAULT_VIEWPORT})
   --ready-timeout <ms>    Readiness timeout per navigation (default: ${DEFAULT_READY_TIMEOUT_MS})
   --cdp-timeout <ms>     CDP command timeout (default: ${DEFAULT_CDP_TIMEOUT_MS})
+  --fresh-process-per-sample  New Chrome process and temporary profile per trial
   --help                 Show this help
 
 The script owns only scripts/startup-benchmark.mjs.
@@ -181,17 +196,6 @@ function httpGet(url, timeoutMs = 5000) {
     });
     req.on('error', reject);
     req.setTimeout(timeoutMs, () => req.destroy(new Error(`timeout fetching ${url}`)));
-  });
-}
-
-async function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
   });
 }
 
@@ -405,12 +409,29 @@ const RESOURCE_EXPR = `(() => {
   }));
 })()`;
 
+const NAV_EXPR = `(() => {
+  const nav = typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
+    ? performance.getEntriesByType('navigation')[0] : null;
+  if (!nav) return null;
+  const out = {};
+  for (const key of ['connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'nextHopProtocol']) {
+    out[key] = nav[key];
+  }
+  return out;
+})()`;
+
 function connectCdp(wsUrl, timeoutMs) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);
     const pending = new Map();
     const messages = [];
     let nextId = 1;
+    let opened = false;
+    const handshakeTimeout = Math.min(timeoutMs, LAUNCH_TIMEOUT_MS);
+    const handshakeTimer = setTimeout(() => {
+      try { ws.close(); } catch {}
+      reject(new Error(`CDP websocket handshake timed out after ${handshakeTimeout}ms`));
+    }, handshakeTimeout);
     const client = {
       messages,
       send(method, params = {}, sessionId = null) {
@@ -441,8 +462,9 @@ function connectCdp(wsUrl, timeoutMs) {
         try { if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close(); } catch {}
       },
     };
-    ws.onopen = () => resolve(client);
-    ws.onerror = () => reject(new Error('CDP websocket error'));
+    ws.onopen = () => { opened = true; clearTimeout(handshakeTimer); resolve(client); };
+    ws.onerror = () => { clearTimeout(handshakeTimer); if (!opened) reject(new Error('CDP websocket error')); };
+    ws.onclose = () => { clearTimeout(handshakeTimer); if (!opened) reject(new Error('CDP websocket closed before it opened')); };
     ws.onmessage = (event) => {
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
@@ -544,8 +566,115 @@ function collectSampleErrors(cdp, sessionId) {
   return errors;
 }
 
+function chromeArgs(profile) {
+  return [
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    '--headless=new',
+    '--disable-gpu',
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+  ];
+}
+
+// Chrome writes the actual port and browser websocket path into the owned
+// profile. Reading that file avoids racing a separately probed free port and
+// never targets a Chrome other than the one we spawned. Every profile used
+// here is newly created, so the file cannot belong to an earlier Chrome.
+function readDevToolsActivePort(profile) {
+  try {
+    const [portLine, wsPath] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').trim().split(/\r?\n/);
+    const port = Number(portLine);
+    return Number.isInteger(port) && port > 0 && wsPath && wsPath.startsWith('/') ? { port, wsPath } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function waitForDevTools(profile, proc, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      throw new Error(`Chrome exited before opening its debug endpoint (code=${proc.exitCode}, signal=${proc.signalCode})`);
+    }
+    const active = readDevToolsActivePort(profile);
+    if (active) return active;
+    await sleep(100);
+  }
+  throw new Error(`Chrome debug endpoint unavailable after ${timeoutMs}ms`);
+}
+
+// Starts one owned Chrome process. On failure the context is still returned
+// with .error set so the caller can always await closeOwnedChrome(ctx).
+async function startChrome({ chromePath, profile, cdpTimeoutMs }) {
+  const proc = spawn(chromePath, chromeArgs(profile), { stdio: 'ignore' });
+  const ctx = { proc, cdp: null, port: null, versionInfo: null, error: null };
+  const spawnFailure = await new Promise((resolve) => {
+    proc.once('spawn', () => resolve(null));
+    proc.once('error', (error) => resolve(error));
+  });
+  if (spawnFailure) {
+    ctx.error = spawnFailure;
+    return ctx;
+  }
+  try {
+    const active = await waitForDevTools(profile, proc, Math.min(cdpTimeoutMs, LAUNCH_TIMEOUT_MS));
+    ctx.port = active.port;
+    ctx.cdp = await connectCdp(`ws://127.0.0.1:${active.port}${active.wsPath}`, cdpTimeoutMs);
+    ctx.versionInfo = await ctx.cdp.send('Browser.getVersion');
+  } catch (error) {
+    ctx.error = error;
+  }
+  return ctx;
+}
+
+function waitForExit(proc, timeoutMs) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let timer = null;
+    const onExit = () => { clearTimeout(timer); resolve(true); };
+    timer = setTimeout(() => {
+      proc.removeListener('exit', onExit);
+      resolve(false);
+    }, timeoutMs);
+    proc.once('exit', onExit);
+  });
+}
+
+// Closes only the CDP connection and the process handle we own. Escalates,
+// waits for the exit event, and reports anything that did not work.
+async function closeOwnedChrome(ctx) {
+  if (!ctx) return;
+  const problems = [];
+  try { ctx.cdp?.close(); } catch (error) { problems.push(`CDP close failed: ${errorMessage(error)}`); }
+  const { proc } = ctx;
+  if (proc?.pid !== undefined && proc.exitCode === null && proc.signalCode === null) {
+    for (const [signal, waitMs] of [['SIGTERM', EXIT_GRACE_MS], ['SIGKILL', EXIT_KILL_MS]]) {
+      try { proc.kill(signal); } catch (error) {
+        if (error.code !== 'ESRCH') problems.push(`${signal} failed: ${errorMessage(error)}`);
+      }
+      if (await waitForExit(proc, waitMs)) break;
+      if (signal === 'SIGKILL') problems.push(`Chrome pid ${proc.pid} did not exit after SIGKILL`);
+    }
+  }
+  if (problems.length) throw new Error(problems.join('; '));
+}
+
+function environmentFromVersionInfo(info) {
+  return {
+    chrome: info.product || info.Browser || info['User-Agent'] || 'unknown',
+    userAgent: info.userAgent || info['User-Agent'] || null,
+    platform: os.platform(),
+    release: os.release(),
+    arch: os.arch(),
+    cpuCores: os.cpus().length,
+  };
+}
+
 async function runSample(cdp, targetUrl, viewport, opts) {
-  const { index, readyTimeoutMs } = opts;
+  const { index, readyTimeoutMs, freshProcess = null } = opts;
   const created = await cdp.send('Target.createTarget', { url: 'about:blank' });
   const targetId = created.targetId;
   const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
@@ -582,9 +711,11 @@ async function runSample(cdp, targetUrl, viewport, opts) {
     diskCacheResponses: 0,
     serviceWorkerResponses: 0,
     resources: [],
+    navigationTiming: null,
     errors: [],
     ready: false,
   };
+  if (freshProcess) sample.freshProcess = freshProcess;
 
   try {
     await cdp.send('Page.enable', {}, sessionId);
@@ -688,6 +819,21 @@ async function runSample(cdp, targetUrl, viewport, opts) {
     sample.encodedBytes = sumValues(sample.resources.map((r) => r.encodedBodySize));
     sample.decodedBytes = sumValues(sample.resources.map((r) => r.decodedBodySize));
 
+    // Native navigation timing. Derived values are kept only when the
+    // underlying phases are present and ordered.
+    const nav = await evaluate(cdp, sessionId, NAV_EXPR).catch(() => null);
+    if (nav && typeof nav === 'object') {
+      const num = (value) => typeof value === 'number' && Number.isFinite(value);
+      const delta = (from, to) => num(nav[from]) && num(nav[to]) && nav[from] > 0 && nav[to] >= nav[from]
+        ? round3(nav[to] - nav[from]) : null;
+      sample.navigationTiming = {
+        ...nav,
+        connectMs: delta('connectStart', 'connectEnd'),
+        tlsMs: delta('secureConnectionStart', 'connectEnd'),
+        htmlTtfbMs: delta('requestStart', 'responseStart'),
+      };
+    }
+
     // Page-side init errors + CDP protocol errors.
     const storeInfo = await evaluate(cdp, sessionId, START_INFO_EXPR).catch(() => null);
     const initErrors = storeInfo && Array.isArray(storeInfo.errors) ? storeInfo.errors : [];
@@ -742,6 +888,45 @@ async function runSample(cdp, targetUrl, viewport, opts) {
   return sample;
 }
 
+// One trial in a new Chrome process with its own temporary profile. The
+// profile folder is removed only after the owned process exit is observed.
+async function runFreshSample(targetUrl, index, opts) {
+  const profile = fs.mkdtempSync(path.join(OUT_DIR, 'chrome-profile-'));
+  let chrome = null;
+  let sample = null;
+  let failure = null;
+  try {
+    chrome = await startChrome({ chromePath: opts.chromePath, profile, cdpTimeoutMs: opts.cdpTimeoutMs });
+    if (chrome.error) throw chrome.error;
+    if (!opts.environment && chrome.versionInfo) opts.environment = environmentFromVersionInfo(chrome.versionInfo);
+    sample = await runSample(chrome.cdp, targetUrl, opts.viewport, {
+      index,
+      readyTimeoutMs: opts.readyTimeoutMs,
+      freshProcess: { pid: chrome.proc.pid ?? null, debugPort: chrome.port, profile },
+    });
+  } catch (error) {
+    failure = error;
+  }
+
+  const cleanupProblems = [];
+  try { await closeOwnedChrome(chrome); } catch (error) { cleanupProblems.push(errorMessage(error)); }
+  const stillRunning = chrome?.proc.pid && chrome.proc.exitCode === null && chrome.proc.signalCode === null;
+  if (!stillRunning) {
+    try {
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch (error) {
+      cleanupProblems.push(`remove profile: ${errorMessage(error)}`);
+    }
+  }
+  if (cleanupProblems.length) {
+    const cleanupError = `fresh-process cleanup failed: ${cleanupProblems.join('; ')}`;
+    throw new Error(failure ? `${errorMessage(failure)}; ${cleanupError}` : cleanupError);
+  }
+  if (failure) throw failure;
+  sample.freshProcess.exited = true;
+  return sample;
+}
+
 async function runTarget(cdp, target, opts) {
   const { name, url, networkMode } = target;
   const targetResult = {
@@ -755,11 +940,12 @@ async function runTarget(cdp, target, opts) {
     failures: [],
   };
 
+  const nextSample = opts.freshProcessPerSample
+    ? (index) => runFreshSample(url, index, opts)
+    : (index) => runSample(cdp, url, opts.viewport, { index, readyTimeoutMs: opts.readyTimeoutMs });
+
   for (let i = 0; i < opts.samples; i += 1) {
-    const sample = await runSample(cdp, url, opts.viewport, {
-      index: i + 1,
-      readyTimeoutMs: opts.readyTimeoutMs,
-    });
+    const sample = await nextSample(i + 1);
     targetResult.samples.push(sample);
     log(
       `[${name}] sample ${sample.index}/${opts.samples}: ` +
@@ -768,10 +954,12 @@ async function runTarget(cdp, target, opts) {
       `click=${sample.runTestClickMs}ms result=${sample.runTestResultMs}ms clickToResult=${sample.clickToResultMs}ms ` +
       `status=${sample.rideStatus || 'n/a'} samples=${sample.sampleCount} ` +
       `bytes(t/e/d)=${sample.transferredBytes}/${sample.encodedBytes}/${sample.decodedBytes} ` +
-      `errors=${sample.errors.length} ok=${sample.runTestOk} ready=${sample.ready}`
+      `errors=${sample.errors.length} ok=${sample.runTestOk} ready=${sample.ready}` +
+      (sample.freshProcess ? ` pid=${sample.freshProcess.pid} profile=${path.basename(sample.freshProcess.profile)}` : '')
     );
   }
 
+  if (!targetResult.environment && opts.environment) targetResult.environment = opts.environment;
   targetResult.summary = summarize(targetResult.samples);
   targetResult.failures = collectTargetFailures(targetResult, opts.samples);
   targetResult.ok = targetResult.failures.length === 0;
@@ -841,28 +1029,22 @@ async function main() {
   const chromePath = findChrome(opts.chrome);
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
-  // Clean isolated project-local profile per run.
-  const profile = opts.profile ? path.resolve(opts.profile) : fs.mkdtempSync(path.join(OUT_DIR, 'chrome-profile-'));
+  // Default mode owns one isolated project-local profile for the run; fresh
+  // mode creates a unique temporary profile per trial instead.
+  const profile = opts.freshProcessPerSample
+    ? null
+    : (opts.profile ? path.resolve(opts.profile) : fs.mkdtempSync(path.join(OUT_DIR, 'chrome-profile-')));
   if (opts.profile) fs.mkdirSync(profile);
 
-  const port = await getFreePort();
-  const chromeProc = spawn(chromePath, [
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${profile}`,
-    '--headless=new',
-    '--disable-gpu',
-    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-extensions',
-  ], { stdio: 'ignore' });
-
+  let chrome = null;
   let cdp = null;
   let server = null;
+  const mode = opts.freshProcessPerSample ? 'fresh-process-per-sample' : 'shared-process';
   const report = {
     ok: false,
     script: 'scripts/startup-benchmark.mjs',
     generatedAt: new Date().toISOString(),
+    mode,
     environment: null,
     config: {
       url: opts.url,
@@ -872,13 +1054,20 @@ async function main() {
       readyTimeoutMs: opts.readyTimeoutMs,
       cdpTimeoutMs: opts.cdpTimeoutMs,
       chromePath,
-      profile,
+      profile: profile || '(per-sample temporary profiles)',
+      freshProcessPerSample: opts.freshProcessPerSample,
     },
-    limitations: [
-      'Trials disable HTTP caching. Browser connections may be reused.',
-      'Result timing includes the delay until the browser probe observes the result.',
-      'Runtime hashes verify the locally served build.',
-    ],
+    limitations: opts.freshProcessPerSample
+      ? [
+          'Each trial launches a new dedicated Chrome process with a temporary unique profile; the OS DNS cache is not cleared.',
+          'Result timing includes the delay until the browser probe observes the result.',
+          'Runtime hashes verify the locally served build.',
+        ]
+      : [
+          'Trials disable HTTP caching. Browser connections may be reused.',
+          'Result timing includes the delay until the browser probe observes the result.',
+          'Runtime hashes verify the locally served build.',
+        ],
     targets: [],
     localRuntimeFiles: runtimeFiles,
     failures: [],
@@ -886,28 +1075,12 @@ async function main() {
   };
 
   try {
-    let versionInfo = null;
-    const versionDeadline = Date.now() + 20000;
-    while (!versionInfo && Date.now() < versionDeadline) {
-      try {
-        const res = await httpGet(`http://127.0.0.1:${port}/json/version`);
-        if (res.status === 200 && res.body) versionInfo = JSON.parse(res.body);
-      } catch {}
-      await sleep(200);
+    if (!opts.freshProcessPerSample) {
+      chrome = await startChrome({ chromePath, profile, cdpTimeoutMs: opts.cdpTimeoutMs });
+      if (chrome.error) throw chrome.error;
+      cdp = chrome.cdp;
+      report.environment = environmentFromVersionInfo(chrome.versionInfo);
     }
-    if (!versionInfo || !versionInfo.webSocketDebuggerUrl) {
-      throw new Error('Chrome debug endpoint unavailable');
-    }
-
-    cdp = await connectCdp(versionInfo.webSocketDebuggerUrl, opts.cdpTimeoutMs);
-    report.environment = {
-      chrome: versionInfo.Browser || versionInfo['User-Agent'] || 'unknown',
-      userAgent: versionInfo['User-Agent'] || null,
-      platform: os.platform(),
-      release: os.release(),
-      arch: os.arch(),
-      cpuCores: os.cpus().length,
-    };
 
     server = await createStaticServer(rootResolved);
     // Confirm the server is serving the exact dist root we intended.
@@ -921,20 +1094,37 @@ async function main() {
       { name: 'local-dist', url: server.url, networkMode: 'loopback (dist build)' },
     ];
 
+    const targetOpts = {
+      environment: report.environment,
+      viewport: opts.viewport,
+      samples: opts.samples,
+      readyTimeoutMs: opts.readyTimeoutMs,
+      cdpTimeoutMs: opts.cdpTimeoutMs,
+      chromePath,
+      freshProcessPerSample: opts.freshProcessPerSample,
+    };
+
     for (const target of targets) {
-      const result = await runTarget(cdp, target, {
-        environment: report.environment,
-        viewport: opts.viewport,
-        samples: opts.samples,
-        readyTimeoutMs: opts.readyTimeoutMs,
-      });
+      const result = await runTarget(cdp, target, targetOpts);
       report.targets.push(result);
+    }
+    if (!report.environment) {
+      report.environment = targetOpts.environment || {
+        chrome: 'unknown',
+        userAgent: null,
+        platform: os.platform(),
+        release: os.release(),
+        arch: os.arch(),
+        cpuCores: os.cpus().length,
+      };
     }
 
     report.failures = report.targets.flatMap((t) => t.failures);
     if (JSON.stringify(verifyBuildRuntime(rootResolved)) !== JSON.stringify(runtimeFiles)) {
       report.failures.push('local runtime changed during measurement');
     }
+    await closeOwnedChrome(chrome);
+    chrome = null;
     report.ok = report.failures.length === 0 && report.targets.length === targets.length;
     report.conclusion = reportConclusion(report);
 
@@ -965,15 +1155,19 @@ async function main() {
       process.exitCode = 1;
     }
   } catch (error) {
-    report.failures.push(String(error && error.message ? error.message : error));
+    report.failures.push(errorMessage(error));
     report.ok = false;
     report.conclusion = reportConclusion(report);
     try { fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n'); } catch {}
     throw error;
   } finally {
-    if (cdp) cdp.close();
     if (server) { try { server.server.close(); } catch {} }
-    try { chromeProc.kill(); } catch {}
+    if (chrome) {
+      try { await closeOwnedChrome(chrome); } catch (error) {
+        warn(`Chrome cleanup failed: ${errorMessage(error)}`);
+        process.exitCode = 1;
+      }
+    }
   }
 }
 

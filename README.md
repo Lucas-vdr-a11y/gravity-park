@@ -106,6 +106,8 @@ Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-
 
 Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In seven Pages trials per layout on release `99e5e4b`, the median click took 308 ms on desktop and 305 ms at 390 px. The slowest clicks took 1,087 and 844 ms respectively. The first desktop navigation exceeded one second. The six later desktop clicks took 296 to 315 ms. These timings come from one laptop and connection.
 
+Add `--fresh-process-per-sample` to give every trial its own Chrome process and temporary profile. The report includes connect, TLS, and HTML time to first byte when the browser exposes those timings. The run checks that each owned process exits and removes its profile. Chrome starts fresh for each trial while the operating system's DNS cache remains available.
+
 ### Visitor stress test
 
 Run `npm run build`, then run `node scripts/guest-benchmark.mjs --build dist --fixture wide --duration 12000 --out .night/guest-benchmark/wide.json` with Chrome installed. The benchmark loads the built game and measures its normal Park animation loop with 5,000 synthetic visitors on a connected 158-tile path network. The report records movement, render counts, frame timings, and hashes of the served files.
