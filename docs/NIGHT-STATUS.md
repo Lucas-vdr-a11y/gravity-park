@@ -1,10 +1,10 @@
 # Overnight handoff
 
-1. Public `main` has 59 verified first-parent merges through `1e3c3de`. All 31 deployed files match the 851,168-byte artifact, including two prior runtimes. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47741325510).
+1. Public `main` has 60 verified first-parent merges through `a6ee7d0`. All 31 deployed files match the 851,168-byte artifact, including two prior runtimes. [CI and deploy](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47743244630).
 2. The public phone restored an open day-3 park with 60 guests, €3,896.59 and the same save hash. The full public browser run passed 186 checks across 31 groups, including canonical runtime observations on both loads in each group. The latest Node run passed 221 tests.
 3. The deterministic physics run independently checked signed forces across 14,751,636 samples from 4,300 catalog routes, with 211 complete rides, 2,273 rollbacks, 1,816 stalls and no failed drafts. Two paid parks operated for 14 days each and their saves survived reload byte for byte. [Played parks](../README.md#compare-two-parks-over-14-days).
 4. The current runtime ran 5,000 synthetic visitors through 720 production animation frames at 60.00 fps. Draw p95 was 1.10 ms with zero dropped frames and long tasks. Across seven Pages navigations per size, the slowest trusted test clicks arrived at 646.8 ms desktop and 880.1 ms at 390 px.
-5. Refresh the ten primary screenshot references from the verified build and repeat the live checks after the next runtime change. Freeze large changes at 07:00 CET and finish the evidence by 08:00 CET. At 04:20 CET the worktree-aware loop measured 13.25 GB against the 50 GB limit.
+5. Ten primary references match the approved runtime. Repeat the live checks after the next runtime change. Freeze large changes at 07:00 CET and finish the evidence by 08:00 CET. At 04:36 CET the worktree-aware loop measured 13.51 GB against the 50 GB limit.
 
 All runtime work stays within this directory. Existing provider accounts only. No signup, no paid tokens/credits. DeepSeek excluded from new jobs. GitHub Pages workflow source is enabled.
 
