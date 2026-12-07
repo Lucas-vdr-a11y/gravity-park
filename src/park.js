@@ -185,6 +185,9 @@ export function normalizePark(park) {
   ledger.profit = roundMoney(ledger.revenue - ledger.energy - ledger.maintenance - ledger.other);
   const facilities = cloneFacilities(src.facilities).slice(0, MAX_FACILITIES);
   const guests = clamp(toInt(src.guests, 0), 0, MAX_DAILY_GUESTS);
+  const message = cleanMessage(src.message);
+  // Before receipts had their own field, the latest invoice was the park message.
+  const legacyReceipt = /^Day \d+: \d+ guests, revenue /.test(message) ? message : '';
   return {
     cash: roundMoney(clamp(toFinite(src.cash, START_CASH), -1000000, 1000000000)),
     day: clamp(toInt(src.day, 1), 1, 1000000),
@@ -195,7 +198,8 @@ export function normalizePark(park) {
     facilities,
     ledger,
     open: Boolean(src.open),
-    message: cleanMessage(src.message, ''),
+    message,
+    lastDayMessage: cleanMessage(src.lastDayMessage, legacyReceipt),
     scenario: cloneScenario(src.scenario),
     cohortMemory: normalizeCohortMemory(src.cohortMemory),
     cohortCounts: normalizeCohortCounts(src.cohortCounts, guests),
@@ -936,5 +940,6 @@ export function advanceDay(parkInput, summary) {
   if (dayResult.incidents > 0) statusParts.push('incident reported');
   if (next.wear > 75) statusParts.push('maintenance needed');
 
-  return withMessage(scenarioProgress(next, checked), `${statusParts.join(', ')}.`);
+  const operated = withMessage(scenarioProgress(next, checked), `${statusParts.join(', ')}.`);
+  return { ...operated, lastDayMessage: operated.message };
 }

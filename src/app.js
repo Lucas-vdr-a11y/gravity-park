@@ -736,6 +736,7 @@ function setPriceValue(price) {
   }
   const res = setPrice(state.park, Number(price));
   if (res) state.park = res;
+  if (res?.message) status(res.message);
   renderAll();
   autosave();
 }
@@ -1122,6 +1123,8 @@ function renderSummary() {
 }
 
 function renderParkDetails() {
+  const { lastDayMessage, message } = state.park;
+  const receipt = lastDayMessage || message || "Open the park to see today's numbers.";
   const ledger = state.park.ledger || {};
   const key = [
     ledger.revenue,
@@ -1130,7 +1133,7 @@ function renderParkDetails() {
     ledger.other,
     ledger.profit,
     state.park.wear,
-    state.park.message,
+    receipt,
   ].join('|');
   if (ui.parkDetailsKey === key) return;
   ui.parkDetailsKey = key;
@@ -1141,7 +1144,7 @@ function renderParkDetails() {
     setText(el, `${formatNumber(state.park.wear, 1)}%`);
   });
   const empty = document.querySelector('#park-details .empty');
-  setText(empty, state.park.message || 'Open the park to see today\'s numbers.');
+  setText(empty, receipt);
 }
 
 function renderScenario() {
@@ -1200,12 +1203,16 @@ function renderControls() {
     state.history.length,
     state.track.length,
     state.park.open,
+    state.sharedImport,
     state.animating,
     state.rideVersion,
     state.park.price,
   ].join('|');
   if (ui.controlsKey === key) return;
   ui.controlsKey = key;
+  const returnButton = document.querySelector('[data-action="return-to-my-park"]');
+  if (returnButton) returnButton.hidden = !state.sharedImport;
+
   const undoButton = document.querySelector('[data-action="undo"]');
   if (undoButton) undoButton.disabled = state.historyIndex <= 0;
   const redoButton = document.querySelector('[data-action="redo"]');
@@ -1414,6 +1421,17 @@ function closeHelp() {
   if (dialog && typeof dialog.close === 'function' && dialog.open) dialog.close();
 }
 
+function returnToMyPark() {
+  if (!state.sharedImport) return;
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('track')) {
+    url.searchParams.delete('track');
+    window.location.replace(url);
+    return;
+  }
+  window.location.reload();
+}
+
 function handleAction(action, button) {
   switch (action) {
     case 'test': runTest(); break;
@@ -1426,6 +1444,7 @@ function handleAction(action, button) {
     case 'open': operateRide(); break;
     case 'next-day': doAdvanceDay(); break;
     case 'maintain': doMaintain(); break;
+    case 'return-to-my-park': returnToMyPark(); break;
     case 'zoom-in': zoomToFocus(1); break;
     case 'zoom-out': zoomToFocus(-1); break;
     case 'zoom-reset': state.renderer?.reset(); renderScene(true); break;

@@ -36,7 +36,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REQUIRED_RUNTIME_FILES } from './runtime-files.mjs';
+import { inspectRelease } from './release-runtime.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(ROOT, '.night', 'startup-benchmark');
@@ -196,21 +196,19 @@ async function getFreePort() {
 }
 
 function verifyBuildRuntime(root) {
-  if (root === ROOT) throw new Error('use the built dist directory as the local target');
+  if (path.resolve(root) === ROOT) throw new Error('use the built dist directory as the local target');
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`local static root does not exist or is not a directory: ${root}`);
   }
-  return REQUIRED_RUNTIME_FILES.map((rel) => {
-    const file = path.join(root, rel);
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
-      throw new Error(`local static root is missing ${rel} (expected exact dist build): ${root}`);
-    }
-    const data = fs.readFileSync(file);
-    if (!data.equals(fs.readFileSync(path.join(ROOT, rel)))) {
-      throw new Error(`local build is out of date for ${rel}. Run npm run build.`);
-    }
-    return { file: rel, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') };
-  });
+  const release = inspectRelease({ distRoot: root, sourceRoot: ROOT });
+  if (!release.ok) {
+    throw new Error(`local static root is not the exact current release (${release.errors.join('; ')}). Run npm run build.`);
+  }
+  const index = fs.readFileSync(path.join(root, 'index.html'));
+  return [
+    { file: 'index.html', bytes: index.length, sha256: createHash('sha256').update(index).digest('hex') },
+    ...release.activeFiles.map((file) => ({ file: file.path, bytes: file.bytes, sha256: file.sha256 })),
+  ];
 }
 
 function createStaticServer(root) {

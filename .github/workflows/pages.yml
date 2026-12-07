@@ -13,18 +13,28 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
+      # Bounded first-parent history: the Pages packaging retains up to two
+      # previous runtime graphs (10 minute index cache) and fails closed when
+      # this depth cannot reach them.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 32
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm test
       - run: npm run build
-      # Only main pushes produce a Pages artifact, and only from the verified dist.
+      # dist stays the exact active-only release; the Pages artifact is a
+      # separate directory with bounded prior graphs for cached old indexes.
+      - name: Package Pages artifact with bounded runtime retention
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node scripts/retain-page-runtime.mjs --dist dist --out "$RUNNER_TEMP/pages-artifact"
+      # Only main pushes produce a Pages artifact, and only from the verified package.
       - name: Upload Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: ${{ runner.temp }}/pages-artifact
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
