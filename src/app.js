@@ -505,7 +505,7 @@ function runTest() {
   if (!state.sharedImport) autosave();
 }
 
-function recoverTestedRide() {
+function recoverTestedRide(preserveStatus = false) {
   if (!state.park.open) return;
   const checked = validateCandidate(state.track);
   if (!checked.ok) {
@@ -529,6 +529,8 @@ function recoverTestedRide() {
   if (closure) {
     status(closure);
     autosave();
+  } else if (!preserveStatus) {
+    status('Saved park restored. The park is open.');
   }
 }
 
@@ -1421,12 +1423,12 @@ function decodeSharedTrack(encoded) {
 function applyUrlImport() {
   const params = new URLSearchParams(window.location.search);
   const encoded = params.get('track');
-  if (!encoded) return;
+  if (!encoded) return false;
   const shared = decodeSharedTrack(encoded);
   if (!shared) {
     state.sharedImport = false;
     status('The shared track link is invalid or unsupported.');
-    return;
+    return true;
   }
   if (!state.sharedImport) state.paidTrack = cloneTrack(state.track);
   state.track = cloneTrack(shared.ids);
@@ -1441,6 +1443,7 @@ function applyUrlImport() {
     window.history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
   } catch {}
   status('Shared track preview. Run a free test. Edit the track or open the park to apply its construction cost.');
+  return true;
 }
 
 async function copyText(text) {
@@ -1931,11 +1934,11 @@ function init() {
   // The telemetry slider's tabindex follows its empty/available state in syncChartA11y.
 
   loadSavedState();
-  applyUrlImport();
+  const importStatusShown = applyUrlImport();
   if (state.sharedImport) resetHistory(state.paidTrack || state.track);
   else resetHistory();
   wireControls();
-  if (!state.sharedImport) recoverTestedRide();
+  if (!state.sharedImport) recoverTestedRide(importStatusShown);
   rebuildCrowd();
   setWorkspaceMode(state.mode, { render: false });
   renderAll();

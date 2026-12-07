@@ -359,3 +359,10 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - De browsertest vergelijkt bij iedere groep zowel de eerste als de tweede paginalading met de volledige lijst spelbestanden. Een ontbrekende afhankelijkheid of een versiewissel tussen de twee ladingen levert een fout op. De cacheproef ging van 13 naar 15 geslaagde controles. Een Chrome-proces waarvan de debugger niet antwoordt wordt binnen de eigen tijdslimiet opgeruimd.
 - De herhaalbare 4.300-banenproef rekent nu de getekende verticale en laterale G terug naar de ongebankte assen en bepaalt de langsbelasting onafhankelijk uit snelheids- en hoogteverschillen. Alle 14.751.636 regels slagen. De grootste gemeten afwijking in de onafhankelijke controle was 1,3 × 10⁻¹³ G.
 - In de combinatie met de veertiendaagse speelproef slagen 154 browsercontroles in 31 groepen en 221 Node-tests. Alle 145 eerdere browsercontroles zijn behouden. De 31 groepen zagen bij beide navigeerstappen dezelfde volledige runtime.
+
+- Merge 58 `71a05c3` staat live met dezelfde speelruntime en een pakket van 850.403 bytes. De onafhankelijke controles voor de browserlading en de G-krachten staan in main. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47741023729).
+
+## Bevestiging na herstel van een open park · 7 december 2026, 04:16 CET
+
+- Een veilig hersteld park meldt dat het open is. Dag, gasten, kas, grootboek, bewaarde baan, geteste meetpunten en de opslagbytes blijven gelijk. Een ongeldige gedeelde link houdt zijn waarschuwing. Een onveilig opgeslagen park krijgt de sluitingsreden. [Desktop](docs/screenshots/restored-open-park.png) · [Telefoon](docs/screenshots/mobile-restored-open-park.png).
+- Op de oude runtime faalde alleen de nieuwe bevestiging. De test met de herstelde melding, gedeelde voorvertoning, terminal- en telefoonfeedback leverde samen 48 geslaagde controles met versiecontrole op.
