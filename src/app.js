@@ -58,6 +58,7 @@ const ui = {
   timelineKey: null,
   sceneKey: null,
   chartKey: null,
+  chartA11yKey: null,
   topbarKey: null,
   budgetKey: null,
   pieceStateKey: null,
@@ -1318,19 +1319,62 @@ function formatSignedG(value) {
   return `${value < 0 && magnitude !== '0.00' ? '-' : '+'}${magnitude}`;
 }
 
-function renderChart() {
-  if (!state.chart) return;
-  const key = `${state.rideVersion}|${state.progress ?? 'none'}|${state.rideSamples?.length || 0}`;
-  if (ui.chartKey === key) return;
-  ui.chartKey = key;
-  state.chart.draw(state.rideSamples || [], state.progress);
-  const readout = $('sample-readout');
-  if (!readout) return;
-  const sample = state.rideSamples?.[state.progress];
-  readout.hidden = !sample;
-  setText(readout, sample
+const EMPTY_SAMPLE_TEXT = 'No ride samples yet';
+
+function sampleReadoutText(sample) {
+  return sample
     ? `${formatNumber(sample.s, 1)} m · ${formatSignedG(sample.verticalG)} G vertical · ${formatSignedG(sample.lateralG)} G lateral`
-    : '');
+    : '';
+}
+
+// The telemetry canvas is the one control for the selected force sample.
+// Its accessible value is the sample index; aria-valuetext carries the same
+// distance/vertical/lateral text the visible readout shows.
+function syncChartA11y(sample, index, max) {
+  const canvas = state.telemetryCanvas;
+  if (!canvas) return;
+  const text = sample ? sampleReadoutText(sample) : EMPTY_SAMPLE_TEXT;
+  const key = sample ? `${index}|${max}|${text}` : 'empty';
+  if (ui.chartA11yKey === key) return;
+  ui.chartA11yKey = key;
+  if (!sample) {
+    canvas.setAttribute('aria-disabled', 'true');
+    canvas.setAttribute('tabindex', '-1');
+    canvas.setAttribute('aria-valuemin', '0');
+    canvas.setAttribute('aria-valuemax', '0');
+    canvas.setAttribute('aria-valuenow', '0');
+    canvas.setAttribute('aria-valuetext', EMPTY_SAMPLE_TEXT);
+    return;
+  }
+  canvas.removeAttribute('aria-disabled');
+  canvas.setAttribute('tabindex', '0');
+  canvas.setAttribute('aria-valuemin', '0');
+  canvas.setAttribute('aria-valuemax', String(Math.max(0, max)));
+  canvas.setAttribute('aria-valuenow', String(index));
+  canvas.setAttribute('aria-valuetext', text);
+}
+
+function renderChart() {
+  const samples = state.rideSamples || [];
+  const index = Number.isInteger(state.progress) ? state.progress : null;
+  const sample = index != null ? samples[index] : null;
+  if (state.chart) {
+    const key = `${state.rideVersion}|${index ?? 'none'}|${samples.length}`;
+    if (ui.chartKey !== key) {
+      ui.chartKey = key;
+      state.chart.draw(samples, index);
+      const readout = $('sample-readout');
+      if (readout) {
+        readout.hidden = !sample;
+        setText(readout, sampleReadoutText(sample));
+      }
+    }
+  }
+  // A focused slider that changes value on every animation frame would flood
+  // screen readers. Hold the value at the last chosen sample while playback
+  // runs, then resync once it pauses or ends; the existing status region
+  // already reports the end of playback.
+  if (!state.animating) syncChartA11y(sample, index, samples.length - 1);
 }
 
 
@@ -1706,12 +1750,12 @@ function onCanvasKey(event) {
 function onChartKey(event) {
   if (!state.rideSamples || !state.rideSamples.length) return;
   const large = event.shiftKey ? 10 : 1;
-  if (event.key === 'ArrowLeft') {
-    event.preventDefault();
-    scrubBy(-large);
-  } else if (event.key === 'ArrowRight') {
+  if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
     event.preventDefault();
     scrubBy(large);
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    scrubBy(-large);
   } else if (event.key === 'Home') {
     event.preventDefault();
     scrubTo(0);
@@ -1858,7 +1902,7 @@ function init() {
   state.canvas = $('park-canvas');
   state.telemetryCanvas = $('telemetry-canvas');
   if (state.canvas) state.canvas.setAttribute('tabindex', '0');
-  if (state.telemetryCanvas) state.telemetryCanvas.setAttribute('tabindex', '0');
+  // The telemetry slider's tabindex follows its empty/available state in syncChartA11y.
 
   loadSavedState();
   applyUrlImport();

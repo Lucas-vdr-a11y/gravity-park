@@ -887,8 +887,8 @@ async function main() {
     await sleep(120);
     return { ok: true };
   }
-  async function pressKey(key, code, vk, text) {
-    const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+  async function pressKey(key, code, vk, text, modifiers = 0) {
+    const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(text ? { text } : {}) }, sessionId);
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, sessionId);
     await sleep(120);
@@ -1951,6 +1951,209 @@ async function main() {
     );
     await resetApp(urlArg);
 
+  }
+
+  async function groupChartAccessibility() {
+    // --- force chart slider semantics: role, value text, keyboard, clearing ---
+    await send('Accessibility.enable', {}, sessionId);
+    await resetApp(urlArg);
+    await evFn(() => document.getElementById('telemetry-canvas')?.scrollIntoView({ block: 'center', behavior: 'instant' }));
+
+    const axOf = async (selector) => {
+      const r = await send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` }, sessionId);
+      const objectId = r.result?.result?.objectId;
+      if (!objectId) return null;
+      const tree = await send('Accessibility.getPartialAXTree', { objectId, fetchRelatives: false }, sessionId);
+      const node = tree.result?.nodes?.[0];
+      if (!node) return null;
+      const prop = (name) => node.properties?.find((p) => p.name === name)?.value?.value ?? null;
+      return {
+        ignored: !!node.ignored,
+        role: node.role?.value ?? null,
+        name: node.name?.value ?? null,
+        value: node.value?.value ?? null,
+        disabled: prop('disabled'),
+        valuemin: prop('valuemin'),
+        valuemax: prop('valuemax'),
+        valuetext: prop('valuetext'),
+      };
+    };
+
+    const sliderSnapshot = () => evFn(() => {
+      const canvas = document.getElementById('telemetry-canvas');
+      const readout = document.getElementById('sample-readout');
+      const s = window.__gravityPark || {};
+      const attr = (name) => canvas?.getAttribute(name) ?? null;
+      return {
+        progress: Number.isInteger(s.progress) ? s.progress : null,
+        samples: Array.isArray(s.rideSamples) ? s.rideSamples.length : 0,
+        animating: !!s.animating,
+        role: attr('role'),
+        tabindex: attr('tabindex'),
+        disabled: attr('aria-disabled'),
+        min: attr('aria-valuemin'),
+        max: attr('aria-valuemax'),
+        now: attr('aria-valuenow'),
+        text: attr('aria-valuetext'),
+        readoutText: readout ? readout.textContent : null,
+        readoutHidden: readout ? readout.hidden === true : null,
+        readoutLive: readout ? readout.getAttribute('aria-live') : null,
+        focused: document.activeElement === canvas,
+      };
+    });
+
+    const emptySlider = await sliderSnapshot();
+    const emptyAx = await axOf('#telemetry-canvas');
+    record(
+      'force chart exposes an empty disabled slider before a ride is tested',
+      'the existing telemetry canvas is role=slider, disabled with index 0 of 0 and no measurement text; the optional readout stays hidden and the AX tree reports a disabled slider',
+      `dom=${JSON.stringify(emptySlider)} ax=${JSON.stringify(emptyAx)}`,
+      emptySlider.role === 'slider' && emptySlider.disabled === 'true' &&
+        emptySlider.tabindex === '-1' && emptySlider.min === '0' &&
+        emptySlider.max === '0' && emptySlider.now === '0' &&
+        emptySlider.text === 'No ride samples yet' &&
+        emptySlider.readoutHidden === true && emptySlider.readoutText === '' &&
+        emptyAx?.role === 'slider' && emptyAx.disabled === true && emptyAx.value === 0
+    );
+
+    await clickSelector('[data-action="test"]');
+    await sleep(900);
+    const testedSlider = await sliderSnapshot();
+    const testedAx = await axOf('#telemetry-canvas');
+    const testedSample = await evFn(() => {
+      const s = window.__gravityPark;
+      const sample = s.rideSamples?.[s.progress];
+      return sample ? { s: sample.s, verticalG: sample.verticalG, lateralG: sample.lateralG } : null;
+    });
+    const sampleTextShape = /^\d+(?:\.\d+)? m · [+-]\d+\.\d{2} G vertical · [+-]\d+\.\d{2} G lateral$/;
+    record(
+      'force chart slider exposes the selected sample as its value',
+      'after Test, role=slider has min/max/now by sample index, aria-valuetext exactly equals the visible readout (distance, signed vertical and lateral G), and the AX tree reports the same range and numeric value',
+      `dom=${JSON.stringify(testedSlider)} sample=${JSON.stringify(testedSample)} ax=${JSON.stringify(testedAx)}`,
+      testedSlider.samples > 10 && testedSlider.progress === 0 && testedSlider.disabled === null &&
+        testedSlider.tabindex === '0' && testedSlider.min === '0' &&
+        testedSlider.max === String(testedSlider.samples - 1) && testedSlider.now === '0' &&
+        sampleTextShape.test(testedSlider.text || '') &&
+        testedSlider.text === testedSlider.readoutText && testedSlider.readoutHidden === false &&
+        testedSlider.readoutLive === 'off' && !!testedSample &&
+        (testedSlider.text || '').startsWith(`${testedSample.s.toFixed(1)} m`) &&
+        testedAx?.role === 'slider' && testedAx.disabled === null && testedAx.value === 0 &&
+        testedAx.valuemin === 0 && testedAx.valuemax === testedSlider.samples - 1,
+      `AX valuetext=${JSON.stringify(testedAx?.valuetext)} is not surfaced for ARIA sliders by this Chromium CDP build; the DOM aria-valuetext is asserted to equal the visible readout exactly.`
+    );
+
+    const chartRect = await rectOf('#telemetry-canvas');
+    await mouseClickAt(chartRect.x, chartRect.y);
+    const keyboardBase = await sliderSnapshot();
+    await pressKey('ArrowRight', 'ArrowRight', 39);
+    const afterRight = await sliderSnapshot();
+    await pressKey('ArrowUp', 'ArrowUp', 38);
+    const afterUp = await sliderSnapshot();
+    await pressKey('ArrowLeft', 'ArrowLeft', 37);
+    const afterLeft = await sliderSnapshot();
+    await pressKey('ArrowDown', 'ArrowDown', 40);
+    const afterDown = await sliderSnapshot();
+    await pressKey('ArrowRight', 'ArrowRight', 39, undefined, 8);
+    const afterShiftRight = await sliderSnapshot();
+    await pressKey('Home', 'Home', 36);
+    const afterHome = await sliderSnapshot();
+    await pressKey('End', 'End', 35);
+    const afterEnd = await sliderSnapshot();
+    await pressKey('PageUp', 'PageUp', 33);
+    const afterPageUp = await sliderSnapshot();
+    await pressKey('PageDown', 'PageDown', 34);
+    const afterPageDown = await sliderSnapshot();
+    const keyBase = keyboardBase.progress;
+    const keyCount = keyboardBase.samples;
+    const afterKeys = [afterRight, afterUp, afterLeft, afterDown, afterShiftRight, afterHome, afterEnd, afterPageUp, afterPageDown];
+    record(
+      'force chart slider follows Slider APG keyboard semantics',
+      'Right/Up increase, Left/Down decrease, Shift+Arrow keeps the existing 10-sample step, Home/End jump to the ends, and PageUp/PageDown keep their 10-sample steps; aria-valuenow and aria-valuetext track each move exactly',
+      `base=${keyBase}/${keyCount} right=${afterRight.progress} up=${afterUp.progress} left=${afterLeft.progress} down=${afterDown.progress} shiftRight=${afterShiftRight.progress} home=${afterHome.progress} end=${afterEnd.progress} pageUp=${afterPageUp.progress} pageDown=${afterPageDown.progress}`,
+      keyboardBase.focused && Number.isInteger(keyBase) && keyBase > 10 && keyBase < keyCount - 20 &&
+        afterRight.progress === keyBase + 1 && afterRight.now === String(keyBase + 1) &&
+        afterUp.progress === keyBase + 2 && afterUp.now === String(keyBase + 2) &&
+        afterLeft.progress === keyBase + 1 && afterLeft.now === String(keyBase + 1) &&
+        afterDown.progress === keyBase && afterDown.now === String(keyBase) &&
+        afterShiftRight.progress === Math.min(keyCount - 1, keyBase + 10) &&
+        afterShiftRight.now === String(Math.min(keyCount - 1, keyBase + 10)) &&
+        afterHome.progress === 0 && afterHome.now === '0' &&
+        afterEnd.progress === keyCount - 1 && afterEnd.now === String(keyCount - 1) &&
+        afterPageUp.progress === Math.max(0, keyCount - 11) && afterPageUp.now === String(Math.max(0, keyCount - 11)) &&
+        afterPageDown.progress === keyCount - 1 && afterPageDown.now === String(keyCount - 1) &&
+        afterKeys.every((s) => s.text === s.readoutText && !s.animating)
+    );
+
+    await evFn(() => {
+      const chart = window.__gravityPark.chart;
+      const original = chart.draw;
+      let count = 0;
+      chart.draw = (...drawArgs) => { count++; return original(...drawArgs); };
+      window.__chartDrawProbe = { count: () => count, restore: () => { chart.draw = original; } };
+    });
+    const drawCount = () => evFn(() => window.__chartDrawProbe.count());
+    const drawsBeforeClick = await drawCount();
+    await mouseClickAt(chartRect.x, chartRect.y);
+    const drawsAfterClick = await drawCount();
+    await mouseClickAt(chartRect.x, chartRect.y);
+    const drawsAfterSameClick = await drawCount();
+    await pressKey('Home', 'Home', 36);
+    const drawsAfterHome = await drawCount();
+    await pressKey(' ', 'Space', 32, ' ');
+    await sleep(600);
+    const drawsDuringPlayback = await drawCount();
+    await pressKey(' ', 'Space', 32, ' ');
+    const drawsAtPause = await drawCount();
+    await sleep(400);
+    const drawsAfterPause = await drawCount();
+    await evFn(() => window.__chartDrawProbe.restore());
+    record(
+      'force chart redraws only when the selected sample changes',
+      'a repeated click on the same sample and starting playback at the current sample keep the cached draw, while a new sample and playback frames redraw it and pausing stops the redraws',
+      `before=${drawsBeforeClick} click=${drawsAfterClick} sameClick=${drawsAfterSameClick} home=${drawsAfterHome} playback=${drawsDuringPlayback} pause=${drawsAtPause} settled=${drawsAfterPause}`,
+      drawsAfterClick > drawsBeforeClick &&
+        drawsAfterSameClick === drawsAfterClick &&
+        drawsAfterHome === drawsAfterSameClick + 1 &&
+        drawsDuringPlayback > drawsAfterHome &&
+        drawsAfterPause === drawsAtPause
+    );
+
+    await pressKey('Home', 'Home', 36);
+    const playAnchor = await sliderSnapshot();
+    await pressKey(' ', 'Space', 32, ' ');
+    const playStart = await sliderSnapshot();
+    await sleep(800);
+    const playMid = await sliderSnapshot();
+    await pressKey(' ', 'Space', 32, ' ');
+    const playPaused = await sliderSnapshot();
+    record(
+      'playback does not churn the focused slider value every frame',
+      'while playback advances the sample index, aria-valuenow/valuetext stay at the last chosen sample (no per-frame announcements); pausing resyncs them to the current sample',
+      `anchor=${JSON.stringify(playAnchor)} start=${JSON.stringify(playStart)} mid=${JSON.stringify(playMid)} paused=${JSON.stringify(playPaused)}`,
+      playAnchor.progress === 0 && playAnchor.now === '0' &&
+        playStart.animating && playStart.now === '0' && playStart.text === playAnchor.text &&
+        playMid.animating && playMid.progress > playAnchor.progress &&
+        playMid.now === '0' && playMid.text === playAnchor.text &&
+        !playPaused.animating && playPaused.progress >= playMid.progress &&
+        playPaused.now === String(playPaused.progress) && playPaused.text === playPaused.readoutText
+    );
+
+    await clickSelector('[data-action="clear"]');
+    await sleep(150);
+    const clearedSlider = await sliderSnapshot();
+    const clearedAx = await axOf('#telemetry-canvas');
+    record(
+      'force chart slider clears selected values when the track is edited',
+      'clearing the track invalidates the ride: the slider becomes disabled, drops its sample range and stale distance/G text, and the AX tree reports a disabled slider with no stale measurement',
+      `dom=${JSON.stringify(clearedSlider)} ax=${JSON.stringify(clearedAx)}`,
+      clearedSlider.progress === null && clearedSlider.samples === 0 &&
+        clearedSlider.disabled === 'true' && clearedSlider.tabindex === '-1' &&
+        clearedSlider.min === '0' && clearedSlider.max === '0' && clearedSlider.now === '0' &&
+        clearedSlider.text === 'No ride samples yet' &&
+        !/ G (vertical|lateral)/.test(clearedSlider.text || '') &&
+        clearedSlider.readoutHidden === true && clearedSlider.readoutText === '' &&
+        clearedAx?.role === 'slider' && clearedAx.disabled === true && clearedAx.value === 0
+    );
   }
 
   async function groupTimeline() {
@@ -4641,6 +4844,7 @@ async function main() {
     { name: 'boot', run: groupBoot },
     { name: 'contrast', run: groupContrast },
     { name: 'chart', run: groupChart },
+    { name: 'chart-accessibility', run: groupChartAccessibility },
     { name: 'turns', run: groupTurns },
     { name: 'timeline', run: groupTimeline },
     { name: 'starter-day', run: groupStarterDay },
