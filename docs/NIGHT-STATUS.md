@@ -19,3 +19,5 @@ node scripts/browser-regressions.mjs --groups \
 ```
 
 Lokale bewijzen staan in `.night/final-public-grouped.log`, `.night/release69-public-bytes.json`, `.night/final-startup-provenance.json` en `.night/guest-benchmark-final.json`.
+
+De spelcode staat vast sinds de controle om 07:00 CET. Om 07:40 CET stonden 696 lokale cycli en 14 geslaagde periodieke Pages-controles in de logs. De gemeten bestandsgrootte piekte op 17,00 GB bij een limiet van 50 GB.
