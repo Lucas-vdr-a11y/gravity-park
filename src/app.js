@@ -88,6 +88,7 @@ function rebuildCrowd() {
       connectedPaths: connectedPathSet(state.park.facilities),
       facilities: state.park.facilities,
       seed: state.park.day,
+      cohortCounts: state.park.cohortCounts,
     });
   } catch {
     state.crowd = null;
