@@ -699,6 +699,10 @@ function syncCrowdAfterFacilityChange(oldPark, changed) {
 }
 
 function applyFacilityToolAt(x, z) {
+  if (state.sharedImport) {
+    status('Adopt the shared design before changing facilities.');
+    return;
+  }
   if (!state.facilityType) {
     status('Choose a facility first.');
     return;
@@ -722,6 +726,13 @@ function applyFacilityToolAt(x, z) {
 }
 
 function setPriceValue(price) {
+  if (state.sharedImport) {
+    const input = $('price');
+    if (input) input.value = String(state.park.price);
+    status('Adopt the shared design before changing the ticket price.');
+    renderAll();
+    return;
+  }
   const res = setPrice(state.park, Number(price));
   if (res) state.park = res;
   renderAll();
@@ -729,6 +740,10 @@ function setPriceValue(price) {
 }
 
 function doMaintain() {
+  if (state.sharedImport) {
+    status('Adopt the shared design before maintaining the park.');
+    return;
+  }
   const res = maintain(state.park);
   if (res) state.park = res;
   if (res?.message) status(res.message);
@@ -989,6 +1004,10 @@ function ensureFacilityPalette() {
     button.title = meta.description;
     button.setAttribute('aria-label', meta.aria);
     button.addEventListener('click', () => {
+      if (state.sharedImport) {
+        status('Adopt the shared design before changing facilities.');
+        return;
+      }
       state.facilityType = type;
       setWorkspaceMode('park', { render: false });
       renderAll();
