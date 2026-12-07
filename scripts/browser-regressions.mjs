@@ -2594,6 +2594,11 @@ async function main() {
         animating: s?.animating,
         pathCount: s?.park?.facilities?.filter((f) => f.type === 'path').length,
         advancedTotal: c && typeof c.advancedTotal === 'number' ? c.advancedTotal : null,
+        parkCohortCounts: s && s.park ? s.park.cohortCounts : null,
+        crowdHistogram: c?.cohort.reduce((counts, cohort) => {
+          counts[cohort] += 1;
+          return counts;
+        }, [0, 0, 0, 0]) ?? null,
         p0: sample(0), p1: sample(1), p2: sample(2),
         p10: sample(10), p20: sample(20),
       };
@@ -2632,6 +2637,16 @@ async function main() {
       `visibility=${crowdOpen.visibility} reducedMotion=${crowdOpen.reducedMotion} timer=${crowdOpen.animationTimer} animating=${crowdOpen.animating} lanes=${crowdOpen.laneCount} paths=${crowdOpen.pathCount}`
     );
 
+    const crowdHistogramOk = crowdOpen.hasCrowd && Array.isArray(crowdOpen.parkCohortCounts)
+      && Array.isArray(crowdOpen.crowdHistogram)
+      && JSON.stringify(crowdOpen.crowdHistogram) === JSON.stringify(crowdOpen.parkCohortCounts);
+    record(
+      'crowd histogram matches persisted latest-day counts',
+      'after Test->Open->Next day, crowd histogram equals park.cohortCounts',
+      `parkCounts=${JSON.stringify(crowdOpen.parkCohortCounts)} crowdCounts=${JSON.stringify(crowdOpen.crowdHistogram)}`,
+      crowdHistogramOk
+    );
+
     // open reload preserves crowd
     await send('Page.reload', {}, sessionId);
     await sleep(1800);
@@ -2649,6 +2664,11 @@ async function main() {
         hasCrowd: !!c,
         count: c && typeof c.count === 'number' ? c.count : null,
         laneCount: c && typeof c.laneCount === 'number' ? c.laneCount : null,
+        parkCohortCounts: s && s.park ? s.park.cohortCounts : null,
+        crowdHistogram: c?.cohort.reduce((counts, cohort) => {
+          counts[cohort] += 1;
+          return counts;
+        }, [0, 0, 0, 0]) ?? null,
       };
     });
     record(
@@ -2656,6 +2676,8 @@ async function main() {
       'after reload, park remains open and crowd is rebuilt with count matching guests (>0)',
       `open=${crowdReload.parkOpen} guests=${crowdReload.guests} hasCrowd=${crowdReload.hasCrowd} count=${crowdReload.count} lanes=${crowdReload.laneCount}`,
       crowdReload.parkOpen && crowdReload.hasCrowd && crowdReload.count > 0 && crowdReload.count === crowdReload.guests
+      && Array.isArray(crowdReload.parkCohortCounts) && Array.isArray(crowdReload.crowdHistogram)
+      && JSON.stringify(crowdReload.crowdHistogram) === JSON.stringify(crowdReload.parkCohortCounts)
     );
 
     // track edit closes and clears active crowd

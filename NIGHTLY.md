@@ -216,3 +216,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 36 `81c68d0` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47722981965).
 - De ruit op de kaart markeert waar de twee gemeten railsegmenten het dichtst bij elkaar komen. De kruisingsbaan geeft 925 meetpunten, een voltooide testrit en een railafstand van 0,000 m bij onderdelen #3, #4, #9 en #10. De baan blijft gesloten. [Desktop](docs/screenshots/rail-conflict-map.png) · [Kaart en grafiek op telefoon](docs/screenshots/mobile-rail-conflict-map.png).
 - De browserproef vond op de vorige versie geen ruit. Op de nieuwe bouw slaagden de vier gerichte controles. De veilige controlebaan opent zonder markering. 185 Node-tests, 288.682 bytes.
+
+## Bezoekersgroepen op de kaart · 7 december 2026, 01:39 CET
+
+- Merge 37 `0f9ff35` met de railmarkering staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47723536640).
+- De 75 bezoekers op de eerste parkdag zijn verdeeld over 27 families, 22 sensatiezoekers, 15 rustige bezoekers en 11 studenten. De bewegende bezoekers gebruiken diezelfde verdeling, ook na herladen. Zeven browsercontroles en 185 Node-tests zijn groen op de geïntegreerde bouw van 290.202 bytes. [Desktop](docs/screenshots/park-cohort-crowd.png) · [Telefoon](docs/screenshots/mobile-park-cohort-crowd.png).
+- De kandidaat vóór de railmarkering verwerkte 5.000 synthetische bezoekers in elk van 720 productieframes bij 60,01 fps. Alle bezoekers telden mee in de weergave. De posities veranderden, p95-tekentijd was 1,40 ms en er waren nul gemiste frames of lange taken. De beelden van de gewone parkdag tonen bezette cellen. De browsertest controleert de aantallen per groep.
