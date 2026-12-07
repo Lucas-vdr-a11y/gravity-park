@@ -1,3 +1,5 @@
+import { PARTS } from './track.js';
+
 export const FACILITIES = {
   path: {
     label: 'Path',
@@ -34,6 +36,12 @@ const BASE_MAINTENANCE = 25;
 const WEAR_MAINTENANCE = 2.2;
 const MAX_MESSAGE = 160;
 const MAX_COHORT_VISITS = 1000;
+const UNSAFE_TEST = 'The tested ride is too extreme to open.';
+const RIDE_FORCE_LIMITS = [
+  { summaryKey: 'maxG', axis: 'verticalG', limit: 6, direction: 1 },
+  { summaryKey: 'minG', axis: 'verticalG', limit: -2, direction: -1 },
+  { summaryKey: 'maxLateralG', axis: 'lateralG', limit: 4, direction: 1 },
+];
 
 const GUEST_COHORTS = [
   { name: 'families', weight: 0.35, thrill: 0.45, comfort: 0.8, value: 0.85, scenery: 0.6 },
@@ -348,14 +356,45 @@ function rideQuality(summary) {
   return { excitement, intensity, nausea, comfort, thrill, family, valid: true };
 }
 
+function measuredForceIssue(summary, samples, rule, fallback) {
+  const { axis, direction, limit, summaryKey } = rule;
+  const lateral = axis === 'lateralG';
+  let extreme = null;
+  let extremeValue = limit;
+  for (const sample of samples) {
+    const signed = sample?.[axis];
+    if (!Number.isFinite(signed)) continue;
+    const value = lateral ? Math.abs(signed) : signed;
+    if (direction * (value - extremeValue) > 0) {
+      extreme = sample;
+      extremeValue = value;
+    }
+  }
+  if (!extreme || Math.abs(extremeValue - summary[summaryKey]) > 1e-9) return fallback;
+
+  const label = PARTS[extreme.part]?.label;
+  if (!label || !Number.isFinite(extreme.s) || !Number.isInteger(extreme.partIndex) || extreme.partIndex < 0) return fallback;
+  const signed = extreme[axis];
+  const rounded = signed.toFixed(3);
+  const display = `${signed > 0 ? '+' : ''}${Math.abs(Number(rounded)) === Math.abs(limit) ? signed : rounded}`;
+  const limitText = lateral ? `±${limit}` : limit > 0 ? `+${limit}` : String(limit);
+  const detail = `${UNSAFE_TEST} ${lateral ? 'Lateral' : 'Vertical'} G ${display} at ${extreme.s.toFixed(1)} m (step ${extreme.partIndex + 1}, ${label}). Limit ${limitText} G.`;
+  return `Park closed. ${detail}`.length <= MAX_MESSAGE ? detail : fallback;
+}
+
+function checkedRideSafetyIssue(summary, samples, fallback = UNSAFE_TEST) {
+  if (!summary || summary.status !== 'complete') return fallback;
+  const rule = RIDE_FORCE_LIMITS.find(({ summaryKey, direction, limit }) => direction * (summary[summaryKey] - limit) > 0);
+  if (rule && Array.isArray(samples)) return measuredForceIssue(summary, samples, rule, fallback);
+  return rule || summary.intensity > 9.4 || summary.nausea > 9.2 ? fallback : null;
+}
+
 export function rideIsSafe(summary) {
-  const s = validSummary(summary);
-  if (!s || s.status !== 'complete') return false;
-  const q = rideQuality(s);
-  if (!q.valid) return false;
-  if (q.intensity > 9.4 || q.nausea > 9.2) return false;
-  if (s.maxG > 6 || s.minG < -2 || s.maxLateralG > 4) return false;
-  return true;
+  return checkedRideSafetyIssue(validSummary(summary)) === null;
+}
+
+export function rideSafetyExplanation(summary, samples) {
+  return checkedRideSafetyIssue(validSummary(summary), samples);
 }
 
 function pricePenalty(price, valuePreference) {
@@ -775,7 +814,7 @@ export function maintain(parkInput) {
   return withMessage(next, `Maintenance completed for ${cost.toFixed(2)} €.`);
 }
 
-export function operate(parkInput, summary) {
+export function operate(parkInput, summary, samples) {
   const park = normalizePark(parkInput);
   if (park.open) {
     return withMessage({ ...park, open: false }, 'Park closed for adjustments.');
@@ -787,12 +826,8 @@ export function operate(parkInput, summary) {
   if (checked.status !== 'complete') {
     return withMessage(park, 'The coaster must complete a full circuit before opening.');
   }
-  if (!rideIsSafe(checked)) {
-    return withMessage(
-      { ...park, open: false },
-      'Safety check failed: the ride is too extreme to open.'
-    );
-  }
+  const issue = checkedRideSafetyIssue(checked, samples, 'Safety check failed: the ride is too extreme to open.');
+  if (issue) return withMessage({ ...park, open: false }, issue);
   const next = scenarioProgress({ ...park, open: true }, checked);
   return withMessage(next, 'Park opened. Guests can now visit when you advance the day.');
 }
