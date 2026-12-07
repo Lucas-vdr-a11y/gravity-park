@@ -134,10 +134,14 @@ function normalizeRuntimeLeaves(leaves) {
   const normalized = new Map();
   for (const [rel, data] of source) {
     if (rel === 'index.html') throw new Error('runtime leaves must not include index.html');
-    if (rel !== 'style.css' && !/^src\/[^/]+\.js$/.test(rel)) throw new Error(`unexpected runtime leaf ${rel}`);
+    const segments = rel.split('/');
+    const modulePath = segments.length >= 2 && segments[0] === 'src' && rel.endsWith('.js') &&
+      segments.every((segment) => segment && !segment.startsWith('.') && !/[\\\u0000-\u001f\u007f]/.test(segment));
+    if (rel !== 'style.css' && !modulePath) throw new Error(`unexpected runtime leaf ${rel}`);
     normalized.set(rel, asBuffer(data, rel));
   }
   if (!normalized.has('style.css')) throw new Error('runtime leaves must include style.css');
+  if (!normalized.has('src/app.js')) throw new Error('runtime leaves must include src/app.js');
   return normalized;
 }
 
@@ -158,7 +162,6 @@ export function verifyRuntimeGraph({ revision = null, versioned, index, leaves, 
     if (styleCount !== 1 || entryCount !== 1 || indexText.includes('./runtime/')) {
       throw new Error(`legacy index${where} must reference ./style.css and ./src/app.js exactly once`);
     }
-    if (!normalized.has('src/app.js')) throw new Error(`legacy runtime${where} is missing src/app.js`);
     return { revision, kind: 'legacy', digest: null, index: indexBuffer, leaves: normalized, assetPaths: null };
   }
   const paths = assetPaths ? [...assetPaths] : runtimeAssetPaths();

@@ -28,7 +28,9 @@ jobs:
       # separate directory with bounded prior graphs for cached old indexes.
       - name: Package Pages artifact with bounded runtime retention
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: node scripts/retain-page-runtime.mjs --dist dist --out "$RUNNER_TEMP/pages-artifact"
+        env:
+          PREVIOUS_MAIN_HEAD: ${{ github.event.before }}
+        run: node scripts/retain-page-runtime.mjs --dist dist --out "$RUNNER_TEMP/pages-artifact" --previous-head "$PREVIOUS_MAIN_HEAD"
       # Only main pushes produce a Pages artifact, and only from the verified package.
       - name: Upload Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
