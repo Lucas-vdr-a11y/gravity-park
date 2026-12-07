@@ -33,6 +33,17 @@ The simulation is a deterministic 2D/track-sample model for gameplay, not a full
 
 The Airtime Goal is visible before the first run. Test a design you built or adopted for at least three separate airtime moments totaling 2.5 s or more, using at most 0.08 kWh within G limits. Shared previews show measurements. Progress counts once the design belongs to your park. [Before testing](docs/screenshots/airtime-goal-guide.png) · [Completed ride](docs/screenshots/airtime-completed-test.png) · [Mobile completion](docs/screenshots/mobile-airtime-completed.png) · [Mobile preview](docs/screenshots/mobile-airtime-preview.png).
 
+### Complete all four park goals
+
+Start from a fresh park with €2,500.
+
+1. Clear the starter track. Build Station → Chain lift → Drop → Air-time hill → Air-time hill → Banked turn → Air-time hill → Banked turn → Air-time hill → Station.
+2. Extend the entrance path along tiles `(3,0)` through `(10,0)`. Add Snack Stands at `(3,1)`, `(5,1)`, `(7,1)`, and `(9,1)`, and Thrill Rides at `(4,1)` and `(6,1)`.
+3. Leave tickets at €10. Run the test and open the park with €20 remaining. Advance five days.
+4. Choose **Maintain** at 54% wear. Advance one more day. The sixth operating day draws 235 guests and leaves €11,429.06 cash, with all four goals complete.
+
+[Completed park](docs/screenshots/all-park-milestones.png) · [Mobile goals and finances](docs/screenshots/mobile-all-park-milestones.png).
+
 ## Controls
 
 - **Tabs:** Build / Test / Park.
