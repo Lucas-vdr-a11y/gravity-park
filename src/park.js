@@ -17,6 +17,9 @@ export const FACILITIES = {
 };
 
 const START_CASH = 2500;
+export const DEMOLITION_SALVAGE = 0.5; // fraction of build cost recovered when a facility is demolished
+const ENTRANCE_X = 0;
+const ENTRANCE_Z = 0;
 const MAX_PRICE = 100;
 const MAX_WEAR = 100;
 const MAX_REPUTATION = 100;
@@ -116,7 +119,7 @@ function cloneLedger(ledger) {
     revenue: roundMoney(Math.max(0, toFinite(src.revenue, 0))),
     energy: roundMoney(Math.max(0, toFinite(src.energy, 0))),
     maintenance: roundMoney(Math.max(0, toFinite(src.maintenance, 0))),
-    other: roundMoney(Math.max(0, toFinite(src.other, 0))),
+    other: roundMoney(toFinite(src.other, 0)),
     profit: roundMoney(toFinite(src.profit, 0)),
   };
 }
@@ -132,6 +135,21 @@ function normalizeCohortMemory(src) {
     };
   }
   return memory;
+}
+
+
+function normalizeCohortCounts(src, guests) {
+  if (!Array.isArray(src) || src.length !== GUEST_COHORTS.length) return null;
+  const counts = [];
+  let total = 0;
+  for (const value of src) {
+    if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+    if (value < 0 || value > MAX_DAILY_GUESTS) return null;
+    counts.push(value);
+    total += value;
+  }
+  if (total !== guests) return null;
+  return counts;
 }
 
 function defaultScenarioState() {
@@ -166,19 +184,25 @@ export function normalizePark(park) {
   const ledger = cloneLedger(src.ledger);
   ledger.profit = roundMoney(ledger.revenue - ledger.energy - ledger.maintenance - ledger.other);
   const facilities = cloneFacilities(src.facilities).slice(0, MAX_FACILITIES);
+  const guests = clamp(toInt(src.guests, 0), 0, MAX_DAILY_GUESTS);
+  const message = cleanMessage(src.message);
+  // Before receipts had their own field, the latest invoice was the park message.
+  const legacyReceipt = /^Day \d+: \d+ guests, revenue /.test(message) ? message : '';
   return {
     cash: roundMoney(clamp(toFinite(src.cash, START_CASH), -1000000, 1000000000)),
     day: clamp(toInt(src.day, 1), 1, 1000000),
-    guests: clamp(toInt(src.guests, 0), 0, MAX_DAILY_GUESTS),
+    guests,
     price: roundMoney(clamp(toFinite(src.price, 10), 0, MAX_PRICE)),
     reputation: roundMoney(clamp(toFinite(src.reputation, 50), 0, MAX_REPUTATION)),
     wear: roundMoney(clamp(toFinite(src.wear, 10), 0, MAX_WEAR)),
     facilities,
     ledger,
     open: Boolean(src.open),
-    message: cleanMessage(src.message, ''),
+    message,
+    lastDayMessage: cleanMessage(src.lastDayMessage, legacyReceipt),
     scenario: cloneScenario(src.scenario),
     cohortMemory: normalizeCohortMemory(src.cohortMemory),
+    cohortCounts: normalizeCohortCounts(src.cohortCounts, guests),
   };
 }
 
@@ -323,7 +347,7 @@ function rideQuality(summary) {
   return { excitement, intensity, nausea, comfort, thrill, family, valid: true };
 }
 
-function rideIsSafe(summary) {
+export function rideIsSafe(summary) {
   const s = validSummary(summary);
   if (!s || s.status !== 'complete') return false;
   const q = rideQuality(s);
@@ -515,7 +539,7 @@ function applyLedger(park, delta) {
   ledger.revenue = roundMoney(Math.max(0, ledger.revenue + toFinite(delta.revenue, 0)));
   ledger.energy = roundMoney(Math.max(0, ledger.energy + toFinite(delta.energy, 0)));
   ledger.maintenance = roundMoney(Math.max(0, ledger.maintenance + toFinite(delta.maintenance, 0)));
-  ledger.other = roundMoney(Math.max(0, ledger.other + toFinite(delta.other, 0)));
+  ledger.other = roundMoney(ledger.other + toFinite(delta.other, 0));
   ledger.profit = roundMoney(ledger.revenue - ledger.energy - ledger.maintenance - ledger.other);
   return ledger;
 }
@@ -676,6 +700,33 @@ export function placeFacility(parkInput, type, x, z) {
   return withMessage(next, `${facility.label} placed for ${facility.cost} €.`);
 }
 
+export function removeFacility(parkInput, x, z) {
+  const park = normalizePark(parkInput);
+  const px = toInt(x, NaN);
+  const pz = toInt(z, NaN);
+  if (!Number.isFinite(px) || !Number.isFinite(pz)) {
+    return withMessage(park, 'Choose a valid map tile.');
+  }
+  const existing = facilityAt(park.facilities, px, pz);
+  if (!existing) {
+    return withMessage(park, 'No facility on that tile.');
+  }
+  if (existing.type === 'path' && px === ENTRANCE_X && pz === ENTRANCE_Z) {
+    return withMessage(park, 'The entrance walkway cannot be demolished.');
+  }
+  const cost = FACILITIES[existing.type]?.cost || 0;
+  const refund = roundMoney(cost * DEMOLITION_SALVAGE);
+  const ledger = applyLedger(park, { other: -refund });
+  const next = {
+    ...park,
+    cash: roundMoney(park.cash + refund),
+    facilities: park.facilities.filter((f) => !(f.x === px && f.z === pz)),
+    ledger,
+  };
+  const label = FACILITIES[existing.type]?.label || existing.type;
+  return withMessage(next, `${label} demolished; ${refund} € salvaged.`);
+}
+
 export function setPrice(parkInput, price) {
   const park = normalizePark(parkInput);
   const nextPrice = toFinite(price, NaN);
@@ -727,6 +778,18 @@ export function operate(parkInput, summary) {
   return withMessage(next, 'Park opened. Guests can now visit when you advance the day.');
 }
 
+/**
+ * Capacity part of the daily energy bill: the peak above the included grid
+ * allowance is charged per kW, once per operating day with at least one
+ * dispatch. The fee does not scale with the number of dispatches, so a single
+ * dispatch is enough to know what a tested ride would add to a day.
+ */
+export function estimateGridFee(peakGridKW, dispatches) {
+  if (!(toFinite(dispatches, 0) > 0)) return 0;
+  const excessKW = Math.max(0, toFinite(peakGridKW, 0) - INCLUDED_PEAK_GRID_KW);
+  return roundMoney(excessKW * CAPACITY_FEE_PER_EXCESS_KW);
+}
+
 function simulateDay(park, summary) {
   const checked = validSummary(summary);
   const amenities = countConnectedFacilities(park.facilities);
@@ -767,8 +830,7 @@ function simulateDay(park, summary) {
     energyKWh = rideEnergyKWh * dispatches + 0.25;
     energy = roundMoney(energyKWh * ENERGY_RATE);
     if (dispatches > 0) {
-      const excessKW = Math.max(0, checked.peakGridKW - INCLUDED_PEAK_GRID_KW);
-      capacityFee = roundMoney(excessKW * CAPACITY_FEE_PER_EXCESS_KW);
+      capacityFee = estimateGridFee(checked.peakGridKW, dispatches);
       energy = roundMoney(energy + capacityFee);
     }
 
@@ -817,6 +879,7 @@ export function advanceDay(parkInput, summary) {
       ...park,
       day: park.day + 1,
       guests: 0,
+      cohortCounts: null,
       ledger: applyLedger(park, { maintenance: dayResult.maintenance }),
       cash: roundMoney(park.cash - dayResult.maintenance),
     };
@@ -861,6 +924,9 @@ export function advanceDay(parkInput, summary) {
   };
   if (dayResult.cohortCounts) {
     next.cohortMemory = updateCohortMemory(park.cohortMemory, dayResult.cohortCounts, dayResult.quality);
+    next.cohortCounts = [...dayResult.cohortCounts];
+  } else {
+    next.cohortCounts = null;
   }
 
   const capacityText = dayResult.capacityFee > 0 ? ` (capacity ${dayResult.capacityFee.toFixed(2)} €)` : '';
@@ -874,5 +940,6 @@ export function advanceDay(parkInput, summary) {
   if (dayResult.incidents > 0) statusParts.push('incident reported');
   if (next.wear > 75) statusParts.push('maintenance needed');
 
-  return withMessage(scenarioProgress(next, checked), `${statusParts.join(', ')}.`);
+  const operated = withMessage(scenarioProgress(next, checked), `${statusParts.join(', ')}.`);
+  return { ...operated, lastDayMessage: operated.message };
 }

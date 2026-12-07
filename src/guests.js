@@ -154,7 +154,7 @@ function buildTours(nodeSet, laneCount) {
   return tours;
 }
 
-export function createCrowd({ count, connectedPaths, facilities, seed = 1 } = {}) {
+export function createCrowd({ count, connectedPaths, facilities, seed = 1, cohortCounts: dayCohorts } = {}) {
   const n = clamp(toInt(count, 0), 0, 1000000);
   const nodeSet = parseConnectedPaths(connectedPaths);
   const facs = parseFacilities(facilities);
@@ -199,22 +199,41 @@ export function createCrowd({ count, connectedPaths, facilities, seed = 1 } = {}
 
   const seedInt = toInt(seed, 1);
 
+  const hasDayCohorts = Array.isArray(dayCohorts) && dayCohorts.length === cohortCounts.length
+    && Array.from(dayCohorts).every((value) => Number.isInteger(value) && value >= 0)
+    && dayCohorts.reduce((total, value) => total + value, 0) === n;
+  if (hasDayCohorts) {
+    // Shuffle the exact counts deterministically across lanes and positions.
+    let offset = 0;
+    dayCohorts.forEach((size, index) => {
+      cohort.fill(index, offset, offset + size);
+      offset += size;
+    });
+    let shuffleSeed = seedInt ^ 0x5bd1e995;
+    for (let i = n - 1; i > 0; i -= 1) {
+      shuffleSeed = splitmix32(shuffleSeed);
+      const j = shuffleSeed % (i + 1);
+      const previous = cohort[i];
+      cohort[i] = cohort[j];
+      cohort[j] = previous;
+    }
+  }
+
   for (let i = 0; i < n; i++) {
-    const h1 = splitmix32(seedInt ^ (i * 0x9e3779b9));
-    const r1 = h1 / 0x100000000;
     const h2 = splitmix32(seedInt ^ ((i + 1) * 0x85ebca6b));
     const r2 = h2 / 0x100000000;
 
     // cohort
-    let c = 3;
-    for (let ci = 0; ci < 4; ci++) {
-      if (r1 < cohortThresholds[ci]) {
-        c = ci;
-        break;
+    if (!hasDayCohorts) {
+      const r1 = splitmix32(seedInt ^ (i * 0x9e3779b9)) / 0x100000000;
+      for (let index = 0; index < cohortThresholds.length; index += 1) {
+        if (r1 < cohortThresholds[index]) {
+          cohort[i] = index;
+          break;
+        }
       }
     }
-    cohort[i] = c;
-    cohortCounts[c]++;
+    cohortCounts[cohort[i]]++;
 
     const li = laneCount > 0 ? i % laneCount : 0;
     lane[i] = li;

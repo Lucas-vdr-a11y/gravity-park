@@ -172,3 +172,67 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 29 `bb77325` staat live met bestedingen per bezoekersgroep. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47717097002).
 - De contrastproef meet 5,10:1 voor Run test, 4,71:1 bij hover en 4,75:1 voor de actieve Test-tab. De vorige waarden waren respectievelijk 3,18:1, 2,88:1 en 3,39:1. De onafhankelijke beeldcontrole mat dezelfde knopafmetingen en de nieuwe kleur in de exacte PNG. [Desktop](docs/screenshots/test-controls-desktop.png) · [Telefoon](docs/screenshots/test-controls-mobile.png).
 - De geïntegreerde build is 279.925 bytes. 176 Node-tests en 78 browsercontroles slaagden.
+
+## Stroomraming vóór opening · 7 december 2026, 00:58 CET
+
+- Merge 30 `be5895b` staat live met de contrastverbetering. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47717779863).
+- Het opnieuw gebouwde lanceertraject geeft vóór opening een piek van 200,4 kW en €14,04 capaciteit per dag met ritten. De eerste dag telt 56 gasten, €624,93 omzet, €14,21 totale stroomkosten en €579,42 winst. De kas gaat van €4.700 naar €5.279,42. [Raming](docs/screenshots/grid-estimate-test.png) · [Dagafrekening](docs/screenshots/electric-capacity-park.png).
+- De raming verdwijnt na een baanwijziging en toont tijdens een gratis gedeelde test duidelijk de previewstatus. De regel past bij 320 en 390 px. [Telefoon](docs/screenshots/mobile-grid-estimate-test.png) · [Gedeelde preview](docs/screenshots/mobile-grid-estimate-preview.png).
+- De build telt 281.745 bytes en 176 geslaagde Node-tests. Van 83 unieke browsercontroles slaagden er 67 vóór Chrome stopte. Een nieuwe Chrome-sessie voltooide de overige 16 controles, inclusief de foutcontrole, op dezelfde build.
+
+## Voorzieningen slopen · 7 december 2026, 01:06 CET
+
+- Merge 31 `bd610cc` staat live. Op de publieke site leverde de gedeelde lanceerbaan 315 meetpunten en de raming van €14,04 op. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47719418270).
+- Het sloopgereedschap vergoedt 50% op de gekozen tegel. Een pad van €10 geeft €5 terug. De kas gaat van €2.500 naar €2.490 en terug naar €2.495. Het saldo onder Other wordt €5. Het toegangspad is beschermd. [Tegel kiezen](docs/screenshots/demolition-target.png) · [Teruggave](docs/screenshots/demolition-salvage.png) · [Telefoon](docs/screenshots/mobile-demolition-tool.png).
+- De onafhankelijke reviewer keurde de bediening, boekhouding en beelden goed. De huidige combinatie heeft 185 geslaagde Node-tests en bouwt in 285.882 bytes.
+- Zestien gerichte browsercontroles slaagden, inclusief toetsenbord, telefoon, herladen en nul browserfouten. Met Demolish actief verschoof een echte sleepbeweging de kaart 48 px horizontaal en 24 px verticaal zonder financiële of bouwkundige wijziging. Een volgende klik sloopte het bedoelde pad en werkte de bezoekersroutes bij.
+
+## Veilige sluiting na herladen · 7 december 2026, 01:12 CET
+
+- Merge 32 `b98d734` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47720255173).
+- Een geopend park gebruikt bij herladen en opnieuw testen dezelfde controles op aankomstsnelheid, railafstand en G-belasting als bij openen. Een oude save met een gemeten aankomst van 12,11 m/s bewaart de sluiting met de reden. Baan, dag en €2.500 kas blijven gelijk. [Desktop](docs/screenshots/rejected-saved-park.png) · [Telefoon](docs/screenshots/mobile-rejected-saved-park.png).
+- Vóór de fix faalden drie van vijf browsercontroles. Op de huidige build slaagden alle zes gerichte controles, inclusief een geldig park dat open blijft en een airtimedoel dat de sluitingsmelding intact laat. 185 Node-tests, 285.970 bytes.
+
+## Alleen het betaalde park wijzigen · 7 december 2026, 01:17 CET
+
+- Merge 33 `16c6059` staat live met de controles bij herladen en hertesten. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47721170791).
+- In een gratis gedeelde proefrit blijft de betaalde parkdag behouden. Onderhoud, ticketprijs, bouwen en slopen vragen eerst om overname. De rit zelf blijft vrij te testen. [Onderhoud geweigerd](docs/screenshots/shared-preview-operations.png) · [Sloopmelding op telefoon](docs/screenshots/mobile-shared-preview-operations.png).
+- In dezelfde proef blijft de betaalde kas op €3.303,53 en slijtage op 16,95%. Na overname boekt de onderhoudsknop €62,29 en daalt de slijtage naar nul. Vijf controles faalden vóór de wijziging. Daarna slaagden zes van zes op de geïntegreerde build, inclusief nul browserfouten. 185 Node-tests, 286.539 bytes.
+
+## G-krachten op de gekozen plek · 7 december 2026, 01:22 CET
+
+- Merge 34 `ada2efb` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47721885702).
+- De grafiek toont de afstand en beide getekende krachten bij de huidige cursor. Op desktop staat bij 158,5 m −1,12 G verticaal. Op telefoon staat bij 346,5 m +1,68 G verticaal en +0,09 G lateraal. Beide meetpunten komen uit de echte standaardrit. [Desktop](docs/screenshots/force-sample-test.png) · [Telefoon](docs/screenshots/mobile-force-sample-test.png).
+- Muis en pijltjestoetsen gebruiken hetzelfde meetpunt. Een nieuwe test gaat terug naar 0,0 m en een baanwijziging wist de uitlezing. De drie gerichte browsertests zijn groen op de geïntegreerde bouw van 287.245 bytes. 185 Node-tests en onafhankelijke code- en beeldreview groen.
+
+## Testrit met een oudere HTML-pagina · 7 december 2026, 01:30 CET
+
+- Merge 35 `7d12848` is uitgerold. In de eerder gebruikte browsertab kwam de HTML vers binnen terwijl Chrome JavaScript uit de cache gebruikte. De nieuwe uitlezing bleef leeg. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47722246445).
+- De omgekeerde combinatie is lokaal getest met de vorige HTML en de nieuwere JavaScript-bestanden. Vóór de fix gaf die combinatie fouten bij laden en testen. Met de uitlezing optioneel voltooit dezelfde echte klik de standaardrit met 885 meetpunten en verschijnt de bevestiging zonder browserfouten. Ook de permanente gedragstest is rood en daarna groen gedraaid.
+- De huidige pagina toont de uitlezing bij 320 px binnen het scherm. De compatibiliteitsfix laat die weergave intact. De releaseverpakking met één versiepad per bouw wordt apart geverifieerd.
+
+## Railconflict op de kaart · 7 december 2026, 01:33 CET
+
+- Merge 36 `81c68d0` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47722981965).
+- De ruit op de kaart markeert waar de twee gemeten railsegmenten het dichtst bij elkaar komen. De kruisingsbaan geeft 925 meetpunten, een voltooide testrit en een railafstand van 0,000 m bij onderdelen #3, #4, #9 en #10. De baan blijft gesloten. [Desktop](docs/screenshots/rail-conflict-map.png) · [Kaart en grafiek op telefoon](docs/screenshots/mobile-rail-conflict-map.png).
+- De browserproef vond op de vorige versie geen ruit. Op de nieuwe bouw slaagden de vier gerichte controles. De veilige controlebaan opent zonder markering. 185 Node-tests, 288.682 bytes.
+
+## Bezoekersgroepen op de kaart · 7 december 2026, 01:39 CET
+
+- Merge 37 `0f9ff35` met de railmarkering staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47723536640).
+- De 75 bezoekers op de eerste parkdag zijn verdeeld over 27 families, 22 sensatiezoekers, 15 rustige bezoekers en 11 studenten. De bewegende bezoekers gebruiken diezelfde verdeling, ook na herladen. Zeven browsercontroles en 185 Node-tests zijn groen op de geïntegreerde bouw van 290.202 bytes. [Desktop](docs/screenshots/park-cohort-crowd.png) · [Telefoon](docs/screenshots/mobile-park-cohort-crowd.png).
+- De kandidaat vóór de railmarkering verwerkte 5.000 synthetische bezoekers in elk van 720 productieframes bij 60,01 fps. Alle bezoekers telden mee in de weergave. De posities veranderden, p95-tekentijd was 1,40 ms en er waren nul gemiste frames of lange taken. De beelden van de gewone parkdag tonen bezette cellen. De browsertest controleert de aantallen per groep.
+
+## Terug naar het eigen park · 7 december 2026, 01:43 CET
+
+- Merge 38 `32f488b` met de bezoekersgroepen staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47723790084).
+- **Return to my park** staat naast **Run test** in een gedeelde preview. De knop herstelt het opgeslagen park, of opent het startpark als er geen opslag is. [Desktop](docs/screenshots/shared-preview-return.png) · [Telefoon](docs/screenshots/mobile-shared-preview-return.png).
+- Een echte tik op 390 px herstelt dag 2, €3.303,53, 75 bezoekers en het geopende park. De bestaande opslagbytes blijven gelijk, de overige URL-parameters en het fragment blijven behouden. Ook 320 px toont de volledige knop. Twee gedragstests faalden vóór de wijziging. Beide slagen nu, inclusief nul browserfouten. 185 Node-tests, 290.814 bytes.
+
+- Release 38 zelf haalde met 5.000 synthetische bezoekers 60,00 fps over 720 frames, 44–45 bezette cellen en 0,60 ms p95-tekentijd. Geen gemiste frames, lange taken of browserfouten. De zeven openbare startproeven hadden een mediaan van 452,3 ms tot de echte testklik. De eerste klik kwam na 1.047 ms. Alle zeven ritten eindigden met 885 meetpunten.
+
+## Laatste dagafrekening behouden · 7 december 2026, 01:51 CET
+
+- Merge 39 `6566576` staat live met **Return to my park**. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47724944022).
+- De laatste gespeelde dag blijft in Finances staan bij een prijswijziging, onderhoud en herladen. De factuur van de lancering noemt nog steeds €14,04 capaciteit en €579,42 dagwinst. Het onderhoud van €60,68 gaat in het cumulatieve overzicht, met €518,74 totale winst. [Desktop](docs/screenshots/last-operating-day.png) · [Telefoon](docs/screenshots/mobile-last-operating-day.png).
+- Twee gerichte controles faalden vóór de wijziging en slagen nu, ook voor een oudere opslag die de oorspronkelijke dagafrekening nog bevat. De geïntegreerde bouw bevat 291.250 bytes en alle 185 Node-tests zijn groen.

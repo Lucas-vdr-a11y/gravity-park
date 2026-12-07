@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, SCENARIOS } from './park.js';
+import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, estimateGridFee, SCENARIOS, rideIsSafe } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -10,7 +10,7 @@ import { createChart } from './chart.js';
 const $ = (id) => document.getElementById(id);
 const PLAYBACK_SPEED = 4;
 const MONEY_EPSILON = 0.000001;
-const CANVAS_LABEL_IDLE = 'Isometric park model. Click to place an amenity or select a track piece.';
+const CANVAS_LABEL_IDLE = 'Isometric park model. Drag to pan. Use +, -, 0, arrow keys, or F to inspect.';
 const TERMINAL_SPEED_LIMIT = 3;
 const TERMINAL_SPEED_TOLERANCE = 1e-6;
 const AIRTIME_SCENARIO = SCENARIOS.find(({ id }) => id === 'airtime-goal');
@@ -66,6 +66,7 @@ const ui = {
   chartCaption: null,
   parkDetailsKey: null,
   scenarioKey: null,
+  gridEstimateKey: null,
   controlsKey: null,
 };
 
@@ -87,6 +88,7 @@ function rebuildCrowd() {
       connectedPaths: connectedPathSet(state.park.facilities),
       facilities: state.park.facilities,
       seed: state.park.day,
+      cohortCounts: state.park.cohortCounts,
     });
   } catch {
     state.crowd = null;
@@ -452,7 +454,33 @@ function auditTrackSamples(samples) {
     parts,
     reason: `${detail} Adjust nearby pieces before opening.`,
     detail,
+    closest: audit.closest,
   };
+}
+
+function testedOpeningIssue(result, clearance) {
+  if (result.status !== 'complete') return 'The tested ride did not complete.';
+  const terminalIssue = terminalRouteIssue(result.samples);
+  if (terminalIssue) return `The tested route cannot open the park: ${terminalIssue}.`;
+  if (!clearance.ok) return clearance.reason;
+  if (!rideIsSafe(result.summary)) return 'The tested ride is too extreme to open.';
+  return null;
+}
+
+function rejectOpenPark(issue) {
+  const message = `Park closed. ${issue}`;
+  state.park = { ...state.park, open: false, message };
+  state.crowd = null;
+  stopCrowdRaf();
+  return message;
+}
+
+function updateParkAfterTest(summary, issue) {
+  if (summary && !state.sharedImport) {
+    const park = issue ? { ...state.park, open: false } : state.park;
+    state.park = scenarioProgress(park, summary);
+  }
+  return issue ? rejectOpenPark(issue) : null;
 }
 
 function runTest() {
@@ -473,22 +501,12 @@ function runTest() {
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  if ((result.status !== 'complete' || !clearance.ok) && state.park.open && !state.sharedImport) {
-    state.park = {
-      ...state.park,
-      open: false,
-      message: clearance.ok ? 'Park closed because the latest test did not complete.' : clearance.reason,
-    };
-    state.crowd = null;
-    stopCrowdRaf();
-  }
-  if (result.summary && !state.sharedImport) {
-    state.park = scenarioProgress(state.park, result.summary);
-  }
+  const issue = state.park.open && !state.sharedImport ? testedOpeningIssue(result, clearance) : null;
+  const closure = updateParkAfterTest(result.summary, issue);
   setWorkspaceMode('test', { render: false });
   renderAll();
-  if (!clearance.ok) status(`Test ride: ${result.status}. ${clearance.detail}`);
-  else status(`Test ride: ${result.status}.`);
+  const detail = closure || (!clearance.ok ? clearance.detail : '');
+  status(`Test ride: ${result.status}.${detail ? ` ${detail}` : ''}`);
   if (!state.sharedImport) autosave();
 }
 
@@ -496,11 +514,8 @@ function recoverTestedRide() {
   if (!state.park.open) return;
   const checked = validateCandidate(state.track);
   if (!checked.ok) {
-    state.park = {
-      ...state.park,
-      open: false,
-      message: 'Park closed because the saved track is invalid.',
-    };
+    status(rejectOpenPark('The saved track is invalid.'));
+    autosave();
     return;
   }
   const result = ride(checked.samples, {});
@@ -514,22 +529,11 @@ function recoverTestedRide() {
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  const terminalIssue = result.status === 'complete' ? terminalRouteIssue(result.samples) : null;
-  if (result.status !== 'complete' || terminalIssue || !clearance.ok) {
-    state.park = {
-      ...state.park,
-      open: false,
-      message: result.status !== 'complete'
-        ? 'Park closed because the restored test did not complete.'
-        : terminalIssue
-          ? `Park closed because the tested route cannot open the park: ${terminalIssue}.`
-          : `Park closed. ${clearance.reason}`,
-    };
-    state.crowd = null;
-    stopCrowdRaf();
-  }
-  if (result.summary && !state.sharedImport) {
-    state.park = scenarioProgress(state.park, result.summary);
+  const issue = testedOpeningIssue(result, clearance);
+  const closure = updateParkAfterTest(result.summary, issue);
+  if (closure) {
+    status(closure);
+    autosave();
   }
 }
 
@@ -674,32 +678,48 @@ function operateRide() {
   autosave();
 }
 
-function placeFacilityAt(x, z) {
+function pathsChangedBetween(oldFacilities, newFacilities) {
+  const oldPaths = connectedPathSet(oldFacilities);
+  const newPaths = connectedPathSet(newFacilities);
+  if (newPaths.size !== oldPaths.size) return true;
+  for (const node of newPaths) {
+    if (!oldPaths.has(node)) return true;
+  }
+  return false;
+}
+
+function syncCrowdAfterFacilityChange(oldPark, changed) {
+  if (!changed) return;
+  const pathsChanged = pathsChangedBetween(oldPark.facilities, state.park.facilities);
+  if (state.park.open && state.park.guests > 0) {
+    if (pathsChanged || !state.crowd) rebuildCrowd();
+  } else {
+    state.crowd = null;
+    stopCrowdRaf();
+  }
+}
+
+function applyFacilityToolAt(x, z) {
+  if (state.sharedImport) {
+    status('Adopt the shared design before changing facilities.');
+    return;
+  }
   if (!state.facilityType) {
     status('Choose a facility first.');
     return;
   }
   const oldPark = state.park;
-  const oldPaths = connectedPathSet(oldPark.facilities);
-  const res = placeFacility(state.park, state.facilityType, x, z);
+  const res = state.facilityType === 'demolish'
+    ? removeFacility(state.park, x, z)
+    : placeFacility(state.park, state.facilityType, x, z);
   if (res) state.park = res;
   if (res?.message) status(res.message);
-  const added = Array.isArray(state.park.facilities) && Array.isArray(oldPark.facilities) && state.park.facilities.length > oldPark.facilities.length;
-  if (added) {
-    const newPaths = connectedPathSet(state.park.facilities);
-    let pathsChanged = newPaths.size !== oldPaths.size;
-    if (!pathsChanged) {
-      for (const node of newPaths) {
-        if (!oldPaths.has(node)) { pathsChanged = true; break; }
-      }
-    }
-    if (state.park.open && state.park.guests > 0) {
-      if (pathsChanged || !state.crowd) rebuildCrowd();
-    } else {
-      state.crowd = null;
-      stopCrowdRaf();
-    }
-  }
+
+  const oldCount = Array.isArray(oldPark.facilities) ? oldPark.facilities.length : 0;
+  const newCount = Array.isArray(state.park.facilities) ? state.park.facilities.length : 0;
+  const changed = newCount !== oldCount;
+  syncCrowdAfterFacilityChange(oldPark, changed);
+
   renderAll();
   syncCrowdRaf();
   autosave();
@@ -707,13 +727,25 @@ function placeFacilityAt(x, z) {
 }
 
 function setPriceValue(price) {
+  if (state.sharedImport) {
+    const input = $('price');
+    if (input) input.value = String(state.park.price);
+    status('Adopt the shared design before changing the ticket price.');
+    renderAll();
+    return;
+  }
   const res = setPrice(state.park, Number(price));
   if (res) state.park = res;
+  if (res?.message) status(res.message);
   renderAll();
   autosave();
 }
 
 function doMaintain() {
+  if (state.sharedImport) {
+    status('Adopt the shared design before maintaining the park.');
+    return;
+  }
   const res = maintain(state.park);
   if (res) state.park = res;
   if (res?.message) status(res.message);
@@ -772,6 +804,7 @@ function renderAll() {
   renderSummary();
   renderParkDetails();
   renderScenario();
+  renderGridEstimate();
   renderControls();
   renderScene(false);
   renderChart();
@@ -932,20 +965,51 @@ function renderTimeline() {
   el.scrollTop = el.scrollHeight;
 }
 
+function facilityToolMeta(type) {
+  if (type === 'demolish') {
+    const percent = DEMOLITION_SALVAGE * 100;
+    return {
+      label: 'Demolish',
+      costText: `${percent}% salvage`,
+      description: `Remove a placed facility and recover ${percent}% of its build cost. The entrance walkway is protected.`,
+      aria: `Demolish facility. Remove a placed facility and recover ${percent} percent of its build cost. The entrance walkway is protected.`,
+    };
+  }
+  const facility = FACILITIES[type];
+  if (!facility) return null;
+  return {
+    label: facility.label,
+    costText: `${facility.cost} €`,
+    description: facility.description,
+    aria: `${facility.label}, costs ${facility.cost} euros. ${facility.description}`,
+  };
+}
+
+function facilityPaletteTypes() {
+  return [...Object.keys(FACILITIES), 'demolish'];
+}
+
 function ensureFacilityPalette() {
   const el = $('facility-palette');
   if (!el) return false;
-  if (ui.facilityButtons.size === Object.keys(FACILITIES).length && el.children.length === ui.facilityButtons.size) return true;
+  const types = facilityPaletteTypes();
+  if (ui.facilityButtons.size === types.length && el.children.length === ui.facilityButtons.size) return true;
   el.replaceChildren();
   ui.facilityButtons.clear();
-  Object.entries(FACILITIES).forEach(([type, facility]) => {
+  types.forEach((type) => {
+    const meta = facilityToolMeta(type);
+    if (!meta) return;
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.facility = type;
-    button.textContent = `${facility.label} · ${facility.cost} €`;
-    button.title = facility.description;
-    button.setAttribute('aria-label', `${facility.label}, costs ${facility.cost} euros. ${facility.description}`);
+    button.textContent = `${meta.label} · ${meta.costText}`;
+    button.title = meta.description;
+    button.setAttribute('aria-label', meta.aria);
     button.addEventListener('click', () => {
+      if (state.sharedImport) {
+        status('Adopt the shared design before changing facilities.');
+        return;
+      }
       state.facilityType = type;
       setWorkspaceMode('park', { render: false });
       renderAll();
@@ -1059,6 +1123,8 @@ function renderSummary() {
 }
 
 function renderParkDetails() {
+  const { lastDayMessage, message } = state.park;
+  const receipt = lastDayMessage || message || "Open the park to see today's numbers.";
   const ledger = state.park.ledger || {};
   const key = [
     ledger.revenue,
@@ -1067,7 +1133,7 @@ function renderParkDetails() {
     ledger.other,
     ledger.profit,
     state.park.wear,
-    state.park.message,
+    receipt,
   ].join('|');
   if (ui.parkDetailsKey === key) return;
   ui.parkDetailsKey = key;
@@ -1078,7 +1144,7 @@ function renderParkDetails() {
     setText(el, `${formatNumber(state.park.wear, 1)}%`);
   });
   const empty = document.querySelector('#park-details .empty');
-  setText(empty, state.park.message || 'Open the park to see today\'s numbers.');
+  setText(empty, receipt);
 }
 
 function renderScenario() {
@@ -1106,18 +1172,47 @@ function renderScenario() {
   setText(document.querySelector('[data-airtime-goal]'), text);
 }
 
+function renderGridEstimate() {
+  const el = document.querySelector('[data-grid-estimate]');
+  if (!el) return;
+  const summary = testedSummary();
+  const complete = summary && summary.status === 'complete';
+  const peak = complete ? Math.max(0, summary.peakGridKW || 0) : 0;
+  const key = complete ? `${peak}|${state.sharedImport ? 1 : 0}` : 'none';
+  if (ui.gridEstimateKey === key) return;
+  ui.gridEstimateKey = key;
+  if (!complete) {
+    el.hidden = true;
+    setText(el, '');
+    return;
+  }
+  // The capacity fee is charged once per operating day regardless of how many
+  // dispatches run, so one dispatch is enough to estimate a tested ride.
+  const fee = estimateGridFee(peak, 1);
+  const prefix = state.sharedImport ? 'Preview only · ' : '';
+  const text = fee > 0
+    ? `${prefix}Grid peak ${formatNumber(peak, 1)} kW · ${formatMoney(fee)} capacity per day with dispatches`
+    : `${prefix}Grid peak ${formatNumber(peak, 1)} kW · capacity included`;
+  el.hidden = false;
+  setText(el, text);
+}
+
 function renderControls() {
   const key = [
     state.historyIndex,
     state.history.length,
     state.track.length,
     state.park.open,
+    state.sharedImport,
     state.animating,
     state.rideVersion,
     state.park.price,
   ].join('|');
   if (ui.controlsKey === key) return;
   ui.controlsKey = key;
+  const returnButton = document.querySelector('[data-action="return-to-my-park"]');
+  if (returnButton) returnButton.hidden = !state.sharedImport;
+
   const undoButton = document.querySelector('[data-action="undo"]');
   if (undoButton) undoButton.disabled = state.historyIndex <= 0;
   const redoButton = document.querySelector('[data-action="redo"]');
@@ -1165,14 +1260,24 @@ function parkVisualKey() {
   ].join(';');
 }
 
+function placementCursorOccupied(x, z) {
+  if (state.facilityType === 'demolish') {
+    const facility = state.park.facilities.find((f) => f.x === x && f.z === z) || null;
+    const blocked = !facility || (facility.type === 'path' && x === 0 && z === 0) || Math.abs(x) > PARK_GRID_LIMIT || Math.abs(z) > PARK_GRID_LIMIT;
+    return blocked;
+  }
+  return tileStatusAt(x, z) === 'occupied';
+}
+
 function renderScene(force) {
   if (!state.renderer) return;
   const samples = getGeometrySamples();
   const placing = placementActive();
   const tile = cursorTile();
-  const tileState = placing ? tileStatusAt(tile.x, tile.z) : '';
+  const designKey = trackKey();
+  const tileState = placing ? (state.facilityType === 'demolish' ? demolishTileState(tile.x, tile.z) : tileStatusAt(tile.x, tile.z)) : '';
   const key = [
-    trackKey(),
+    designKey,
     state.rideVersion,
     state.progress ?? 'none',
     state.mode,
@@ -1191,8 +1296,14 @@ function renderScene(force) {
     selected: state.selectedPartIndex,
     crowd: state.crowd,
     stepCrowd: crowdMotionAllowed(),
-    placement: placing ? { x: tile.x, z: tile.z, occupied: tileState === 'occupied' } : null,
+    placement: placing ? { x: tile.x, z: tile.z, occupied: placementCursorOccupied(tile.x, tile.z) } : null,
+    conflict: state.testedTrackKey === designKey ? state.clearanceAudit?.closest : null,
   });
+}
+
+function formatSignedG(value) {
+  const magnitude = Math.abs(value).toFixed(2);
+  return `${value < 0 && magnitude !== '0.00' ? '-' : '+'}${magnitude}`;
 }
 
 function renderChart() {
@@ -1201,6 +1312,13 @@ function renderChart() {
   if (ui.chartKey === key) return;
   ui.chartKey = key;
   state.chart.draw(state.rideSamples || [], state.progress);
+  const readout = $('sample-readout');
+  if (!readout) return;
+  const sample = state.rideSamples?.[state.progress];
+  readout.hidden = !sample;
+  setText(readout, sample
+    ? `${formatNumber(sample.s, 1)} m · ${formatSignedG(sample.verticalG)} G vertical · ${formatSignedG(sample.lateralG)} G lateral`
+    : '');
 }
 
 
@@ -1303,6 +1421,17 @@ function closeHelp() {
   if (dialog && typeof dialog.close === 'function' && dialog.open) dialog.close();
 }
 
+function returnToMyPark() {
+  if (!state.sharedImport) return;
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('track')) {
+    url.searchParams.delete('track');
+    window.location.replace(url);
+    return;
+  }
+  window.location.reload();
+}
+
 function handleAction(action, button) {
   switch (action) {
     case 'test': runTest(); break;
@@ -1315,6 +1444,7 @@ function handleAction(action, button) {
     case 'open': operateRide(); break;
     case 'next-day': doAdvanceDay(); break;
     case 'maintain': doMaintain(); break;
+    case 'return-to-my-park': returnToMyPark(); break;
     case 'zoom-in': zoomToFocus(1); break;
     case 'zoom-out': zoomToFocus(-1); break;
     case 'zoom-reset': state.renderer?.reset(); renderScene(true); break;
@@ -1379,6 +1509,16 @@ function tileStatusAt(x, z) {
   return state.park.facilities.some((f) => f.x === x && f.z === z) ? 'occupied' : 'free';
 }
 
+function demolishTileState(x, z) {
+  if (Math.abs(x) > PARK_GRID_LIMIT || Math.abs(z) > PARK_GRID_LIMIT) return 'outside the park boundary';
+  const facility = state.park.facilities.find((f) => f.x === x && f.z === z) || null;
+  if (!facility) return 'empty';
+  if (facility.type === 'path' && x === 0 && z === 0) return 'protected entrance walkway';
+  const label = FACILITIES[facility.type]?.label || facility.type;
+  const refund = ((FACILITIES[facility.type]?.cost || 0) * DEMOLITION_SALVAGE).toFixed(2);
+  return `${label.toLowerCase()} (${refund} € salvage)`;
+}
+
 function syncPlacementFeedback(announce = true) {
   const canvas = state.canvas;
   if (!placementActive()) {
@@ -1387,8 +1527,16 @@ function syncPlacementFeedback(announce = true) {
     }
     return;
   }
-  const facility = FACILITIES[state.facilityType] || { label: state.facilityType, cost: 0 };
   const { x, z } = cursorTile();
+  if (state.facilityType === 'demolish') {
+    const tile = demolishTileState(x, z);
+    const hint = 'Arrow keys or pointer move the tile, Enter or click demolishes, Esc cancels';
+    const message = `Demolishing: tile (${x}, ${z}) is ${tile}. ${hint}.`;
+    if (canvas) canvas.setAttribute('aria-label', `Isometric park model. ${message}`);
+    if (announce) status(message);
+    return;
+  }
+  const facility = FACILITIES[state.facilityType] || { label: state.facilityType, cost: 0 };
   const tile = tileStatusAt(x, z);
   const hint = 'Arrow keys or pointer move the tile, Enter or click places, Esc cancels';
   const message = `Placing ${facility.label}: tile (${x}, ${z}) is ${tile}. ${hint}.`;
@@ -1435,7 +1583,7 @@ function onCanvasClick(event) {
   }
   if (!placementActive()) return;
   const point = state.renderer?.pick(event.clientX, event.clientY);
-  if (point) placeFacilityAt(Math.round(point.x), Math.round(point.z));
+  if (point) applyFacilityToolAt(Math.round(point.x), Math.round(point.z));
 }
 
 function onCanvasPointerDown(event) {
@@ -1520,7 +1668,7 @@ function onCanvasKey(event) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       const tile = cursorTile();
-      placeFacilityAt(tile.x, tile.z);
+      applyFacilityToolAt(tile.x, tile.z);
       return;
     }
   }
