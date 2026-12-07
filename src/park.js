@@ -17,6 +17,9 @@ export const FACILITIES = {
 };
 
 const START_CASH = 2500;
+export const DEMOLITION_SALVAGE = 0.5; // fraction of build cost recovered when a facility is demolished
+const ENTRANCE_X = 0;
+const ENTRANCE_Z = 0;
 const MAX_PRICE = 100;
 const MAX_WEAR = 100;
 const MAX_REPUTATION = 100;
@@ -116,7 +119,7 @@ function cloneLedger(ledger) {
     revenue: roundMoney(Math.max(0, toFinite(src.revenue, 0))),
     energy: roundMoney(Math.max(0, toFinite(src.energy, 0))),
     maintenance: roundMoney(Math.max(0, toFinite(src.maintenance, 0))),
-    other: roundMoney(Math.max(0, toFinite(src.other, 0))),
+    other: roundMoney(toFinite(src.other, 0)),
     profit: roundMoney(toFinite(src.profit, 0)),
   };
 }
@@ -480,12 +483,42 @@ function updateCohortMemory(memory, counts, quality) {
   return next;
 }
 
+// Ancillary spend keeps the existing connected-amenity rate caps, then splits
+// each visitor's spend by the cohort that actually came: comfort lifts food
+// spend, thrill lifts ride-token spend, and both shares stay bounded.
+function amenityBaseRates(amenities) {
+  return {
+    snack: amenities.snacks > 0 ? Math.min(2.2, 0.9 + amenities.snacks * 0.25) : 0,
+    thrill: amenities.thrills > 0 ? Math.min(1.8, 0.4 + amenities.thrills * 0.2) : 0,
+  };
+}
+
+function cohortAmenityShares(cohort) {
+  return {
+    snack: clamp(0.85 + 0.45 * cohort.comfort - 0.25 * cohort.thrill, 0.6, 1.4),
+    thrill: clamp(0.85 + 0.4 * cohort.thrill - 0.15 * cohort.comfort, 0.6, 1.4),
+  };
+}
+
+function cohortAmenitySpend(cohortCounts, amenities) {
+  const base = amenityBaseRates(amenities);
+  if (base.snack === 0 && base.thrill === 0) return 0;
+  let spend = 0;
+  for (let i = 0; i < GUEST_COHORTS.length; i += 1) {
+    const count = Math.max(0, toInt(cohortCounts?.[i], 0));
+    if (count === 0) continue;
+    const share = cohortAmenityShares(GUEST_COHORTS[i]);
+    spend += count * (base.snack * share.snack + base.thrill * share.thrill);
+  }
+  return spend;
+}
+
 function applyLedger(park, delta) {
   const ledger = cloneLedger(park.ledger);
   ledger.revenue = roundMoney(Math.max(0, ledger.revenue + toFinite(delta.revenue, 0)));
   ledger.energy = roundMoney(Math.max(0, ledger.energy + toFinite(delta.energy, 0)));
   ledger.maintenance = roundMoney(Math.max(0, ledger.maintenance + toFinite(delta.maintenance, 0)));
-  ledger.other = roundMoney(Math.max(0, ledger.other + toFinite(delta.other, 0)));
+  ledger.other = roundMoney(ledger.other + toFinite(delta.other, 0));
   ledger.profit = roundMoney(ledger.revenue - ledger.energy - ledger.maintenance - ledger.other);
   return ledger;
 }
@@ -646,6 +679,33 @@ export function placeFacility(parkInput, type, x, z) {
   return withMessage(next, `${facility.label} placed for ${facility.cost} €.`);
 }
 
+export function removeFacility(parkInput, x, z) {
+  const park = normalizePark(parkInput);
+  const px = toInt(x, NaN);
+  const pz = toInt(z, NaN);
+  if (!Number.isFinite(px) || !Number.isFinite(pz)) {
+    return withMessage(park, 'Choose a valid map tile.');
+  }
+  const existing = facilityAt(park.facilities, px, pz);
+  if (!existing) {
+    return withMessage(park, 'No facility on that tile.');
+  }
+  if (existing.type === 'path' && px === ENTRANCE_X && pz === ENTRANCE_Z) {
+    return withMessage(park, 'The entrance walkway cannot be demolished.');
+  }
+  const cost = FACILITIES[existing.type]?.cost || 0;
+  const refund = roundMoney(cost * DEMOLITION_SALVAGE);
+  const ledger = applyLedger(park, { other: -refund });
+  const next = {
+    ...park,
+    cash: roundMoney(park.cash + refund),
+    facilities: park.facilities.filter((f) => !(f.x === px && f.z === pz)),
+    ledger,
+  };
+  const label = FACILITIES[existing.type]?.label || existing.type;
+  return withMessage(next, `${label} demolished; ${refund} € salvaged.`);
+}
+
 export function setPrice(parkInput, price) {
   const park = normalizePark(parkInput);
   const nextPrice = toFinite(price, NaN);
@@ -697,6 +757,18 @@ export function operate(parkInput, summary) {
   return withMessage(next, 'Park opened. Guests can now visit when you advance the day.');
 }
 
+/**
+ * Capacity part of the daily energy bill: the peak above the included grid
+ * allowance is charged per kW, once per operating day with at least one
+ * dispatch. The fee does not scale with the number of dispatches, so a single
+ * dispatch is enough to know what a tested ride would add to a day.
+ */
+export function estimateGridFee(peakGridKW, dispatches) {
+  if (!(toFinite(dispatches, 0) > 0)) return 0;
+  const excessKW = Math.max(0, toFinite(peakGridKW, 0) - INCLUDED_PEAK_GRID_KW);
+  return roundMoney(excessKW * CAPACITY_FEE_PER_EXCESS_KW);
+}
+
 function simulateDay(park, summary) {
   const checked = validSummary(summary);
   const amenities = countConnectedFacilities(park.facilities);
@@ -737,18 +809,15 @@ function simulateDay(park, summary) {
     energyKWh = rideEnergyKWh * dispatches + 0.25;
     energy = roundMoney(energyKWh * ENERGY_RATE);
     if (dispatches > 0) {
-      const excessKW = Math.max(0, checked.peakGridKW - INCLUDED_PEAK_GRID_KW);
-      capacityFee = roundMoney(excessKW * CAPACITY_FEE_PER_EXCESS_KW);
+      capacityFee = estimateGridFee(checked.peakGridKW, dispatches);
       energy = roundMoney(energy + capacityFee);
     }
-    revenue = roundMoney(guests * park.price);
 
-    // Secondary spend from connected amenities, modest to keep economy healthy.
-    if (amenities.snacks > 0) {
-      revenue = roundMoney(revenue + guests * Math.min(2.2, 0.9 + amenities.snacks * 0.25));
-    }
+    cohortCounts = allocateGuestCounts(guests, demandInfo.cohortWeights);
+    // One rounding per day: tickets plus cohort-weighted connected-amenity spend.
+    revenue = roundMoney(guests * park.price + cohortAmenitySpend(cohortCounts, amenities));
+
     if (amenities.thrills > 0) {
-      revenue = roundMoney(revenue + guests * Math.min(1.8, 0.4 + amenities.thrills * 0.2));
       // Flat rides add small upkeep/energy overhead.
       energy = roundMoney(energy + amenities.thrills * 2.5);
       energyKWh = roundMoney(energyKWh + amenities.thrills * (2.5 / ENERGY_RATE));
@@ -757,8 +826,6 @@ function simulateDay(park, summary) {
     satisfaction = demandInfo.satisfaction;
     const incidentRisk = clamp((quality.nausea - 6.5) * 0.04 + (park.wear - 75) * 0.003, 0, 0.35);
     incidents = incidentRisk > 0.18 ? 1 : 0;
-
-    cohortCounts = allocateGuestCounts(guests, demandInfo.cohortWeights);
   }
 
   const maintenance = roundMoney(

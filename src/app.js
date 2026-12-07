@@ -1,7 +1,7 @@
 import { PARTS, STARTER_TRACK, MAX_PARTS, validateTrack, buildTrack, getCircuitStatus } from './track.js';
 import { auditClearance } from './clearance.js';
 import { ride } from './physics.js';
-import { FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, SCENARIOS } from './park.js';
+import { DEMOLITION_SALVAGE, FACILITIES, PARK_GRID_LIMIT, createPark, placeFacility, removeFacility, setPrice, maintain, operate, advanceDay, scenarioProgress, connectedPathSet, normalizePark, estimateGridFee, SCENARIOS } from './park.js';
 import { createCrowd } from './guests.js';
 import { savePark, loadPark, encodeTrack, decodeTrack } from './save.js';
 import { createRenderer } from './render.js';
@@ -10,7 +10,7 @@ import { createChart } from './chart.js';
 const $ = (id) => document.getElementById(id);
 const PLAYBACK_SPEED = 4;
 const MONEY_EPSILON = 0.000001;
-const CANVAS_LABEL_IDLE = 'Isometric park model. Click to place an amenity or select a track piece.';
+const CANVAS_LABEL_IDLE = 'Isometric park model. Drag to pan. Use +, -, 0, arrow keys, or F to inspect.';
 const TERMINAL_SPEED_LIMIT = 3;
 const TERMINAL_SPEED_TOLERANCE = 1e-6;
 const AIRTIME_SCENARIO = SCENARIOS.find(({ id }) => id === 'airtime-goal');
@@ -66,6 +66,7 @@ const ui = {
   chartCaption: null,
   parkDetailsKey: null,
   scenarioKey: null,
+  gridEstimateKey: null,
   controlsKey: null,
 };
 
@@ -674,32 +675,44 @@ function operateRide() {
   autosave();
 }
 
-function placeFacilityAt(x, z) {
+function pathsChangedBetween(oldFacilities, newFacilities) {
+  const oldPaths = connectedPathSet(oldFacilities);
+  const newPaths = connectedPathSet(newFacilities);
+  if (newPaths.size !== oldPaths.size) return true;
+  for (const node of newPaths) {
+    if (!oldPaths.has(node)) return true;
+  }
+  return false;
+}
+
+function syncCrowdAfterFacilityChange(oldPark, changed) {
+  if (!changed) return;
+  const pathsChanged = pathsChangedBetween(oldPark.facilities, state.park.facilities);
+  if (state.park.open && state.park.guests > 0) {
+    if (pathsChanged || !state.crowd) rebuildCrowd();
+  } else {
+    state.crowd = null;
+    stopCrowdRaf();
+  }
+}
+
+function applyFacilityToolAt(x, z) {
   if (!state.facilityType) {
     status('Choose a facility first.');
     return;
   }
   const oldPark = state.park;
-  const oldPaths = connectedPathSet(oldPark.facilities);
-  const res = placeFacility(state.park, state.facilityType, x, z);
+  const res = state.facilityType === 'demolish'
+    ? removeFacility(state.park, x, z)
+    : placeFacility(state.park, state.facilityType, x, z);
   if (res) state.park = res;
   if (res?.message) status(res.message);
-  const added = Array.isArray(state.park.facilities) && Array.isArray(oldPark.facilities) && state.park.facilities.length > oldPark.facilities.length;
-  if (added) {
-    const newPaths = connectedPathSet(state.park.facilities);
-    let pathsChanged = newPaths.size !== oldPaths.size;
-    if (!pathsChanged) {
-      for (const node of newPaths) {
-        if (!oldPaths.has(node)) { pathsChanged = true; break; }
-      }
-    }
-    if (state.park.open && state.park.guests > 0) {
-      if (pathsChanged || !state.crowd) rebuildCrowd();
-    } else {
-      state.crowd = null;
-      stopCrowdRaf();
-    }
-  }
+
+  const oldCount = Array.isArray(oldPark.facilities) ? oldPark.facilities.length : 0;
+  const newCount = Array.isArray(state.park.facilities) ? state.park.facilities.length : 0;
+  const changed = newCount !== oldCount;
+  syncCrowdAfterFacilityChange(oldPark, changed);
+
   renderAll();
   syncCrowdRaf();
   autosave();
@@ -772,6 +785,7 @@ function renderAll() {
   renderSummary();
   renderParkDetails();
   renderScenario();
+  renderGridEstimate();
   renderControls();
   renderScene(false);
   renderChart();
@@ -932,19 +946,46 @@ function renderTimeline() {
   el.scrollTop = el.scrollHeight;
 }
 
+function facilityToolMeta(type) {
+  if (type === 'demolish') {
+    const percent = DEMOLITION_SALVAGE * 100;
+    return {
+      label: 'Demolish',
+      costText: `${percent}% salvage`,
+      description: `Remove a placed facility and recover ${percent}% of its build cost. The entrance walkway is protected.`,
+      aria: `Demolish facility. Remove a placed facility and recover ${percent} percent of its build cost. The entrance walkway is protected.`,
+    };
+  }
+  const facility = FACILITIES[type];
+  if (!facility) return null;
+  return {
+    label: facility.label,
+    costText: `${facility.cost} €`,
+    description: facility.description,
+    aria: `${facility.label}, costs ${facility.cost} euros. ${facility.description}`,
+  };
+}
+
+function facilityPaletteTypes() {
+  return [...Object.keys(FACILITIES), 'demolish'];
+}
+
 function ensureFacilityPalette() {
   const el = $('facility-palette');
   if (!el) return false;
-  if (ui.facilityButtons.size === Object.keys(FACILITIES).length && el.children.length === ui.facilityButtons.size) return true;
+  const types = facilityPaletteTypes();
+  if (ui.facilityButtons.size === types.length && el.children.length === ui.facilityButtons.size) return true;
   el.replaceChildren();
   ui.facilityButtons.clear();
-  Object.entries(FACILITIES).forEach(([type, facility]) => {
+  types.forEach((type) => {
+    const meta = facilityToolMeta(type);
+    if (!meta) return;
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.facility = type;
-    button.textContent = `${facility.label} · ${facility.cost} €`;
-    button.title = facility.description;
-    button.setAttribute('aria-label', `${facility.label}, costs ${facility.cost} euros. ${facility.description}`);
+    button.textContent = `${meta.label} · ${meta.costText}`;
+    button.title = meta.description;
+    button.setAttribute('aria-label', meta.aria);
     button.addEventListener('click', () => {
       state.facilityType = type;
       setWorkspaceMode('park', { render: false });
@@ -1107,6 +1148,31 @@ function renderScenario() {
   setText(document.querySelector('[data-airtime-goal]'), text);
 }
 
+function renderGridEstimate() {
+  const el = document.querySelector('[data-grid-estimate]');
+  if (!el) return;
+  const summary = testedSummary();
+  const complete = summary && summary.status === 'complete';
+  const peak = complete ? Math.max(0, summary.peakGridKW || 0) : 0;
+  const key = complete ? `${peak}|${state.sharedImport ? 1 : 0}` : 'none';
+  if (ui.gridEstimateKey === key) return;
+  ui.gridEstimateKey = key;
+  if (!complete) {
+    el.hidden = true;
+    setText(el, '');
+    return;
+  }
+  // The capacity fee is charged once per operating day regardless of how many
+  // dispatches run, so one dispatch is enough to estimate a tested ride.
+  const fee = estimateGridFee(peak, 1);
+  const prefix = state.sharedImport ? 'Preview only · ' : '';
+  const text = fee > 0
+    ? `${prefix}Grid peak ${formatNumber(peak, 1)} kW · ${formatMoney(fee)} capacity per day with dispatches`
+    : `${prefix}Grid peak ${formatNumber(peak, 1)} kW · capacity included`;
+  el.hidden = false;
+  setText(el, text);
+}
+
 function renderControls() {
   const key = [
     state.historyIndex,
@@ -1166,12 +1232,21 @@ function parkVisualKey() {
   ].join(';');
 }
 
+function placementCursorOccupied(x, z) {
+  if (state.facilityType === 'demolish') {
+    const facility = state.park.facilities.find((f) => f.x === x && f.z === z) || null;
+    const blocked = !facility || (facility.type === 'path' && x === 0 && z === 0) || Math.abs(x) > PARK_GRID_LIMIT || Math.abs(z) > PARK_GRID_LIMIT;
+    return blocked;
+  }
+  return tileStatusAt(x, z) === 'occupied';
+}
+
 function renderScene(force) {
   if (!state.renderer) return;
   const samples = getGeometrySamples();
   const placing = placementActive();
   const tile = cursorTile();
-  const tileState = placing ? tileStatusAt(tile.x, tile.z) : '';
+  const tileState = placing ? (state.facilityType === 'demolish' ? demolishTileState(tile.x, tile.z) : tileStatusAt(tile.x, tile.z)) : '';
   const key = [
     trackKey(),
     state.rideVersion,
@@ -1192,7 +1267,7 @@ function renderScene(force) {
     selected: state.selectedPartIndex,
     crowd: state.crowd,
     stepCrowd: crowdMotionAllowed(),
-    placement: placing ? { x: tile.x, z: tile.z, occupied: tileState === 'occupied' } : null,
+    placement: placing ? { x: tile.x, z: tile.z, occupied: placementCursorOccupied(tile.x, tile.z) } : null,
   });
 }
 
@@ -1391,6 +1466,16 @@ function tileStatusAt(x, z) {
   return state.park.facilities.some((f) => f.x === x && f.z === z) ? 'occupied' : 'free';
 }
 
+function demolishTileState(x, z) {
+  if (Math.abs(x) > PARK_GRID_LIMIT || Math.abs(z) > PARK_GRID_LIMIT) return 'outside the park boundary';
+  const facility = state.park.facilities.find((f) => f.x === x && f.z === z) || null;
+  if (!facility) return 'empty';
+  if (facility.type === 'path' && x === 0 && z === 0) return 'protected entrance walkway';
+  const label = FACILITIES[facility.type]?.label || facility.type;
+  const refund = ((FACILITIES[facility.type]?.cost || 0) * DEMOLITION_SALVAGE).toFixed(2);
+  return `${label.toLowerCase()} (${refund} € salvage)`;
+}
+
 function syncPlacementFeedback(announce = true) {
   const canvas = state.canvas;
   if (!placementActive()) {
@@ -1399,8 +1484,16 @@ function syncPlacementFeedback(announce = true) {
     }
     return;
   }
-  const facility = FACILITIES[state.facilityType] || { label: state.facilityType, cost: 0 };
   const { x, z } = cursorTile();
+  if (state.facilityType === 'demolish') {
+    const tile = demolishTileState(x, z);
+    const hint = 'Arrow keys or pointer move the tile, Enter or click demolishes, Esc cancels';
+    const message = `Demolishing: tile (${x}, ${z}) is ${tile}. ${hint}.`;
+    if (canvas) canvas.setAttribute('aria-label', `Isometric park model. ${message}`);
+    if (announce) status(message);
+    return;
+  }
+  const facility = FACILITIES[state.facilityType] || { label: state.facilityType, cost: 0 };
   const tile = tileStatusAt(x, z);
   const hint = 'Arrow keys or pointer move the tile, Enter or click places, Esc cancels';
   const message = `Placing ${facility.label}: tile (${x}, ${z}) is ${tile}. ${hint}.`;
@@ -1447,7 +1540,7 @@ function onCanvasClick(event) {
   }
   if (!placementActive()) return;
   const point = state.renderer?.pick(event.clientX, event.clientY);
-  if (point) placeFacilityAt(Math.round(point.x), Math.round(point.z));
+  if (point) applyFacilityToolAt(Math.round(point.x), Math.round(point.z));
 }
 
 function onCanvasPointerDown(event) {
@@ -1532,7 +1625,7 @@ function onCanvasKey(event) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       const tile = cursorTile();
-      placeFacilityAt(tile.x, tile.z);
+      applyFacilityToolAt(tile.x, tile.z);
       return;
     }
   }
