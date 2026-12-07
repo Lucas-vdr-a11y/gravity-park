@@ -2575,6 +2575,92 @@ async function main() {
     );
   }
 
+  async function groupSaveQuota() {
+    await resetApp(urlArg);
+    const lastIndex = (await snap()).track.length - 1;
+    await clickSelector(`#timeline button[data-action="remove"][data-index="${lastIndex}"]`);
+    await clickSelector('[data-part="loop"]');
+    const paid = await snap();
+    const rawSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    const saved = await rawSave();
+    const quotaKey = 'gravity-park.regression.quota';
+    const quota = await evFn((key) => {
+      let fits = 0;
+      let exceeds = 16 * 1024 * 1024;
+      let error = null;
+      while (exceeds - fits > 1) {
+        const length = Math.floor((fits + exceeds) / 2);
+        try {
+          localStorage.setItem(key, 'x'.repeat(length));
+          fits = length;
+        } catch (failure) {
+          error = failure.name;
+          exceeds = length;
+        }
+      }
+      return { error, filled: localStorage.getItem(key)?.length, fits };
+    }, quotaKey);
+    if (paid.cash !== 2200 || !saved || quota.error !== 'QuotaExceededError' || quota.filled !== quota.fits) {
+      throw new Error(`Could not prepare the paid park at the real storage quota: cash=${paid.cash} ${JSON.stringify(quota)}`);
+    }
+
+    const purchase = '[data-part="launch"]';
+    const warning = "Park changes couldn't be saved. Keep this tab open, check browser storage, then make another change to retry.";
+    const charge = 'Launch added for 1800.00 €.';
+    await clickSelector(purchase);
+    const failed = await snap();
+    const sameAfterFailure = saved === await rawSave();
+    record(
+      'a real quota failure keeps the paid edit in memory and discloses the failed autosave',
+      'the Launch costs 1800 in memory, the old save stays byte-identical, and the status shows the charge and failed save',
+      `quota=${JSON.stringify(quota)} cash=${paid.cash}->${failed.cash} sameSave=${sameAfterFailure} status=${JSON.stringify(failed.statusText)}`,
+      failed.cash === 400 && failed.track.join() === [...paid.track, 'launch'].join() && sameAfterFailure &&
+        failed.statusText === `${charge} ${warning}`
+    );
+    await setViewport(1440, 900, { dpr: 2 });
+    await shot('save-quota-desktop');
+    await setViewport(390, 844, { dpr: 2, mobile: true });
+    await evFn(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await shot('save-quota-mobile');
+    await setViewport(1366, 900);
+
+    const preview = new URL(urlArg);
+    preview.searchParams.set('track', '1shs');
+    await navigate(preview.toString());
+    await clickSelector('[data-action="test"]');
+    const previewTest = await snap();
+    const sameAfterPreview = saved === await rawSave();
+    await clickSelector('[data-action="return-to-my-park"]');
+    await sleep(750);
+    const restored = await snap();
+    record(
+      'the full storage quota leaves free previews warning-free and the prior paid park restorable',
+      'Test in the unpaid preview keeps the prior save, and Return restores the original track and balance from it',
+      `preview=${previewTest.sharedImport} status=${JSON.stringify(previewTest.statusText)} sameSave=${sameAfterPreview} restoredCash=${restored.cash}`,
+      previewTest.sharedImport && previewTest.statusText === 'Test ride: rollback.' && sameAfterPreview &&
+        !restored.sharedImport && restored.cash === paid.cash && restored.track.join() === paid.track.join() && saved === await rawSave()
+    );
+
+    await clickSelector(purchase);
+    const failedAgain = await snap();
+    await evFn((key) => localStorage.removeItem(key), quotaKey);
+    await clickSelector('[data-part="brake"]');
+    const savedAgain = await snap();
+    const recovered = await rawSave();
+    await send('Page.reload', {}, sessionId);
+    await sleep(750);
+    const reloaded = await snap();
+    record(
+      'the next successful autosave clears the warning and persists both edits',
+      'after freeing storage, paying for Brake saves the current track and cash, restores the plain receipt, and reloads the new save',
+      `before=${JSON.stringify(failedAgain.statusText)} after=${JSON.stringify(savedAgain.statusText)} cash=${savedAgain.cash} reloaded=${reloaded.track.join()}`,
+      failedAgain.statusText === `${charge} ${warning}` && savedAgain.statusText === 'Brake run added for 400.00 €.' &&
+        savedAgain.cash === 0 && savedAgain.track.join() === [...paid.track, 'launch', 'brake'].join() &&
+        recovered != null && recovered !== saved && recovered === await rawSave() &&
+        reloaded.cash === savedAgain.cash && reloaded.track.join() === savedAgain.track.join()
+    );
+  }
+
   async function groupStarterDay() {
     // --- starter track: test, open, advance day ---
     await resetApp(urlArg);
@@ -5991,6 +6077,7 @@ async function main() {
     { name: 'timeline', run: groupTimeline },
     { name: 'dialog-history', run: groupDialogHistory },
     { name: 'starter-day', run: groupStarterDay },
+    { name: 'save-quota', run: groupSaveQuota },
     { name: 'share', run: groupShare },
     { name: 'shared-edit-receipt', run: groupSharedEditReceipt },
     { name: 'overpriced', run: groupOverpriced },
