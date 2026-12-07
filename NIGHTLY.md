@@ -388,3 +388,11 @@ Per formaat zijn zeven gewone testritten vanaf een navigatie met uitgeschakelde 
 De lokale bouw geeft maxima van 78,2 ms en 78,4 ms tot dezelfde klik. Beide doelen laadden runtime `b0235431c0af4534`. De lokale rapporten staan in `.night/startup-release59-desktop.json` en `.night/startup-release59-mobile.json`.
 
 De afzonderlijke stressproef met diezelfde bouw liet alle 5.000 synthetische bezoekers bewegen en meetellen voor de kaart in elk van 720 normale animatieframes. Gemeten op een Apple M3 Pro met Chrome 158 is dat 60,00 fps met 1,10 ms p95-tekentijd, nul gemiste frames en nul lange taken. Het spelmodel beperkt normale parkdagen tot 450 gasten. Het lokale meetrapport staat in `.night/guest-benchmark-release59.json`.
+
+- Merge 60 `a6ee7d0` staat live met 221 geslaagde Node-tests. De 60 first-parent merges hebben elk een geslaagde Pages-uitrol. De 31 openbare bestanden zijn byte voor byte gelijk aan het pakket van 851.168 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47743244630).
+
+## Tien vaste referentiebeelden · 7 december 2026
+
+- De tien browseropnamen tonen bouwen, een gemeten testrit, exploitatie, de vier telefoonweergaven, een gewiste baan, terugrollen en een gedeelde voorvertoning boven een betaald park. Alle bestanden komen overeen met de opnamehashes. In de proef waren geen browserfouten of ontbrekende beelden.
+- In de telefoonbeelden is de vaste statusregel leesbaar bij bouwen, onderdelen en testrit. Het gedeelde ontwerp toont de betaalde kas van €3.100, Other −€600 en Profit €600. De nieuwe en bewaarde beelden zijn rechtstreeks vergeleken met de vorige publicatie. [Bouwen](docs/screenshots/mobile-build.png) · [Testrit](docs/screenshots/mobile-test-plot.png) · [Gedeeld ontwerp](docs/screenshots/shared-preview.png).
+- Op de openbare site past Help ook binnen 320 × 568 px. De sluitknop was zichtbaar en had de focus. Escape sloot het venster en gaf de focus terug aan How to play. Het open park en zijn kas bleven gelijk.
