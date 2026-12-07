@@ -271,7 +271,7 @@ function invalidateRide() {
   state.rideVersion += 1;
 }
 
-function commitTrackEdit(nextTrack, options = {}) {
+function commitTrackEdit(nextTrack, action, paidMessage = `${action}.`) {
   const next = cloneTrack(nextTrack);
   const checked = validateCandidate(next);
   if (!checked.ok) {
@@ -279,14 +279,15 @@ function commitTrackEdit(nextTrack, options = {}) {
     return false;
   }
 
-  const baselineTrack = state.sharedImport ? (state.paidTrack || state.track) : state.track;
+  const adoptingShared = state.sharedImport;
+  const baselineTrack = adoptingShared ? (state.paidTrack || state.track) : state.track;
   const delta = trackCost(next) - trackCost(baselineTrack);
   if (!canCoverDelta(delta)) {
     status(`Not enough cash for this change. Need ${formatMoney(delta)}.`);
     return false;
   }
 
-  if (state.sharedImport) resetHistory(state.paidTrack || state.track);
+  if (adoptingShared) resetHistory(baselineTrack);
 
   closeParkForEdit();
   invalidateRide();
@@ -297,13 +298,20 @@ function commitTrackEdit(nextTrack, options = {}) {
   state.history = state.history.slice(0, state.historyIndex + 1);
   state.history.push({ track: cloneTrack(state.track), delta });
   state.historyIndex = state.history.length - 1;
-  state.selectedPartIndex = Number.isInteger(options.selection) ? options.selection : null;
+  state.selectedPartIndex = null;
   state.paidTrack = cloneTrack(state.track);
   state.sharedImport = false;
 
   renderAll();
   autosave();
-  if (options.message) status(options.message);
+  if (adoptingShared) {
+    const receipt = delta > MONEY_EPSILON
+      ? `${formatMoney(delta)} charged.`
+      : delta < -MONEY_EPSILON ? `${formatMoney(-delta)} refunded.` : 'No construction cost difference.';
+    status(`Shared design adopted. ${action}. ${receipt}`);
+  } else {
+    status(paidMessage);
+  }
   return true;
 }
 
@@ -319,7 +327,8 @@ function appendPart(partId) {
     return;
   }
   const next = state.track.concat(partId);
-  commitTrackEdit(next, { message: `${part.label} added for ${formatMoney(part.cost)}.` });
+  const action = `${part.label} added`;
+  commitTrackEdit(next, action, `${action} for ${formatMoney(part.cost)}.`);
 }
 
 function replacePartAt(index, partId) {
@@ -340,10 +349,7 @@ function replacePartAt(index, partId) {
     status('That replacement would put a station in an invalid position.');
     return;
   }
-  commitTrackEdit(next, {
-    selection: null,
-    message: `${part.label} replaced step ${index + 1}.`,
-  });
+  commitTrackEdit(next, `${part.label} replaced step ${index + 1}`);
 }
 
 function choosePart(partId) {
@@ -366,10 +372,8 @@ function removePartAt(index = state.selectedPartIndex) {
   }
   const removed = state.track[index];
   const next = state.track.slice(0, index).concat(state.track.slice(index + 1));
-  commitTrackEdit(next, {
-    selection: null,
-    message: `${PARTS[removed]?.label || removed} removed; ${formatMoney(PARTS[removed]?.cost || 0)} refunded.`,
-  });
+  const action = `${PARTS[removed]?.label || removed} removed`;
+  commitTrackEdit(next, action, `${action}; ${formatMoney(PARTS[removed]?.cost || 0)} refunded.`);
 }
 
 function clearTrack() {
@@ -378,10 +382,7 @@ function clearTrack() {
     return;
   }
   const refund = trackCost(state.track) - (PARTS[state.track[0]]?.cost || 0);
-  commitTrackEdit(['station'], {
-    selection: null,
-    message: `Track cleared. ${formatMoney(refund)} refunded.`,
-  });
+  commitTrackEdit(['station'], 'Track cleared', `Track cleared. ${formatMoney(refund)} refunded.`);
 }
 
 function moveHistory(direction) {
