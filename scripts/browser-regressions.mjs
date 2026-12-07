@@ -449,10 +449,12 @@ async function main() {
     while (Date.now() < deadline && !wsUrl) {
       if (proc.exitCode !== null) break;
       try {
-        const r = await httpGet(`http://127.0.0.1:${port}/json/version`);
+        const remaining = Math.max(1, deadline - Date.now());
+        const r = await httpGet(`http://127.0.0.1:${port}/json/version`, Math.min(2000, remaining));
         wsUrl = JSON.parse(r.body).webSocketDebuggerUrl;
       } catch {}
-      await sleep(300);
+      const remaining = deadline - Date.now();
+      if (!wsUrl && remaining > 0) await sleep(Math.min(300, remaining));
     }
     if (!wsUrl) {
       await closeBrowserSession();
