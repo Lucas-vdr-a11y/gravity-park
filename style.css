@@ -794,10 +794,6 @@ button[disabled] {
   gap: 6px;
 }
 
-.palette--facility .palette__grid {
-  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
-}
-
 .palette__grid > button[data-part],
 .palette__grid > button[data-facility] {
   appearance: none;
@@ -882,6 +878,19 @@ button[disabled] {
 .palette__grid > button[data-facility].is-selected {
   background: linear-gradient(180deg, #3d8f7f, var(--teal));
   border-color: #1f5f56;
+}
+
+.palette__grid > button[data-facility="demolish"]::before {
+  border-color: var(--vermilion);
+  border-radius: 4px;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.palette__grid > button[data-facility="demolish"][aria-selected="true"],
+.palette__grid > button[data-facility="demolish"].selected,
+.palette__grid > button[data-facility="demolish"].is-selected {
+  background: linear-gradient(180deg, #b2492b, #9e3824);
+  border-color: #8e3520;
 }
 
 /* Timeline */
