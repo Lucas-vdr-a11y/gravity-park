@@ -44,7 +44,7 @@ The Airtime Goal is visible before the first run. Test a design you built or ado
 ## Save and share
 
 - Park state is autosaved locally in browser `localStorage` (versioned save). Corrupt or unsupported saves are ignored safely.
-- Share creates a URL with the track design only. Test a preview for free. Editing it or opening the park adopts the design at the net construction cost.
+- Share creates a URL with the track design only. Test a preview for free. Editing it or opening the park adopts the design at the net construction cost. Adopt the preview to advance the day, maintain the ride, change the ticket price, or edit facilities. [Maintenance refusal](docs/screenshots/shared-preview-operations.png) · [Mobile controls](docs/screenshots/mobile-shared-preview-controls.png) · [Mobile demolition refusal](docs/screenshots/mobile-shared-preview-operations.png).
 
 ## Development
 

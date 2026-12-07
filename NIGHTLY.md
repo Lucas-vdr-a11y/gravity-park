@@ -192,3 +192,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 32 `b98d734` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47720255173).
 - Een geopend park gebruikt bij herladen en opnieuw testen dezelfde controles op aankomstsnelheid, railafstand en G-belasting als bij openen. Een oude save met een gemeten aankomst van 12,11 m/s bewaart de sluiting met de reden. Baan, dag en €2.500 kas blijven gelijk. [Desktop](docs/screenshots/rejected-saved-park.png) · [Telefoon](docs/screenshots/mobile-rejected-saved-park.png).
 - Vóór de fix faalden drie van vijf browsercontroles. Op de huidige build slaagden alle zes gerichte controles, inclusief een geldig park dat open blijft en een airtimedoel dat de sluitingsmelding intact laat. 185 Node-tests, 285.970 bytes.
+
+## Alleen het betaalde park wijzigen · 7 december 2026, 01:17 CET
+
+- Merge 33 `16c6059` staat live met de controles bij herladen en hertesten. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47721170791).
+- In een gratis gedeelde proefrit blijft de betaalde parkdag behouden. Onderhoud, ticketprijs, bouwen en slopen vragen eerst om overname. De rit zelf blijft vrij te testen. [Onderhoud geweigerd](docs/screenshots/shared-preview-operations.png) · [Sloopmelding op telefoon](docs/screenshots/mobile-shared-preview-operations.png).
+- In dezelfde proef blijft de betaalde kas op €3.303,53 en slijtage op 16,95%. Na overname boekt de onderhoudsknop €62,29 en daalt de slijtage naar nul. Vijf controles faalden vóór de wijziging. Daarna slaagden zes van zes op de geïntegreerde build, inclusief nul browserfouten. 185 Node-tests, 286.539 bytes.
