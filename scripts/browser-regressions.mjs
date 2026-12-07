@@ -3369,14 +3369,137 @@ async function main() {
     await evaluate(`(() => { location.reload(); return true; })()`);
     await sleep(1800);
     const sUnsafe = await snap();
+    const savedAfterUnsafe = await evFn(() => {
+      try { return JSON.parse(localStorage.getItem('gravity-park.save'))?.state?.park?.open ?? null; } catch { return null; }
+    });
     record(
       'legacy open save with unsafe terminal closes on recovery',
       'a saved open park whose tested route finishes above 3 m/s is closed on load while track, cash, day and guests are preserved',
-      `open=${sUnsafe.open} parkMessage="${sUnsafe.parkMessage}" track=${JSON.stringify(sUnsafe.track)} cash ${beforeUnsafe.cash}->${sUnsafe.cash} day ${beforeUnsafe.day}->${sUnsafe.day} guests ${beforeUnsafe.guests}->${sUnsafe.guests}`,
-      sUnsafe.open === false &&
+      `open=${sUnsafe.open} savedOpen=${JSON.stringify(savedAfterUnsafe)} parkMessage="${sUnsafe.parkMessage}" track=${JSON.stringify(sUnsafe.track)} cash ${beforeUnsafe.cash}->${sUnsafe.cash} day ${beforeUnsafe.day}->${sUnsafe.day} guests ${beforeUnsafe.guests}->${sUnsafe.guests}`,
+      sUnsafe.open === false && savedAfterUnsafe === false &&
         sUnsafe.track.join() === 'station,launch,station' &&
         sUnsafe.cash === beforeUnsafe.cash && sUnsafe.day === beforeUnsafe.day && sUnsafe.guests === beforeUnsafe.guests &&
+        String(sUnsafe.parkMessage || '').includes('3 m/s') &&
         String(sUnsafe.parkMessage || '').startsWith('Park closed')
+    );
+
+    // legacy save marked open whose route is extreme-G (rejected by operate) but completes/passes clearance
+    await resetApp(urlArg);
+    await evFn(() => {
+      const raw = localStorage.getItem('gravity-park.save');
+      const j = raw ? JSON.parse(raw) : { version: 1, state: { park: { cash: 2500, day: 1, guests: 0, open: false }, track: ['station','lift','drop','hill','curve','hill','curve','hill','station'], name: 'Gravity Park Coaster' } };
+      j.state = j.state || {};
+      j.state.track = ['station', 'lift', 'lift', 'launch', 'loop', 'brake', 'station'];
+      j.state.park = { ...(j.state.park || {}), open: true, cash: 2500, day: 1, guests: 0 };
+      localStorage.setItem('gravity-park.save', JSON.stringify(j));
+      return true;
+    });
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const sExtreme = await snap();
+    const savedAfterExtreme = await evFn(() => {
+      try {
+        const j = JSON.parse(localStorage.getItem('gravity-park.save'));
+        return { open: j?.state?.park?.open ?? null, track: j?.state?.track ?? null, cash: j?.state?.park?.cash ?? null, day: j?.state?.park?.day ?? null };
+      } catch { return null; }
+    });
+    record(
+      'legacy open save with extreme G closes on recovery',
+      'a saved open park whose route completes/passes clearance but exceeds safe G is closed on load with a specific reason and persisted closed; track/cash/day unchanged',
+      `open=${sExtreme.open} savedOpen=${JSON.stringify(savedAfterExtreme?.open)} parkMessage="${sExtreme.parkMessage}" track=${JSON.stringify(sExtreme.track)} cash=${sExtreme.cash} day=${sExtreme.day} savedTrack=${JSON.stringify(savedAfterExtreme?.track)}`,
+      sExtreme.open === false && savedAfterExtreme?.open === false &&
+        sExtreme.track.join() === 'station,lift,lift,launch,loop,brake,station' &&
+        JSON.stringify(savedAfterExtreme?.track) === JSON.stringify(['station','lift','lift','launch','loop','brake','station']) &&
+        sExtreme.cash === savedAfterExtreme?.cash && sExtreme.day === savedAfterExtreme?.day &&
+        String(sExtreme.parkMessage || '').toLowerCase().includes('extreme') &&
+        String(sExtreme.parkMessage || '').startsWith('Park closed')
+    );
+
+    // A paid airtime milestone can complete during recovery of an unsafe station arrival.
+    await resetApp(urlArg);
+    await evFn(() => {
+      localStorage.setItem('gravity-park.save', JSON.stringify({
+        version: 1,
+        state: {
+          name: 'Gravity Park Coaster',
+          track: ['station', 'lift', 'drop', 'hill', 'hill', 'straight', 'hill', 'hill', 'station'],
+          park: { open: true, cash: 2500, day: 1 },
+        },
+      }));
+    });
+    await navigate(urlArg);
+    const recoveredAirtime = await evFn(() => {
+      const s = window.__gravityPark;
+      const saved = JSON.parse(localStorage.getItem('gravity-park.save')).state.park;
+      return { open: s.park.open, savedOpen: saved.open, message: saved.message,
+        airtime: saved.scenario.completed.includes('airtime-goal'), finalSpeed: s.rideSamples.at(-1).speed };
+    });
+    record(
+      'recovery saves the closure reason when the same test completes the airtime goal',
+      'a paid test may earn the airtime goal while the parked save retains its terminal-speed closure reason',
+      JSON.stringify(recoveredAirtime),
+      recoveredAirtime.open === false && recoveredAirtime.savedOpen === false && recoveredAirtime.airtime &&
+        recoveredAirtime.finalSpeed > 3 && /Park closed.*3 m\/s/.test(recoveredAirtime.message)
+    );
+
+    // safe open save stays open on reload
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const beforeSafeReload = await snap();
+    await evaluate(`(() => { location.reload(); return true; })()`);
+    await sleep(1800);
+    const afterSafeReload = await snap();
+    const savedAfterSafeReload = await evFn(() => {
+      try { return JSON.parse(localStorage.getItem('gravity-park.save'))?.state?.park?.open ?? null; } catch { return null; }
+    });
+    record(
+      'safe open save stays open on reload',
+      'a valid safe open park remains open after reload with track/cash/day unchanged and no rejection autosave side effect',
+      `beforeOpen=${beforeSafeReload.open} afterOpen=${afterSafeReload.open} savedOpen=${JSON.stringify(savedAfterSafeReload)} trackBefore=${JSON.stringify(beforeSafeReload.track)} trackAfter=${JSON.stringify(afterSafeReload.track)} cash ${beforeSafeReload.cash}->${afterSafeReload.cash} day ${beforeSafeReload.day}->${afterSafeReload.day}`,
+      beforeSafeReload.open === true && afterSafeReload.open === true && savedAfterSafeReload === true &&
+        JSON.stringify(afterSafeReload.track) === JSON.stringify(beforeSafeReload.track) &&
+        afterSafeReload.cash === beforeSafeReload.cash && afterSafeReload.day === beforeSafeReload.day
+    );
+
+    // repeated Run test on signed-open app state (explicit test fixture; no ordinary edit)
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await sleep(700);
+    await clickSelector('[data-action="open"]');
+    await sleep(300);
+    const beforeFixtureRun = await snap();
+    await evFn(() => {
+      const s = window.__gravityPark;
+      // Explicit test fixture: place an unsafe-but-complete route into the signed-open app state
+      // without using ordinary edit controls (edits would close park by design).
+      s.track = ['station', 'lift', 'lift', 'launch', 'loop', 'brake', 'station'];
+      s.paidTrack = s.track.slice();
+      s.rideSamples = null;
+      s.rideStatus = null;
+      s.rideSummary = null;
+      s.testedTrackKey = null;
+      s.clearanceAudit = null;
+      s.park = { ...s.park, open: true };
+      return true;
+    });
+    await clickSelector('[data-action="test"]');
+    await sleep(1200);
+    const afterFixtureRun = await snap();
+    const savedAfterFixtureRun = await evFn(() => {
+      try { return JSON.parse(localStorage.getItem('gravity-park.save'))?.state?.park?.open ?? null; } catch { return null; }
+    });
+    record(
+      'repeated Run test closes signed-open unsafe state (explicit fixture)',
+      'a Run test on an explicitly fixtured signed-open state with an extreme-G complete route closes the park with a specific reason and persists the closure (no ordinary editing)',
+      `beforeOpen=${beforeFixtureRun.open} afterOpen=${afterFixtureRun.open} savedOpen=${JSON.stringify(savedAfterFixtureRun)} rideStatus=${afterFixtureRun.rideStatus} parkMessage="${afterFixtureRun.parkMessage}" track=${JSON.stringify(afterFixtureRun.track)}`,
+      beforeFixtureRun.open === true && afterFixtureRun.open === false && savedAfterFixtureRun === false &&
+        afterFixtureRun.rideStatus === 'complete' &&
+        afterFixtureRun.track.join() === 'station,lift,lift,launch,loop,brake,station' &&
+        String(afterFixtureRun.parkMessage || '').toLowerCase().includes('extreme') &&
+        String(afterFixtureRun.parkMessage || '').startsWith('Park closed')
     );
 
     // --- camera pan / anchored zoom inspection (trusted pointer + keyboard) ---
