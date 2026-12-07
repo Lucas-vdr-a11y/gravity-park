@@ -44,6 +44,17 @@ Start from a fresh park with €2,500.
 
 [Completed park](docs/screenshots/all-park-milestones.png) · [Mobile goals and finances](docs/screenshots/mobile-all-park-milestones.png).
 
+### Compare two parks over 14 days
+
+Both rides opened at €10 per ticket. Each park performed maintenance whenever wear exceeded 55%. Admissions add up each day's gate count. Operating profit is the change in cash after opening. The screenshots show cumulative profit including track construction.
+
+| Ride | Peak vertical G | Admissions | Maintenance | Operating profit |
+| --- | ---: | ---: | ---: | ---: |
+| Moderate | 2.90 G | 2,022 | €902.81 | €21,620.17 |
+| Higher G | 5.73 G | 1,386 | €1,046.64 | €14,365.83 |
+
+Run `node scripts/browser-regressions.mjs --group park-balance --static-dir dist --port 0` after `npm run build` to replay both parks in Chrome. [Moderate desktop](docs/screenshots/park-balance-moderate-desktop.png) · [Moderate phone](docs/screenshots/park-balance-moderate-mobile.png) · [Higher-G desktop](docs/screenshots/park-balance-high-g-desktop.png) · [Higher-G phone](docs/screenshots/park-balance-high-g-mobile.png).
+
 ## Controls
 
 Close How to play with Escape or its close button before using track Undo or Redo. [Help with keyboard focus](docs/screenshots/help-keyboard-focus.png) · [On a phone](docs/screenshots/mobile-help-keyboard-focus.png).
@@ -91,13 +102,13 @@ Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-
 
 ### Startup timing
 
-Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In the seven-trial Pages runs after parallel module loading, the median test click took 330 ms on desktop and 313 ms at 390 px. The slowest clicks took 981 and 918 ms respectively. The last observed test results arrived after 1,025 and 962 ms. These timings come from one laptop and connection.
+Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In seven Pages trials per layout on release `1e3c3de`, the median click took 315 ms on desktop and 315 ms at 390 px. The slowest clicks took 647 and 880 ms respectively. The last observed results arrived after 691 and 924 ms. These timings come from one laptop and connection.
 
 ### Visitor stress test
 
 Run `npm run build`, then run `node scripts/guest-benchmark.mjs --build dist --fixture wide --duration 12000 --out .night/guest-benchmark/wide.json` with Chrome installed. The benchmark loads the built game and measures its normal Park animation loop with 5,000 synthetic visitors on a connected 158-tile path network. The report records movement, render counts, frame timings, and hashes of the served files.
 
-On an Apple M3 Pro with headless Chrome 158, the 12-second run on release `cf012d7` advanced all 5,000 visitors in every one of 720 frames at 60.00 fps. P95 draw time was 0.90 ms. Normal park days simulate up to 450 visitors.
+On an Apple M3 Pro with headless Chrome 158, the 12-second run on release `1e3c3de` advanced all 5,000 visitors in every one of 720 frames at 60.00 fps. P95 draw time was 1.10 ms, with zero dropped frames or long tasks. Normal park days simulate up to 450 visitors.
 
 ## Overnight AI build
 

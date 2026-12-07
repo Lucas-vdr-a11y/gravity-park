@@ -366,3 +366,25 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 
 - Een veilig hersteld park meldt dat het open is. Dag, gasten, kas, grootboek, bewaarde baan, geteste meetpunten en de opslagbytes blijven gelijk. Een ongeldige gedeelde link houdt zijn waarschuwing. Een onveilig opgeslagen park krijgt de sluitingsreden. [Desktop](docs/screenshots/restored-open-park.png) · [Telefoon](docs/screenshots/mobile-restored-open-park.png).
 - Op de oude runtime faalde alleen de nieuwe bevestiging. De test met de herstelde melding, gedeelde voorvertoning, terminal- en telefoonfeedback leverde samen 48 geslaagde controles met versiecontrole op.
+- Merge 59 `1e3c3de` staat live. De openbare telefoonweergave op 390 px toont de herstelmelding voor het geopende park op dag 3 met 60 gasten en €3.896,59. Alle 315 meetpunten van die baan zijn terug en de opslaghash is gelijk. Alle 31 openbare spelbestanden komen overeen met het uitrolpakket van 851.168 bytes. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47741325510).
+
+## Twee betaalde parken over veertien dagen · 7 december 2026
+
+- De permanente browserproef bouwt twee afzonderlijke banen, test en opent beide met een prijs van €10 en kiest onderhoud zodra slijtage boven 55% komt. Beide parken herstellen hun exacte opslagbytes na herladen. De proef gebruikt de normale knoppen. De uitslagen tellen alle dagbezoeken bij elkaar op en meten de kasgroei vanaf opening.
+- De gematigde baan met een piek van +2,90 G verwerkt 2.022 bezoeken, boekt €21.620,17 exploitatiewinst en geeft €902,81 uit aan onderhoud. Op de laatste dag komen 179 gasten. [Desktop](docs/screenshots/park-balance-moderate-desktop.png) · [Telefoon](docs/screenshots/park-balance-moderate-mobile.png).
+- De baan met een piek van +5,73 G verwerkt 1.386 bezoeken, boekt €14.365,83 exploitatiewinst en geeft €1.046,64 uit aan onderhoud. Op de laatste dag komen 134 gasten. De kas groeit in dit park 33,6% minder tijdens de exploitatie. [Desktop](docs/screenshots/park-balance-high-g-desktop.png) · [Telefoon](docs/screenshots/park-balance-high-g-mobile.png).
+- De regels in Finances bevatten ook de oorspronkelijke bouwkosten van €1.200 en €700. De getoonde cumulatieve winst is daardoor respectievelijk €20.420,17 en €13.665,83. De lokale run met versieverificatie slaagt voor alle negen controles. De vier beelden zijn rechtstreeks bekeken en komen byte voor byte overeen met de testopnamen.
+- De volledige proef op GitHub Pages slaagt voor 186 controles in alle 31 groepen, met 155 gedrags- en foutcontroles en 31 versiecontroles. Beide ladingen per groep zagen de tien spelbestanden onder `b0235431c0af4534`. Er waren geen dubbele controles, ontbrekende bestanden of browserfouten.
+
+## Opstartmeting van de openbare release · 7 december 2026, 04:33 CET
+
+Per formaat zijn zeven gewone testritten vanaf een navigatie met uitgeschakelde browsercache uitgevoerd. Elke testrit geeft 885 meetpunten zonder browserfout. De eerste navigatie gebruikt een verse Chrome-profielmap. De latere navigaties in die reeks kunnen dezelfde netwerkverbinding hergebruiken.
+
+| Openbare weergave | Eerste paint mediaan / max | Vertrouwde testklik mediaan / max | Testritresultaat mediaan / max |
+| --- | ---: | ---: | ---: |
+| 1440 × 900 | 280 / 480 ms | 314,7 / 646,8 ms | 361,5 / 690,8 ms |
+| 390 × 844 | 268 / 728 ms | 314,6 / 880,1 ms | 357,7 / 924,3 ms |
+
+De lokale bouw geeft maxima van 78,2 ms en 78,4 ms tot dezelfde klik. Beide doelen laadden runtime `b0235431c0af4534`. De lokale rapporten staan in `.night/startup-release59-desktop.json` en `.night/startup-release59-mobile.json`.
+
+De afzonderlijke stressproef met diezelfde bouw liet alle 5.000 synthetische bezoekers bewegen en meetellen voor de kaart in elk van 720 normale animatieframes. Gemeten op een Apple M3 Pro met Chrome 158 is dat 60,00 fps met 1,10 ms p95-tekentijd, nul gemiste frames en nul lange taken. Het spelmodel beperkt normale parkdagen tot 450 gasten. Het lokale meetrapport staat in `.night/guest-benchmark-release59.json`.
