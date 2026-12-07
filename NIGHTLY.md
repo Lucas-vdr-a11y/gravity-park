@@ -279,3 +279,18 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 
 - De gebouwde HTML start de negen JavaScript-verzoeken direct. De modulelijst volgt dezelfde versie als de stylesheet en het startscript. De actieve bouw telt 292.874 bytes. Alle 212 Node-tests en 13 warme-cachecontroles zijn groen.
 - In zeven gepaarde lokale proeven met 80 ms nagebootste vertraging per verzoek daalde de mediane tijd tot de echte testklik van 422,9 naar 307,4 ms. Beide varianten gebruikten tien deelverzoeken. De openbare meting volgt nadat GitHub Pages deze build aanbiedt.
+
+- Merge 47 `88d662d` staat live. Alle negen modules en de stylesheet startten in dezelfde milliseconde in de openbare browsertab. De zeven openbare testklikken kwamen na mediaan 330,0 ms en maximaal 981,4 ms, tegenover 433,6 en 1.052,4 ms in de vorige meting. Alle zeven ritten leverden 885 meetpunten. Het laatst waargenomen testresultaat verscheen na 1.025,4 ms. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47730979985).
+
+## G-krachten via de toetsenbordschuif · 7 december 2026, 02:48 CET
+
+- De rechter- en bovenpijl kiezen het volgende meetpunt. De linker- en onderpijl kiezen het vorige. De zichtbare afstand en beide getekende G-waarden staan ook in de waarde van de schuifregelaar. Bij afspelen past die waarde pas weer aan bij pauze of einde. [Desktop](docs/screenshots/force-chart-slider.png) · [Telefoon](docs/screenshots/mobile-force-chart-slider.png).
+- Zeven echte browsercontroles slagen. Chromium rapporteert de rol, het bereik en de numerieke positie via de toegankelijkheidsboom. De test vergelijkt de geschreven waarde met de zichtbare tekst. Uitgesproken schermlezertekst is niet beluisterd. Alle 212 Node-tests zijn groen.
+
+- Merge 48 `625c83a` staat live. Op de openbare site schoof de bovenpijl de meting op 390 px van index 141 naar 142. Zowel de zichtbare meting als de schuifwaarde tonen 71,0 m, +2,03 G verticaal en +0,00 G lateraal. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47731437139).
+
+## Bezoekersanimatie pauzeert buiten beeld · 7 december 2026, 02:50 CET
+
+- In de browser op 390 px blijven de posities stil zodra de kaart buiten beeld is. Na terugscrollen loopt dezelfde groep verder. Alle 75 bezoekers, dag 2, €3.303,53 en de geopende toestand blijven behouden. De oude versie bleef bij afwezig beeld stappen uitvoeren.
+- De gebouwde kandidaat verwerkte 5.000 synthetische bezoekers in elk van 720 desktopframes, bij 60,00 fps en 0,70 ms p95-tekentijd. Geen gemiste frames of lange taken. Twee gerichte browsercontroles en 212 Node-tests zijn groen.
+- De afzonderlijke openbare startproef op 390 × 844 px met runtime `61f8ec2d18ef589f` gaf een testklik na mediaan 313,1 ms en maximaal 917,7 ms. Alle zeven resultaten waren zichtbaar binnen 962,3 ms.
