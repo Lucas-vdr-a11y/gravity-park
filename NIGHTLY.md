@@ -204,3 +204,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 34 `ada2efb` staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47721885702).
 - De grafiek toont de afstand en beide getekende krachten bij de huidige cursor. Op desktop staat bij 158,5 m −1,12 G verticaal. Op telefoon staat bij 346,5 m +1,68 G verticaal en +0,09 G lateraal. Beide meetpunten komen uit de echte standaardrit. [Desktop](docs/screenshots/force-sample-test.png) · [Telefoon](docs/screenshots/mobile-force-sample-test.png).
 - Muis en pijltjestoetsen gebruiken hetzelfde meetpunt. Een nieuwe test gaat terug naar 0,0 m en een baanwijziging wist de uitlezing. De drie gerichte browsertests zijn groen op de geïntegreerde bouw van 287.245 bytes. 185 Node-tests en onafhankelijke code- en beeldreview groen.
+
+## Railconflict op de kaart · 7 december 2026, 01:26 CET
+
+- Merge 35 `7d12848` staat live met de uitlezing op het gekozen meetpunt. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47722246445).
+- De ruit op de kaart markeert waar de twee gemeten railsegmenten het dichtst bij elkaar komen. De kruisingsbaan geeft 925 meetpunten, een voltooide testrit en een railafstand van 0,000 m bij onderdelen #3, #4, #9 en #10. De baan blijft gesloten. [Desktop](docs/screenshots/rail-conflict-map.png) · [Kaart en grafiek op telefoon](docs/screenshots/mobile-rail-conflict-map.png).
+- De browserproef vond op de vorige versie geen ruit. Op de nieuwe bouw slaagden de vier gerichte controles. De veilige controlebaan opent zonder markering. 185 Node-tests, 288.658 bytes.
