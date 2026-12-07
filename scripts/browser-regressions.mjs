@@ -557,8 +557,9 @@ async function main() {
     await send('Page.bringToFront', {}, sessionId);
   }
 
-  async function resetApp(url = urlArg) {
+  async function resetApp(url = urlArg, afterFirstLoad) {
     await navigate(url);
+    if (afterFirstLoad) await afterFirstLoad();
     await evFn(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} });
     await navigate(url);
     await sleep(600);
@@ -845,6 +846,39 @@ async function main() {
         JSON.stringify(transitionB),
         transitionB?.marker === 'B'
       );
+
+      activeRoot = distA;
+      let firstObservation;
+      await resetApp(`${origin}/?observe-first-load=1`, async () => {
+        firstObservation = await observeRuntimeGraph();
+        activeRoot = pagesB;
+      });
+      const resetObservation = await observeRuntimeGraph();
+      const [digestB] = prefixB.match(/[0-9a-f]{16}/);
+      record(
+        'runtime receipts distinguish the first navigation from the reset',
+        `first=${graphA.digest} reset=${digestB} with all canonical assets on both loads`,
+        `first=${firstObservation?.digest} reset=${resetObservation.digest}`,
+        firstObservation?.digest === graphA.digest && resetObservation.digest === digestB
+      );
+
+      const chartPath = expectedB.find((assetPath) => assetPath.endsWith('/src/chart.js'));
+      await send('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
+      await send('Network.setBlockedURLs', { urls: [`${origin}${chartPath}`] }, sessionId);
+      try {
+        await gotoHeld(`${origin}/?observe-blocked-dependency=1`, '/');
+        const blockedObservation = await observeRuntimeGraph();
+        record(
+          'a network-blocked runtime dependency cannot attest its version',
+          'the runtime receipt identifies the failed or missing chart module and reports no digest',
+          JSON.stringify(blockedObservation),
+          blockedObservation.kind === 'incomplete' && blockedObservation.digest === null &&
+            (blockedObservation.failedPaths.includes(chartPath) || blockedObservation.missingPaths?.includes(chartPath))
+        );
+      } finally {
+        await send('Network.setBlockedURLs', { urls: [] }, sessionId);
+        await send('Network.setCacheDisabled', { cacheDisabled: false }, sessionId);
+      }
     } finally {
       ws.removeEventListener('message', capture);
       served.server.close();
@@ -1037,17 +1071,22 @@ async function main() {
         : [];
     }));
     const paths = [...new Set(resources.map(({ path }) => path))].sort();
-    const failedPaths = resources.filter(({ status }) => status >= 400).map(({ path }) => path);
+    const failedPaths = [...new Set(resources.filter(({ status }) =>
+      !((status >= 200 && status < 300) || status === 304)
+    ).map(({ path }) => path))].sort();
     const matches = paths.map((path) => path.match(/^(.*?\/runtime\/([0-9a-f]{16})\/).+$/));
     const version = matches.find(Boolean);
     const report = { paths, failedPaths, digest: null };
-    if (!paths.length || failedPaths.length) return { ...report, kind: 'incomplete' };
+    if (!paths.length) return { ...report, kind: 'incomplete' };
     if (!version) return { ...report, kind: 'unversioned' };
 
     const [, prefix, digest] = version;
     if (!matches.every((match) => match?.[1] === prefix)) return { ...report, kind: 'mixed' };
-    if (!paths.includes(`${prefix}style.css`) || !paths.includes(`${prefix}src/app.js`)) {
-      return { ...report, kind: 'incomplete' };
+    const expectedPaths = RUNTIME_FILES.filter((file) => file !== 'index.html').map((file) => `${prefix}${file}`);
+    const missingPaths = expectedPaths.filter((path) => !paths.includes(path));
+    const unexpectedPaths = paths.filter((path) => !expectedPaths.includes(path));
+    if (failedPaths.length || missingPaths.length || unexpectedPaths.length) {
+      return { ...report, missingPaths, unexpectedPaths, kind: 'incomplete' };
     }
     return { ...report, kind: 'versioned', digest };
   }
@@ -5624,22 +5663,24 @@ async function main() {
         const startedAt = new Date().toISOString();
         let error = null;
         let runtimeObservation = null;
+        let resetRuntimeObservation = null;
         try {
           await openBrowserSession(path.join(profileRoot, `${String(i + 1).padStart(2, '0')}-${group.name}`), group.name);
           // Fresh profile and fresh page: every group starts from the same
           // fixture, including the desktop viewport that normal mode inherits
           // from the boot group (device metrics are per CDP target).
-          await resetApp(urlArg);
+          await resetApp(urlArg, async () => {
+            runtimeObservation = await observeRuntimeGraph();
+          });
           await setViewport(1366, 900);
-          runtimeObservation = await observeRuntimeGraph();
+          resetRuntimeObservation = await observeRuntimeGraph();
           await group.run();
           if (EXPECTED_RUNTIME_DIGEST !== null) {
-            const { kind, digest, paths, failedPaths } = runtimeObservation;
             record(
               `runtime digest matches expected (${group.name})`,
-              `the first page load uses one runtime graph under ${EXPECTED_RUNTIME_DIGEST}`,
-              `kind=${kind} digest=${digest ?? 'none'} assets=${paths.length} failed=${failedPaths.join(',') || 'none'}`,
-              digest === EXPECTED_RUNTIME_DIGEST
+              `the first and reset page loads both load the complete runtime graph under ${EXPECTED_RUNTIME_DIGEST}`,
+              `first=${JSON.stringify(runtimeObservation)} reset=${JSON.stringify(resetRuntimeObservation)}`,
+              runtimeObservation.digest === EXPECTED_RUNTIME_DIGEST && resetRuntimeObservation.digest === EXPECTED_RUNTIME_DIGEST
             );
           }
         } catch (err) {
@@ -5659,6 +5700,7 @@ async function main() {
           consoleErrors: pageErrors.length - errorsBefore,
           error,
           runtimeObservation,
+          resetRuntimeObservation,
           startedAt,
           finishedAt: new Date().toISOString(),
         };
@@ -5731,7 +5773,8 @@ async function main() {
         if (duplicates.length) console.log(`duplicate checks: ${duplicates.join(' | ')}`);
         const firstDigest = groupReceipts[0]?.runtimeObservation?.digest ?? null;
         const observedRuntimeDigest = incomplete === 0 &&
-          groupReceipts.every((group) => group.runtimeObservation?.digest === firstDigest)
+          groupReceipts.every((group) => group.runtimeObservation?.digest === firstDigest &&
+            group.resetRuntimeObservation?.digest === firstDigest)
           ? firstDigest : null;
         console.log('GROUPS_JSON=' + JSON.stringify({
           ok: incomplete === 0 && failCount === 0 && duplicates.length === 0,
