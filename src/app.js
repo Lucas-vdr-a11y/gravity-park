@@ -1804,8 +1804,9 @@ function onChartKey(event) {
 
 function onTimelineKey(event) {
   if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-  const button = event.target.closest?.('button[data-select-index]');
-  const index = button ? Number(button.dataset.selectIndex) : state.selectedPartIndex;
+  const button = event.target.closest?.('button[data-select-index], button[data-action="remove"]');
+  const row = button?.closest('li[data-index]');
+  const index = row ? Number(row.dataset.index) : state.selectedPartIndex;
   event.preventDefault();
   removePartAt(index);
 }
