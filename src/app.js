@@ -1817,6 +1817,7 @@ function onTimelineKey(event) {
 }
 
 function onGlobalKey(event) {
+  if ($('help-dialog')?.open) return;
   const target = event.target;
   const editingText = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable;
   if (editingText) return;
