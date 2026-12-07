@@ -102,13 +102,13 @@ Run `npm run build`, then run `node scripts/browser-regressions.mjs --reference-
 
 ### Startup timing
 
-Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In the seven-trial Pages runs after parallel module loading, the median test click took 330 ms on desktop and 313 ms at 390 px. The slowest clicks took 981 and 918 ms respectively. The last observed test results arrived after 1,025 and 962 ms. These timings come from one laptop and connection.
+Run `npm run build`, then run `node scripts/startup-benchmark.mjs --samples 7 --out .night/startup-benchmark/latest.json` with Chrome installed. It measures both GitHub Pages and the local production build with caching disabled. The report separates first paint, readiness, the trusted Run test click, and the first observed ride result. In seven Pages trials per layout on release `1e3c3de`, the median click took 315 ms on desktop and 315 ms at 390 px. The slowest clicks took 647 and 880 ms respectively. The last observed results arrived after 691 and 924 ms. These timings come from one laptop and connection.
 
 ### Visitor stress test
 
 Run `npm run build`, then run `node scripts/guest-benchmark.mjs --build dist --fixture wide --duration 12000 --out .night/guest-benchmark/wide.json` with Chrome installed. The benchmark loads the built game and measures its normal Park animation loop with 5,000 synthetic visitors on a connected 158-tile path network. The report records movement, render counts, frame timings, and hashes of the served files.
 
-On an Apple M3 Pro with headless Chrome 158, the 12-second run on release `cf012d7` advanced all 5,000 visitors in every one of 720 frames at 60.00 fps. P95 draw time was 0.90 ms. Normal park days simulate up to 450 visitors.
+On an Apple M3 Pro with headless Chrome 158, the 12-second run on release `1e3c3de` advanced all 5,000 visitors in every one of 720 frames at 60.00 fps. P95 draw time was 1.10 ms, with zero dropped frames or long tasks. Normal park days simulate up to 450 visitors.
 
 ## Overnight AI build
 
