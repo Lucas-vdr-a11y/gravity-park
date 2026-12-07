@@ -4970,6 +4970,17 @@ async function main() {
     unsafePreviewUrl.searchParams.set('track', encodeTrack(['station', 'launch', 'station']));
     await navigate(unsafePreviewUrl.toString());
     await clickSelector('[data-action="test"]');
+    const refusedPreviewTest = await snap();
+    record(
+      'completed unsafe terminal test reports the opening refusal before Open',
+      'station/launch/station completes at 12.11 m/s and the test status already names that opening is refused, while the measured trace stays available for preview',
+      `status="${refusedPreviewTest.statusText}" rideStatus=${refusedPreviewTest.rideStatus} samples=${refusedPreviewTest.rideSamples} open=${refusedPreviewTest.open} preview=${refusedPreviewTest.sharedImport}`,
+      refusedPreviewTest.rideStatus === 'complete' && refusedPreviewTest.rideSamples > 0 &&
+        refusedPreviewTest.open === false && refusedPreviewTest.sharedImport === true &&
+        refusedPreviewTest.statusText.includes('Test ride: complete.') &&
+        refusedPreviewTest.statusText.includes('12.11 m/s') &&
+        /cannot open|finish at 3 m\/s/i.test(refusedPreviewTest.statusText)
+    );
     await clickSelector('[data-action="open"]');
     const refusedPreview = await snap();
     const saveAfterRefusal = await savedState();
@@ -4984,6 +4995,21 @@ async function main() {
         JSON.stringify(refusedPreview.ledger) === JSON.stringify(paidTerminalPark.ledger) &&
         rawPaidTerminalSave != null && rawSaveAfterRefusal === rawPaidTerminalSave &&
         JSON.stringify(saveAfterRefusal) === JSON.stringify(paidTerminalSave)
+    );
+
+    const extremePreviewUrl = new URL(urlArg);
+    extremePreviewUrl.searchParams.set('track', encodeTrack(['station', 'lift', 'lift', 'launch', 'loop', 'brake', 'station']));
+    await navigate(extremePreviewUrl.toString());
+    await clickSelector('[data-action="test"]');
+    const extremePreviewTest = await snap();
+    record(
+      'completed extreme-G shared preview test reports the opening refusal before Open',
+      'a real extreme-G catalog route completes its test but the status already explains it is too extreme to open while samples remain available',
+      `status="${extremePreviewTest.statusText}" rideStatus=${extremePreviewTest.rideStatus} samples=${extremePreviewTest.rideSamples} preview=${extremePreviewTest.sharedImport} open=${extremePreviewTest.open}`,
+      extremePreviewTest.rideStatus === 'complete' && extremePreviewTest.rideSamples > 0 &&
+        extremePreviewTest.sharedImport === true && extremePreviewTest.open === false &&
+        extremePreviewTest.statusText.includes('Test ride: complete.') &&
+        /too extreme to open/i.test(extremePreviewTest.statusText)
     );
 
     await resetApp(urlArg);

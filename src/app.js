@@ -494,11 +494,13 @@ function runTest() {
   state.progress = result.samples.length ? 0 : null;
   state.playbackTime = result.samples[0]?.time || 0;
   primeGeometry(state.track, checked.samples);
-  const issue = state.park.open && !state.sharedImport ? testedOpeningIssue(result, clearance) : null;
-  const closure = updateParkAfterTest(result.summary, issue);
+  const openingIssue = testedOpeningIssue(result, clearance);
+  const closingIssue = state.park.open && !state.sharedImport ? openingIssue : null;
+  const closure = updateParkAfterTest(result.summary, closingIssue);
   setWorkspaceMode('test', { render: false });
   renderAll();
-  const detail = closure || (!clearance.ok ? clearance.detail : '');
+  const completedRideIssue = result.status === 'complete' ? openingIssue : null;
+  const detail = closure || (clearance.ok ? completedRideIssue : clearance.detail);
   status(`Test ride: ${result.status}.${detail ? ` ${detail}` : ''}`);
   if (!state.sharedImport) autosave();
 }
