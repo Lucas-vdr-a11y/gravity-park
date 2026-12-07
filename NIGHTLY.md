@@ -222,3 +222,9 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 37 `0f9ff35` met de railmarkering staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47723536640).
 - De 75 bezoekers op de eerste parkdag zijn verdeeld over 27 families, 22 sensatiezoekers, 15 rustige bezoekers en 11 studenten. De bewegende bezoekers gebruiken diezelfde verdeling, ook na herladen. Zeven browsercontroles en 185 Node-tests zijn groen op de geïntegreerde bouw van 290.202 bytes. [Desktop](docs/screenshots/park-cohort-crowd.png) · [Telefoon](docs/screenshots/mobile-park-cohort-crowd.png).
 - De kandidaat vóór de railmarkering verwerkte 5.000 synthetische bezoekers in elk van 720 productieframes bij 60,01 fps. Alle bezoekers telden mee in de weergave. De posities veranderden, p95-tekentijd was 1,40 ms en er waren nul gemiste frames of lange taken. De beelden van de gewone parkdag tonen bezette cellen. De browsertest controleert de aantallen per groep.
+
+## Terug naar het eigen park · 7 december 2026, 01:43 CET
+
+- Merge 38 `32f488b` met de bezoekersgroepen staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47723790084).
+- **Return to my park** staat naast **Run test** in een gedeelde preview. De knop herstelt het opgeslagen park, of opent het startpark als er geen opslag is. [Desktop](docs/screenshots/shared-preview-return.png) · [Telefoon](docs/screenshots/mobile-shared-preview-return.png).
+- Een echte tik op 390 px herstelt dag 2, €3.303,53, 75 bezoekers en het geopende park. De bestaande opslagbytes blijven gelijk, de overige URL-parameters en het fragment blijven behouden. Ook 320 px toont de volledige knop. Twee gedragstests faalden vóór de wijziging. Beide slagen nu, inclusief nul browserfouten. 185 Node-tests, 290.814 bytes.

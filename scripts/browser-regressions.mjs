@@ -1922,9 +1922,8 @@ async function main() {
     const buttonAt320 = await rectOf(returnSelector);
     await setViewport(390, 844);
     const buttonAt390 = await rectOf(returnSelector);
-    const clickReturn = buttonAt390?.clickable && buttonAt390.inViewport
-      ? await tapAt(Math.round(buttonAt390.x), Math.round(buttonAt390.y))
-      : { ok: false };
+    const canTapReturn = !!(buttonAt390?.clickable && buttonAt390.inViewport);
+    if (canTapReturn) await tapAt(Math.round(buttonAt390.x), Math.round(buttonAt390.y));
     await sleep(1800);
     const returned = await snap();
     const rawSaveAfterReturn = await evFn(() => localStorage.getItem('gravity-park.save'));
@@ -1947,8 +1946,8 @@ async function main() {
     record(
       'Return to my park leaves shared preview and restores the paid save',
       'after Test/Open/Next Day, visiting another shared design and testing it shows Return to my park (visible at 320/390/desktop); clicking it reloads without track but preserves other params/hash and restores the exact paid raw save/state including crowd',
-      `preview shared=${previewBeforeReturn.sharedImport} track=${JSON.stringify(previewBeforeReturn.track)} tested=${previewBeforeReturn.rideStatus}; button desktop=${JSON.stringify(buttonAtDesktop)} 390=${JSON.stringify(buttonAt390)} 320=${JSON.stringify(buttonAt320)}; click=${JSON.stringify(clickReturn)}; returned shared=${returned.sharedImport} open=${returned.open} day=${returned.day} cash=${returned.cash} guests=${returned.guests} wear=${returned.wear} track=${JSON.stringify(returned.track)} name=${returnedState.name} url=${JSON.stringify({ search: returnedState.search, hash: returnedState.hash, keep: returnedState.keep, track: returnedState.trackParam })} rawSame=${rawSavePreserved} crowd=${JSON.stringify({ before: crowdBeforeReturn, after: { hasCrowd: returnedState.hasCrowd, count: returnedState.crowdCount } })}`,
-      clickReturn.ok &&
+      `preview shared=${previewBeforeReturn.sharedImport} track=${JSON.stringify(previewBeforeReturn.track)} tested=${previewBeforeReturn.rideStatus}; button desktop=${JSON.stringify(buttonAtDesktop)} 390=${JSON.stringify(buttonAt390)} 320=${JSON.stringify(buttonAt320)}; tap=${canTapReturn}; returned shared=${returned.sharedImport} open=${returned.open} day=${returned.day} cash=${returned.cash} guests=${returned.guests} wear=${returned.wear} track=${JSON.stringify(returned.track)} name=${returnedState.name} url=${JSON.stringify({ search: returnedState.search, hash: returnedState.hash, keep: returnedState.keep, track: returnedState.trackParam })} rawSame=${rawSavePreserved} crowd=${JSON.stringify({ before: crowdBeforeReturn, after: { hasCrowd: returnedState.hasCrowd, count: returnedState.crowdCount } })}`,
+      canTapReturn &&
         previewBeforeReturn.sharedImport === true &&
         previewBeforeReturn.track.join() === otherTrack.join() &&
         previewBeforeReturn.rideStatus === 'complete' &&
