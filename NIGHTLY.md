@@ -244,3 +244,27 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - De Chrome-proef wisselt twee builds op hetzelfde adres zonder de cache te wissen. Alleen een wijziging in een afhankelijkheid volstaat om alle actieve URL’s te vernieuwen. De proef laadt ook de vorige versie en de oudere ongenummerde HTML uit het nieuwe pakket. 13 browsercontroles en 206 Node-tests geslaagd.
 - De actieve build bevat 291.300 bytes. De eerste overgang bevat 556.043 bytes inclusief de vorige ongenummerde bestanden, gecontroleerd met een lokale Git-kloon op diepte 32. De hele uitrol past binnen 1.000.000 bytes en het pakket weigert ontbrekende historie, ongeldige koppelingen of beschadigde bestanden.
 - Tien nieuwe referentiebeelden komen van build `f18345c4c22b905c`, met nul browserfouten. [Bouwen](docs/screenshots/build.png) · [Testrit](docs/screenshots/test.png) · [Parkdag](docs/screenshots/park.png) · [Telefoongrafiek](docs/screenshots/mobile-test-plot.png).
+
+## Herstartbare browsertests · 7 december 2026, 02:21 CET
+
+- Merge 41 `2e1c0b0` staat live. Een warme Chrome-tab laadde alle tien onderdelen van runtime `f18345c4c22b905c`. De vorige ongenummerde module bleef beschikbaar. Op 390 px slaagden een echte testrit en terugkeer naar het opgeslagen park. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47727653054).
+- De huidige browserproef verdeelt 109 unieke controles over 22 afzonderlijke Chrome-sessies. Alle groepen zijn groen. De uitslag bevat de runtimeversie en HTML-hash. Een afgebroken sessie zet de eindstatus op rood. De nieuwe gedwongen debuggerfout laat zien dat het eigen Chrome-proces wordt opgeruimd. Alle 207 Node-tests zijn groen.
+- De productieproef verwerkte 5.000 synthetische bezoekers over 720 normale animatieframes bij 60,01 fps en 0,70 ms p95 tekentijd. De zeven openbare startproeven hadden een echte testklik na mediaan 433,6 ms en maximaal 1.052,4 ms. Alle ritten leverden 885 meetpunten.
+
+## Toetsenbordfocus in de tijdlijn · 7 december 2026, 02:25 CET
+
+- Merge 42 `33d41b7` met 109 browsercontroles in 22 afzonderlijke sessies staat live. Ook de 13 cachecontroles en de set van tien referentiebeelden zijn groen. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47728742011).
+- Enter houdt de focus op het geselecteerde baanonderdeel. Delete verwijdert het onderdeel en focust de rij die zijn plaats inneemt. Na het laatste verwijderbare onderdeel blijft het eerste station bereikbaar en beschermd. [Desktopfocus](docs/screenshots/timeline-keyboard-focus.png) · [Telefoon na verwijderen](docs/screenshots/mobile-timeline-keyboard-focus.png).
+- Vóór de wijziging faalden de twee nieuwe focuscontroles. Nu slagen alle zes browsercontroles voor de tijdlijn, zonder browserfouten. De geïntegreerde bouw van 291.826 bytes slaagt voor alle 207 Node-tests.
+
+## Historische Pages-bestanden uit de juiste uitrol · 7 december 2026, 02:29 CET
+
+- Merge 43 `64ba6af` met toetsenbordfocus staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47728989398).
+- Pages bewaart bestanden vanaf de vorige GitHub-tip van main. In een lokale Git-proef miste een oudere ongenummerde pagina haar bestanden wanneer meerdere tussencommits tegelijk werden gepusht. Die vorige versie blijft nu beschikbaar.
+- Een oude build levert alleen bestanden uit zijn eigen modulelijst, ook als daarin een submap staat. De twee nieuwe Git-proeven faalden vóór de reparatie. Nu slagen alle 209 Node-tests en 13 Chrome-cachecontroles. De actieve build blijft 291.826 bytes.
+
+## Terugkoppeling op kleine telefoons · 7 december 2026, 02:34 CET
+
+- Merge 44 `435bbc2` met de historische modulelijst staat live. Via de openbare site houdt Enter op 390 px de focus op het gekozen baanonderdeel in de gedeelde preview. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47729406667).
+- De bestaande statusbalk blijft zichtbaar tijdens scrollen. Op 390 en 320 px behouden echte tikken op Demolish de opgeslagen parkgegevens. De snelheidsmelding op 320 px toont 12,11 m/s op twee regels.
+- Een echte scroll naar het pagina-einde liet de Goal-kaart vóór de tweede correctie deels achter de balk. Nu ligt de hele kaart erboven, met 57 px ruimte. Vier gerichte browsercontroles en 209 Node-tests zijn groen. De actieve bouw bevat 292.186 bytes. [Demolish op telefoon](docs/screenshots/mobile-park-action-status.png) · [Openingsmelding en Goal op 320 px](docs/screenshots/mobile-terminal-action-status.png).

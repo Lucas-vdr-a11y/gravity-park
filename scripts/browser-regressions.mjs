@@ -2001,6 +2001,56 @@ async function main() {
       undoOk && redoOk
     );
 
+    const timelineFocus = () => evFn(() => {
+      const button = document.activeElement;
+      return {
+        inTimeline: !!button?.closest('#timeline'),
+        index: button?.dataset.selectIndex ?? null,
+        label: button?.getAttribute('aria-label') ?? null,
+      };
+    });
+    await resetApp(urlArg);
+    const focusTrack = ['station', 'launch', 'hill', 'brake', 'station'];
+    const focusUrl = new URL(urlArg);
+    focusUrl.searchParams.set('track', encodeTrack(focusTrack));
+    await navigate(focusUrl.toString());
+    await evFn(() => document.querySelector('#timeline [data-select-index="2"]')?.focus());
+    await pressEnter();
+    const selectedStep = await snap();
+    const selectedFocus = await timelineFocus();
+    await pressKey('Delete', 'Delete', 46);
+    const deletedStep = await snap();
+    const deleteFocus = await timelineFocus();
+    record(
+      'timeline Enter keeps focus on the selected step so Delete can remove it',
+      'Enter keeps step 3 focused; Delete removes the hill, settles the preview at €5300 and focuses the brake now at step 3',
+      `selected=${JSON.stringify(selectedFocus)} status="${selectedStep.statusText}" track=${deletedStep.track.join()} cash=${deletedStep.cash} after=${JSON.stringify(deleteFocus)}`,
+      selectedFocus.inTimeline && selectedFocus.index === '2' && /air-time hill/i.test(selectedFocus.label) &&
+        /press Delete to remove it/i.test(selectedStep.statusText) &&
+        deletedStep.track.join() === 'station,launch,brake,station' && deletedStep.cash === 5300 &&
+        deleteFocus.inTimeline && deleteFocus.index === '2' && /brake/i.test(deleteFocus.label)
+    );
+
+    await resetApp(urlArg);
+    const lastRemovableUrl = new URL(urlArg);
+    lastRemovableUrl.searchParams.set('track', encodeTrack(['station', 'hill']));
+    await navigate(lastRemovableUrl.toString());
+    await evFn(() => document.querySelector('#timeline button[data-action="remove"][data-index="1"]')?.focus());
+    await pressEnter();
+    const afterRemove = await snap();
+    const finalFocus = await timelineFocus();
+    await pressKey('Delete', 'Delete', 46);
+    const protectedStation = await snap();
+    record(
+      'removing the last removable step focuses and protects the initial station',
+      'activating the last Remove button refunds the route down to one station, focuses that station, and Delete leaves it and cash untouched',
+      `track=${afterRemove.track.join()} focus=${JSON.stringify(finalFocus)} cash=${afterRemove.cash}→${protectedStation.cash} status="${protectedStation.statusText}"`,
+      afterRemove.track.join() === 'station' && afterRemove.cash === 8700 &&
+        finalFocus.inTimeline && finalFocus.index === '0' && /select step 1, station/i.test(finalFocus.label) &&
+        protectedStation.track.join() === 'station' && protectedStation.cash === afterRemove.cash &&
+        /keep the initial station/i.test(protectedStation.statusText)
+    );
+
   }
 
   async function groupStarterDay() {
@@ -4414,6 +4464,76 @@ async function main() {
 
   }
 
+  async function groupMobileStatus() {
+    const statusGeometry = () => evFn(() => {
+      const status = document.querySelector('#status');
+      const r = status.getBoundingClientRect();
+      const fits = r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+      return { fits, top: r.top, bottom: r.bottom, height: r.height, text: status.textContent.trim() };
+    });
+    const readSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await clickSelector('[data-action="open"]');
+    await clickSelector('[data-action="next-day"]');
+    const paidSave = await readSave();
+    const shared = new URL(urlArg);
+    shared.searchParams.set('track', encodeTrack(['station', 'lift', 'drop', 'hill', 'brake', 'station']));
+    for (const width of [390, 320]) {
+      await setViewport(width, 844, { dpr: 2 });
+      await navigate(shared.toString());
+      const before = await snap();
+      const target = await rectOf('[data-facility="demolish"]', 'center');
+      if (target?.clickable && target.inViewport) await tapAt(Math.round(target.x), Math.round(target.y));
+      await sleep(250);
+      const after = await snap();
+      const bar = await statusGeometry();
+      if (width === 390) await shot('mobile-status-preview-refusal');
+      const savePreserved = paidSave !== null && (await readSave()) === paidSave;
+      record(
+        `mobile unpaid-preview Demolish keeps state and shows status at ${width}px`,
+        'a real tap on Demolish leaves the paid save, cash and facilities intact and keeps the complete refusal visible',
+        `button=${JSON.stringify(target)} bar=${JSON.stringify(bar)} cash=${before.cash}→${after.cash} paidSavePreserved=${savePreserved}`,
+        target?.clickable && target.inViewport && before.day === 2 && before.sharedImport && after.sharedImport &&
+          before.cash === after.cash && JSON.stringify(before.facilityList) === JSON.stringify(after.facilityList) &&
+          savePreserved && !after.facilityType && /adopt.*facilit/i.test(bar.text) && bar.fits
+      );
+    }
+
+    const unsafe = new URL(urlArg);
+    unsafe.searchParams.set('track', encodeTrack(['station', 'launch', 'station']));
+    await navigate(unsafe.toString());
+    await clickSelector('[data-action="test"]');
+    const openTarget = await rectOf('[data-action="open"]', 'center');
+    if (openTarget?.clickable && openTarget.inViewport) await tapAt(Math.round(openTarget.x), Math.round(openTarget.y));
+    await sleep(250);
+    const refusal = await snap();
+    const refusalBar = await statusGeometry();
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 12, y: 720, deltaX: 0, deltaY: 5000 }, sessionId);
+    await sleep(250);
+    const scrollEnd = await evFn(() => {
+      const goal = document.querySelector('#scenario-details').getBoundingClientRect();
+      const panel = document.querySelector('.panel--park').getBoundingClientRect();
+      const page = document.scrollingElement;
+      return {
+        reachedEnd: page.scrollHeight - page.clientHeight - page.scrollTop <= 2,
+        goalTop: goal.top, goalBottom: goal.bottom, panelBottom: panel.bottom,
+      };
+    });
+    const bottomBar = await statusGeometry();
+    await shot('mobile-status-terminal-scroll-end');
+    record(
+      'mobile long terminal-refusal status stays visible and bottom content remains reachable',
+      'the full terminal-speed refusal is visible at 320px and a real scroll to the bottom clears the Park Goal and its panel above it',
+      `refusal=${JSON.stringify(refusalBar)} scrollEnd=${JSON.stringify(scrollEnd)} bottomBar=${JSON.stringify(bottomBar)}`,
+      openTarget?.clickable && openTarget.inViewport && !refusal.open && refusal.rideStatus === 'complete' &&
+        /train must finish at 3 m\/s or less/i.test(refusalBar.text) && refusalBar.fits && refusalBar.height > 44 &&
+        scrollEnd.reachedEnd && scrollEnd.goalTop >= 0 && scrollEnd.goalBottom <= bottomBar.top &&
+        scrollEnd.panelBottom <= bottomBar.top && bottomBar.fits
+    );
+    await setViewport(1366, 900);
+  }
+
   async function groupCamera() {
     // --- camera pan / anchored zoom inspection (trusted pointer + keyboard) ---
     await resetApp(urlArg);
@@ -4711,6 +4831,7 @@ async function main() {
     { name: 'facility-pointer', run: groupFacilityPointer },
     { name: 'facility-keys', run: groupFacilityKeys },
     { name: 'mobile-facility', run: groupMobileFacility },
+    { name: 'mobile-status', run: groupMobileStatus },
     { name: 'crowd', run: groupCrowd },
     { name: 'path-crowd', run: groupPathCrowd },
     { name: 'tablist', run: groupTablist },

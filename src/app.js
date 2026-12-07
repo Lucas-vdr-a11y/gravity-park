@@ -933,6 +933,9 @@ function renderTimeline() {
   const key = `${trackKey()}|${state.selectedPartIndex ?? 'none'}`;
   if (ui.timelineKey === key) return;
   ui.timelineKey = key;
+  const focused = document.activeElement;
+  const focusedRow = el.contains(focused) ? focused.closest('li[data-index]') : null;
+  const scrollTop = el.scrollTop;
   el.replaceChildren();
 
   state.track.forEach((id, index) => {
@@ -962,7 +965,16 @@ function renderTimeline() {
     }
     el.appendChild(li);
   });
-  el.scrollTop = el.scrollHeight;
+  if (!focusedRow) {
+    el.scrollTop = el.scrollHeight;
+    return;
+  }
+  const index = Math.min(Number(focusedRow.dataset.index), state.track.length - 1);
+  const selector = focused.dataset.action === 'remove' && index > 0
+    ? `button[data-action="remove"][data-index="${index}"]`
+    : `button[data-select-index="${index}"]`;
+  el.scrollTop = scrollTop;
+  el.querySelector(selector)?.focus();
 }
 
 function facilityToolMeta(type) {

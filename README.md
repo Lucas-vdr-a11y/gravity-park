@@ -47,7 +47,7 @@ Start from a fresh park with €2,500.
 ## Controls
 
 - **Tabs:** Build / Test / Park.
-- **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step.
+- **Build:** click a piece to add it (or replace the selected timeline step), click a timeline step to select it, use Undo/Redo/Clear buttons; `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete`/`Backspace` removes the selected timeline step. Use Tab to reach a timeline step. Enter keeps focus on it, and deleting a focused step moves focus to the next available step. [Desktop timeline](docs/screenshots/timeline-keyboard-focus.png) · [Mobile timeline](docs/screenshots/mobile-timeline-keyboard-focus.png).
 - **Test:** Run test, then click or drag the G chart to pause and pick a point. Use `Left/Right`, `PageUp/PageDown` or `Home/End` to move between samples. `Space` toggles playback. [Desktop chart](docs/screenshots/telemetry-scrub.png) · [Mobile chart](docs/screenshots/mobile-telemetry-scrub.png).
 - **Park:** choose a facility, then move the selected tile with the arrow keys or pointer. Press `Enter`/`Space` or click to place it. Press `Escape` to cancel placement. Drag the model with a mouse or pen to pan. On the focused map, use `+`/`−` to zoom, arrows to pan when no facility is selected and `0` to reset. [Zoomed map](docs/screenshots/map-camera-inspect.png) · [Mobile fit](docs/screenshots/mobile-map-fit.png). [Keyboard placement](docs/screenshots/keyboard-park-placement.png) · [Mobile placement](docs/screenshots/mobile-park-placement.png).
 - **General:** all controls are keyboard reachable; the Help dialog explains the basics.
@@ -55,7 +55,7 @@ Start from a fresh park with €2,500.
 ## Save and share
 
 - Park state is autosaved locally in browser `localStorage` (versioned save). Corrupt or unsupported saves are ignored safely.
-- Share creates a URL with the track design only. Test a preview for free. Choose **Return to my park** to reopen your saved park, or the starter park if you have no save. Editing the preview or opening the park adopts the design at the net construction cost. [Desktop preview](docs/screenshots/shared-preview-return.png) · [Mobile preview](docs/screenshots/mobile-shared-preview-return.png). Adopt the preview to advance the day, maintain the ride, change the ticket price, or edit facilities. [Maintenance refusal](docs/screenshots/shared-preview-operations.png) · [Mobile controls](docs/screenshots/mobile-shared-preview-controls.png) · [Mobile demolition refusal](docs/screenshots/mobile-shared-preview-operations.png).
+- Share creates a URL with the track design only. Test a preview for free. Choose **Return to my park** to reopen your saved park, or the starter park if you have no save. Editing the preview or opening the park adopts the design at the net construction cost. [Desktop preview](docs/screenshots/shared-preview-return.png) · [Mobile preview](docs/screenshots/mobile-shared-preview-return.png). Adopt the preview to advance the day, maintain the ride, change the ticket price, or edit facilities. [Maintenance refusal](docs/screenshots/shared-preview-operations.png) · [Mobile controls](docs/screenshots/mobile-shared-preview-controls.png) · [Mobile demolition refusal](docs/screenshots/mobile-park-action-status.png). Park action feedback stays visible on phones as you scroll. [Wrapped opening refusal at 320 px](docs/screenshots/mobile-terminal-action-status.png).
 
 ## Development
 
@@ -71,7 +71,11 @@ There are no runtime dependencies. Useful references: [technical contracts](docs
 
 ### Pages release
 
-The built page loads its stylesheet and every JavaScript module from one content-versioned directory. Pages keeps up to two previous runtime graphs for cached pages, including the unversioned files during the first transition. The complete uploaded artifact must fit within 1,000,000 bytes. After building, run `node scripts/browser-regressions.mjs --release-cache --static-dir dist --port 0` to verify two releases on the same origin with a warm Chrome cache.
+The built page loads its stylesheet and every JavaScript module from one content-versioned directory. Pages keeps up to two previous runtime graphs for cached pages, including the unversioned files during the first transition. The complete uploaded artifact must fit within 1,000,000 bytes. The retention walk starts at the previous main commit reported by GitHub for the push. Each retained graph uses the file list from its own revision. After building, run `node scripts/browser-regressions.mjs --release-cache --static-dir dist --port 0` to verify two releases on the same origin with a warm Chrome cache.
+
+### Browser regressions
+
+Run `npm run build`, then run `node scripts/browser-regressions.mjs --groups --static-dir dist --port 0`. Each group opens a fresh Chrome process with a separate profile. The final report identifies the served runtime and records every group, check, and browser error. A missing or failed group makes the command exit unsuccessfully. To rerun one group, use `--group camera` in place of `--groups`.
 
 ### Reference captures
 

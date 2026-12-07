@@ -534,6 +534,56 @@ test('Pages packaging retains a historical graph whose runtime file list changed
   assert.deepEqual(walkFiles(pages).filter((rel) => rel.endsWith('.html')), ['index.html'], 'no old HTML may be deployed');
 });
 
+test('Pages retains the published legacy head when a push advances past unpublished runtime versions', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const releaseScript = path.join(root, 'scripts', 'release-runtime.mjs');
+  fs.rmSync(releaseScript);
+  const previous = commitAll(root, 'last published unversioned page');
+  const legacyPhysics = git(root, ['show', `${previous}:src/physics.js`]);
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'scripts', 'release-runtime.mjs'), releaseScript);
+  for (const marker of ['first draft', 'second draft', 'published version']) {
+    fs.appendFileSync(path.join(root, 'src', 'physics.js'), `\n// ${marker}\n`);
+    commitAll(root, marker);
+  }
+  runBuild(root);
+  const result = runRetain(root, ['--previous-head', previous]);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const pages = path.join(root, 'pages');
+  const { inspectRelease } = await releaseModule();
+  const release = inspectRelease({ distRoot: pages, sourceRoot: root, allowLegacy: true });
+  assert.equal(release.ok, true, release.errors.join('\n'));
+  assert.deepEqual(release.retainedDigests, []);
+  assert.deepEqual(fs.readFileSync(path.join(pages, 'src', 'physics.js')), legacyPhysics);
+  assert.match(result.stdout, new RegExp(`legacy unversioned set from ${previous.slice(0, 12)}`));
+});
+
+test('Pages retains listed nested modules and excludes unrelated historical JavaScript', async (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runtimeList = path.join(root, 'scripts', 'runtime-files.mjs');
+  const listed = 'src/ride/effects.js';
+  const unlisted = 'src/ride/tool.js';
+  fs.mkdirSync(path.join(root, 'src', 'ride'));
+  fs.writeFileSync(path.join(root, listed), 'export const effect = 1;\n');
+  fs.writeFileSync(path.join(root, unlisted), 'export const developmentOnly = true;\n');
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'scripts', 'runtime-files.mjs'), runtimeList);
+  fs.appendFileSync(path.join(root, 'src', 'app.js'), "\nimport './ride/effects.js';\n");
+  fs.writeFileSync(runtimeList, fs.readFileSync(runtimeList, 'utf8').replace(']);', `  '${listed}',\n]);`));
+  const previous = commitAll(root, 'historical release with one nested module');
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'src', 'app.js'), path.join(root, 'src', 'app.js'));
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'scripts', 'runtime-files.mjs'), runtimeList);
+  commitAll(root, 'new release removes the nested dependency');
+  runBuild(root);
+  const result = runRetain(root);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const pages = path.join(root, 'pages');
+  const priorDigest = await historicalGraphDigest(root, previous);
+  const retained = path.join(pages, 'runtime', priorDigest);
+  assert.deepEqual(fs.readFileSync(path.join(retained, listed)), git(root, ['show', `${previous}:${listed}`]));
+  assert.equal(fs.existsSync(path.join(retained, unlisted)), false);
+});
+
 test('Pages packaging fails closed when a shallow checkout finds one prior version', async (t) => {
   const root = historyRoot();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
