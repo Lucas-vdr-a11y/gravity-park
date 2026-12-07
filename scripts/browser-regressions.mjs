@@ -4805,6 +4805,117 @@ async function main() {
     await setViewport(1366, 900);
   }
 
+  async function groupParkBalance() {
+    const click = async (selector) => {
+      const result = await clickSelector(selector);
+      if (!result.ok) throw new Error(result.reason);
+    };
+    const readPark = () => evFn(() => {
+      const { park, track, sharedImport } = window.__gravityPark;
+      return { park, track, sharedImport };
+    });
+    const rawSave = () => evFn(() => localStorage.getItem('gravity-park.save'));
+
+    async function playPark(label, route) {
+      await resetApp(urlArg);
+      await click('[data-action="clear"]');
+      for (const part of route.slice(1)) await click(`[data-part="${part}"]`);
+      await click('[data-action="test"]');
+      const tested = await evFn(() => {
+        const s = window.__gravityPark;
+        return {
+          status: s.rideStatus,
+          clearance: s.clearanceAudit?.ok,
+          speed: s.rideSamples?.at(-1)?.speed,
+          maxG: s.rideSummary?.maxG,
+        };
+      });
+      await click('[data-action="open"]');
+      const opened = await readPark();
+      const start = opened.park;
+      record(
+        `${label} park opens after a paid build and a safe measured ride`,
+        'a paid catalog route completes with clearance and 3 m/s terminal speed, then opens at the default €10',
+        `track=${opened.track.join()} tested=${JSON.stringify(tested)} open=${start.open} cash=${start.cash} price=${start.price}`,
+        !opened.sharedImport && opened.track.join() === route.join() && start.open && start.day === 1 &&
+          start.price === 10 && tested.status === 'complete' && tested.clearance === true &&
+          tested.speed === 3 && Number.isFinite(tested.maxG)
+      );
+
+      const days = [];
+      for (let i = 0; i < 14; i += 1) {
+        await click('[data-action="next-day"]');
+        const operated = (await readPark()).park;
+        let maintenance = null;
+        if (operated.wear > 55) {
+          await click('[data-action="maintain"]');
+          maintenance = (await readPark()).park;
+        }
+        days.push({
+          day: operated.day,
+          guests: operated.guests,
+          wear: operated.wear,
+          maintainedWear: maintenance?.wear ?? null,
+          upkeep: maintenance ? round2(operated.cash - maintenance.cash) : 0,
+        });
+      }
+
+      const finish = (await readPark()).park;
+      const attendance = days.reduce((total, day) => total + day.guests, 0);
+      const visits = days.map((day) => day.guests);
+      const operatingProfit = round2(finish.cash - start.cash);
+      const ledgerProfit = round2(finish.ledger.profit - start.ledger.profit);
+      const upkeep = round2(finish.ledger.maintenance - start.ledger.maintenance);
+      const plannedMaintenance = days.filter((day) => day.wear > 55);
+      record(
+        `${label} park operates for 14 days with upkeep and balanced finances`,
+        'fourteen distinct operating days count all daily admissions and maintenance above 55% wear. Cash and ledger record the same operating gain',
+        `day=${finish.day} dailyGuests=${visits} totalAdmissions=${attendance} finalGuests=${finish.guests} cash=${finish.cash} operatingProfit=${operatingProfit} ledgerDelta=${ledgerProfit} upkeep=${upkeep} maintenance=${JSON.stringify(plannedMaintenance)}`,
+        finish.open && finish.price === 10 && finish.day === 15 &&
+          days.every((day, i) => day.day === i + 2 && day.guests > 0) &&
+          plannedMaintenance.length > 0 && plannedMaintenance.every((day) => day.maintainedWear < day.wear && day.upkeep > 0) &&
+          finish.ledger.other === start.ledger.other && operatingProfit > 0 && operatingProfit === ledgerProfit
+      );
+
+      const saved = await rawSave();
+      await send('Page.reload', {}, sessionId);
+      await sleep(1250);
+      const reloaded = await readPark();
+      const sameSave = saved !== null && saved === await rawSave();
+      record(
+        `${label} park retains final operating state after reload`,
+        'the same raw save restores the route, price, money, guest count, wear, invoice and ledger from the played park',
+        `day=${reloaded.park.day} cash=${reloaded.park.cash} guests=${reloaded.park.guests} wear=${reloaded.park.wear} sameSave=${sameSave}`,
+        sameSave && reloaded.track.join() === route.join() && reloaded.park.open &&
+          ['day', 'cash', 'guests', 'wear', 'price', 'lastDayMessage'].every((key) => reloaded.park[key] === finish[key]) &&
+          JSON.stringify(reloaded.park.ledger) === JSON.stringify(finish.ledger)
+      );
+
+      await setViewport(1440, 900, { dpr: 2 });
+      await click('[data-tab="park"]');
+      await evFn(() => document.querySelector('#park-details')?.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await sleep(150);
+      await shot(`park-balance-${label}-desktop`);
+      await setViewport(390, 844, { dpr: 2, mobile: true });
+      await evFn(() => document.querySelector('#park-details')?.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await sleep(150);
+      await shot(`park-balance-${label}-mobile`);
+      await setViewport(1366, 900);
+
+      return { attendance, operatingProfit, upkeep, maxG: tested.maxG };
+    }
+
+    const moderate = await playPark('moderate', ['station', 'lift', 'drop', 'hill', 'hill', 'curve', 'hill', 'hill', 'curve', 'hill', 'station']);
+    const highG = await playPark('high-g', ['station', 'lift', 'drop', 'hill', 'loop', 'hill', 'curve', 'hill', 'station']);
+    record(
+      'higher vertical G reduces admissions and operating profit at the same price',
+      'over the same 14 days and upkeep rules the higher-G park has fewer admissions, greater upkeep and at least 15% less operating profit',
+      `moderate=${JSON.stringify(moderate)} highG=${JSON.stringify(highG)}`,
+      highG.maxG > moderate.maxG && highG.attendance < moderate.attendance &&
+        highG.upkeep > moderate.upkeep && highG.operatingProfit <= moderate.operatingProfit * 0.85
+    );
+  }
+
   async function groupTerminalGate() {
     // --- terminal route gate: opening needs a safe arrival at a terminal station ---
     async function buildTrackFromParts(parts) {
@@ -5645,6 +5756,7 @@ async function main() {
     { name: 'circuit', run: groupCircuit },
     { name: 'airtime', run: groupAirtime },
     { name: 'milestones', run: groupMilestones },
+    { name: 'park-balance', run: groupParkBalance },
     { name: 'terminal-gate', run: groupTerminalGate },
     { name: 'crowd-offscreen', run: groupCrowdOffscreen },
     { name: 'amenity-stops', run: groupAmenityStops },
