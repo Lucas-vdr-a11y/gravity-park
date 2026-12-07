@@ -1459,12 +1459,13 @@ async function copyText(text) {
       return true;
     } catch {}
   }
+  const previousFocus = document.activeElement;
   const area = document.createElement('textarea');
   area.value = text;
   area.setAttribute('readonly', '');
   area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;';
   document.body.appendChild(area);
-  area.focus();
+  area.focus({ preventScroll: true });
   area.select();
   area.setSelectionRange(0, area.value.length);
   let copied = false;
@@ -1473,7 +1474,11 @@ async function copyText(text) {
   } catch {
     copied = false;
   }
+  const restoreFocus = document.activeElement === area;
   area.remove();
+  if (restoreFocus && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+    previousFocus.focus({ preventScroll: true });
+  }
   return copied;
 }
 
