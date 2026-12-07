@@ -236,3 +236,11 @@ De nachtelijke heartbeat rapporteerde om 21:12 ongeveer 9,5 MB projectgebruik. D
 - Merge 39 `6566576` staat live met **Return to my park**. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47724944022).
 - De laatste gespeelde dag blijft in Finances staan bij een prijswijziging, onderhoud en herladen. De factuur van de lancering noemt nog steeds €14,04 capaciteit en €579,42 dagwinst. Het onderhoud van €60,68 gaat in het cumulatieve overzicht, met €518,74 totale winst. [Desktop](docs/screenshots/last-operating-day.png) · [Telefoon](docs/screenshots/mobile-last-operating-day.png).
 - Twee gerichte controles faalden vóór de wijziging en slagen nu, ook voor een oudere opslag die de oorspronkelijke dagafrekening nog bevat. De geïntegreerde bouw bevat 291.250 bytes en alle 185 Node-tests zijn groen.
+
+## Eén runtimeversie per uitrol · 7 december 2026, 02:02 CET
+
+- Merge 40 `30cbb8b` met de dagafrekening staat live. [CI en uitrol](https://github.com/Lucas-vdr-a11y/gravity-park/actions/runs/47725218701).
+- Een warme openbare browsertab kreeg de nieuwe HTML en hergebruikte de oude versies van `app.js` en `park.js`. Daardoor ontbrak de nieuwe dagafrekening. De nieuwe HTML wijst alle stijl- en moduleverzoeken naar één inhoudsversie.
+- De Chrome-proef wisselt twee builds op hetzelfde adres zonder de cache te wissen. Alleen een wijziging in een afhankelijkheid volstaat om alle actieve URL’s te vernieuwen. De proef laadt ook de vorige versie en de oudere ongenummerde HTML uit het nieuwe pakket. 13 browsercontroles en 206 Node-tests geslaagd.
+- De actieve build bevat 291.300 bytes. De eerste overgang bevat 556.043 bytes inclusief de vorige ongenummerde bestanden, gecontroleerd met een lokale Git-kloon op diepte 32. De hele uitrol past binnen 1.000.000 bytes en het pakket weigert ontbrekende historie, ongeldige koppelingen of beschadigde bestanden.
+- Tien nieuwe referentiebeelden komen van build `f18345c4c22b905c`, met nul browserfouten. [Bouwen](docs/screenshots/build.png) · [Testrit](docs/screenshots/test.png) · [Parkdag](docs/screenshots/park.png) · [Telefoongrafiek](docs/screenshots/mobile-test-plot.png).

@@ -564,3 +564,28 @@ test('Pages packaging allows a genuinely short full history', async (t) => {
   assert.equal(release.retainedDigests.length, 0, 'a genuinely short full history has no prior graph');
   assert.deepEqual(fs.readdirSync(path.join(pages, 'runtime')), [release.digest]);
 });
+
+test('Pages cannot upload a build containing a symbolic link outside the runtime', async (t) => {
+  const root = scratch();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  copySource(root);
+  runBuild(root);
+  const distRoot = path.join(root, 'dist');
+  const outRoot = path.join(root, 'pages');
+  const { inspectRelease, packPagesRelease } = await releaseModule();
+  const { digest } = inspectRelease({ distRoot, sourceRoot: root });
+  fs.symlinkSync(path.join(root, 'style.css'), path.join(distRoot, 'runtime', digest, 'outside.css'));
+  assert.throws(() => packPagesRelease({ distRoot, outRoot, sourceRoot: root }), /unsupported release entry.*outside\.css/i);
+  assert.equal(fs.existsSync(outRoot), false);
+});
+
+test('the Pages CLI cannot raise the two-graph retention bound', (t) => {
+  const root = historyRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  commitAll(root, 'release');
+  runBuild(root);
+  const result = runRetain(root, ['--max-retained', '3']);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /max-retained.*at most 2/i);
+  assert.equal(fs.existsSync(path.join(root, 'pages')), false);
+});

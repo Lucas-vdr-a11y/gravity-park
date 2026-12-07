@@ -268,6 +268,9 @@ async function main() {
   if ([REFERENCE_PACK, RELEASE_CACHE, GROUPED].filter(Boolean).length > 1) {
     throw new Error('Choose one of --reference-pack, --release-cache, or grouped browser checks');
   }
+  const groupedRuntime = GROUPED && STATIC_DIR
+    ? inspectRelease({ distRoot: STATIC_DIR, allowLegacy: true })
+    : null;
   // The release-cache check needs an isolated, initially cold profile so the
   // A warm-up proof is real; it is never cleared between A and B.
   if (RELEASE_CACHE) fs.rmSync(PROFILE, { recursive: true, force: true });
@@ -4734,16 +4737,20 @@ async function main() {
       return;
     }
     if (REFERENCE_PACK) {
-      await openBrowserSession(PROFILE, 'reference-pack');
-      try { await runReferencePack(); } finally { await closeBrowserSession(); }
+      try {
+        await openBrowserSession(PROFILE, 'reference-pack');
+        await runReferencePack();
+      } finally {
+        await closeBrowserSession();
+      }
       return;
     }
 
     if (GROUPED) {
       await runGroupsSeparately();
     } else {
-      await openBrowserSession(PROFILE, 'normal');
       try {
+        await openBrowserSession(PROFILE, 'normal');
         await resetApp(urlArg);
         for (const group of GROUPS) await group.run();
       } finally {
@@ -4772,6 +4779,8 @@ async function main() {
           mode: GROUP_FILTER ? 'group' : 'groups',
           url: urlArg,
           staticDir: STATIC_DIR ? (path.relative(ROOT, STATIC_DIR) || '.') : null,
+          servedRuntimeDigest: groupedRuntime?.ok ? groupedRuntime.digest : null,
+          servedIndexSha256: groupedRuntime?.indexSha256 ?? null,
           totalGroups: groupReceipts.length,
           completeGroups: groupReceipts.length - incomplete,
           incompleteGroups: incomplete,
