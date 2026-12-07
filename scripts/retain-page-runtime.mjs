@@ -72,6 +72,9 @@ function parseArgs(argv) {
   }
   if (options.maxFirstParents < 1) throw new Error('--max-first-parents must be at least 1');
   if (options.maxRetained < 1) throw new Error('--max-retained must be at least 1');
+  if (options.maxRetained > MAX_RETAINED_RUNTIME_GRAPHS) {
+    throw new Error(`--max-retained must be at most ${MAX_RETAINED_RUNTIME_GRAPHS}`);
+  }
   return options;
 }
 

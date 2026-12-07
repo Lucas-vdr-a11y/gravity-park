@@ -53,10 +53,14 @@ Requires Node 22+ for the built-in test runner used by this project.
 ```sh
 npm run dev    # local static dev server (default http://127.0.0.1:5173)
 npm test       # node --test
-npm run build  # copies the runtime to dist/ and enforces the 1 MB budget
+npm run build  # builds a single versioned runtime under the 1 MB budget
 ```
 
 There are no runtime dependencies. Useful references: [technical contracts](docs/CONTRACT.md), [nightly log](NIGHTLY.md), [status](docs/NIGHT-STATUS.md).
+
+### Pages release
+
+The built page loads its stylesheet and every JavaScript module from one content-versioned directory. Pages keeps up to two previous runtime graphs for cached pages, including the unversioned files during the first transition. The complete uploaded artifact must fit within 1,000,000 bytes. After building, run `node scripts/browser-regressions.mjs --release-cache --static-dir dist --port 0` to verify two releases on the same origin with a warm Chrome cache.
 
 ### Reference captures
 
