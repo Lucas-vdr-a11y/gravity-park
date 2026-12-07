@@ -1298,6 +1298,15 @@ button[disabled] {
   white-space: nowrap;
 }
 
+.telemetry__sample {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .telemetry__tools {
   display: flex;
   align-items: center;

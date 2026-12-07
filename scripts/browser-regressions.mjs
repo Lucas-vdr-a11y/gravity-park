@@ -1225,6 +1225,91 @@ async function main() {
       }
     }
 
+    // --- precise selected-sample force readout ---
+    await resetApp(urlArg);
+    await clickSelector('[data-action="test"]');
+    await evFn(() => document.getElementById('telemetry-canvas')?.scrollIntoView({ block: 'center', behavior: 'instant' }));
+
+    const readoutSnapshot = () => evFn(() => {
+      const { progress, rideSamples } = window.__gravityPark;
+      const sample = rideSamples?.[progress];
+      const el = document.getElementById('sample-readout');
+      return {
+        progress,
+        sample: sample ? { s: sample.s, verticalG: sample.verticalG, lateralG: sample.lateralG } : null,
+        text: el?.textContent || '',
+        hidden: el?.hidden === true,
+        ariaLive: el?.getAttribute('aria-live') || null,
+      };
+    });
+
+    const scrubToSample = async (target) => {
+      const point = await evFn((targetIndex) => {
+        const canvas = document.getElementById('telemetry-canvas');
+        const { chart } = window.__gravityPark;
+        const rect = canvas.getBoundingClientRect();
+        const y = Math.round(rect.top + rect.height / 2);
+        let nearest = null;
+        for (let x = Math.ceil(rect.left); x < rect.right; x++) {
+          if (document.elementFromPoint(x, y) !== canvas) continue;
+          const index = chart.pick(x);
+          if (index == null) continue;
+          if (!nearest || Math.abs(index - targetIndex) < Math.abs(nearest.index - targetIndex)) nearest = { x, y, index };
+          if (index === targetIndex) break;
+        }
+        return nearest;
+      }, target);
+      if (!point || Math.abs(point.index - target) > 6) return null;
+      await mouseClickAt(point.x, point.y);
+      const clicked = await readoutSnapshot();
+      if (clicked.progress !== point.index) return null;
+      for (let index = point.index; index < target; index++) await pressKey('ArrowRight', 'ArrowRight', 39);
+      for (let index = point.index; index > target; index--) await pressKey('ArrowLeft', 'ArrowLeft', 37);
+      return readoutSnapshot();
+    };
+
+    const state317 = await scrubToSample(317) || {};
+    await pressKey('ArrowLeft', 'ArrowLeft', 37);
+    const state316 = await readoutSnapshot();
+    const state693 = await scrubToSample(693) || {};
+
+    const sample317Ok = !!state317.sample && state317.progress === 317 &&
+      Math.abs(state317.sample.s - 158.5) < 1e-9 &&
+      Math.abs(state317.sample.verticalG + 1.123271160051365) < 1e-9 &&
+      Math.abs(state317.sample.lateralG) < 1e-12;
+    const text317Ok = !state317.hidden && /158\.5\s*m/.test(state317.text) &&
+      /-1\.12\s*G\s*vertical/i.test(state317.text) &&
+      /\+?0\.00\s*G\s*lateral/i.test(state317.text);
+    const sample693Ok = !!state693.sample && state693.progress === 693 &&
+      Math.abs(state693.sample.s - 346.5) < 1e-9 &&
+      Math.abs(state693.sample.verticalG - 1.6828948800864147) < 1e-9 &&
+      Math.abs(state693.sample.lateralG - 0.09261161127985328) < 1e-9;
+    const text693Ok = !state693.hidden && /346\.5\s*m/.test(state693.text) &&
+      /\+1\.68\s*G\s*vertical/i.test(state693.text) &&
+      /\+0\.09\s*G\s*lateral/i.test(state693.text);
+    const keyboardOk = state316.progress === 316 && state316.text !== state317.text;
+    const ariaOk = state317.ariaLive === 'off';
+
+    record(
+      'precise selected-sample force readout (keyboard and pointer)',
+      'scrubbing to starter sample 317 and lateral-trace sample 693 shows exact distance, signed vertical G and signed lateral G; keyboard moves update it',
+      `317=${JSON.stringify(state317)} 316=${JSON.stringify(state316)} 693=${JSON.stringify(state693)}`,
+      !!(sample317Ok && text317Ok && sample693Ok && text693Ok && keyboardOk && ariaOk)
+    );
+
+    await clickSelector('[data-action="test"]');
+    const resetState = await readoutSnapshot();
+    await clickSelector('[data-action="clear"]');
+    const clearedState = await readoutSnapshot();
+    const staleOk = clearedState.progress === null && clearedState.text === '' && clearedState.hidden &&
+      resetState.progress === 0 && !resetState.hidden && /^0\.0 m/.test(resetState.text);
+    record(
+      'selected-sample force readout clears stale values after edit or test reset',
+      'rerunning Test moves the readout back to the first sample, and clearing the track hides it',
+      `cleared=${JSON.stringify(clearedState)} reset=${JSON.stringify(resetState)}`,
+      staleOk
+    );
+
     // --- explicit left/right turn variants in the builder ---
     // Runs on a clean page and restores a clean page afterwards so the legacy
     // starter-track checks below keep their original coverage.
